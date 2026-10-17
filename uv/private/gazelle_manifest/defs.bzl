@@ -76,10 +76,11 @@ def gazelle_python_manifest(
               cc toolchain.
             - When cross-compiling, pass the target platform so wheel selection
               follows it instead of snapping back to the host. Note this makes
-              `bazel run <name>.update` build any sdist fallbacks *for that
-              platform*, which requires an execution platform able to run the
-              build (e.g. remote execution) unless every indexed package
-              resolves to a wheel.
+              `bazel run <name>.update` build any package that has no wheel
+              at all *for that platform*, which requires an execution platform
+              able to run the build (e.g. remote execution). A package with
+              wheels, but none for that platform, is indexed from one of its
+              other wheels instead.
     """
     if platform_parent == None:
         platform_parent = Label("@platforms//host")
@@ -95,6 +96,7 @@ def gazelle_python_manifest(
         native.platform(
             name = platform_name,
             parents = [platform_parent],
+            constraint_values = [Label("//uv/private/gazelle_manifest:is_indexing")],
             flags = [
                 "--@{}//dep_group={}".format(hub, venv),
             ],
