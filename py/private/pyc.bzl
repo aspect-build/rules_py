@@ -1,0 +1,119 @@
+"""Bytecode compilation of first-party sources.
+
+Each `.py` source of a target's own package compiles, in its own action, to
+the path CPython looks up on import (`__pycache__/<stem>.<cache tag>.pyc`
+beside the source), so the bytecode lands next to its source in runfiles and
+image layers without any remapping. Targets expose it as the `pyc` output
+group, built only when a consumer requests that group.
+"""
+
+load("@bazel_skylib//lib:paths.bzl", "paths")
+load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
+load("//py/private/toolchain:types.bzl", "EXEC_TOOLS_TOOLCHAIN", "PY_TOOLCHAIN")
+
+PYC_OUTPUT_GROUP = "pyc"
+
+PYC_MODES = ["checked-hash", "unchecked-hash"]
+
+PYC_TOOLCHAINS = [
+    config_common.toolchain_type(PY_TOOLCHAIN, mandatory = False),
+    config_common.toolchain_type(EXEC_TOOLS_TOOLCHAIN, mandatory = False),
+]
+
+PYC_ATTRS = {
+    "_pyc_compile": attr.label(
+        default = "//py/private:pyc_compile.py",
+        allow_single_file = True,
+    ),
+    "_pyc_invalidation_mode": attr.label(
+        default = "//py:pyc_invalidation_mode",
+        providers = [BuildSettingInfo],
+    ),
+}
+
+_PRERELEASE_ABBREVS = {"alpha": "a", "beta": "b", "candidate": "rc"}
+
+def _expected_version(version_info):
+    level = getattr(version_info, "releaselevel", None) or "final"
+    if level == "final":
+        return "{}.{}".format(version_info.major, version_info.minor)
+    return "{}.{}.{}{}{}".format(
+        version_info.major,
+        version_info.minor,
+        version_info.micro,
+        _PRERELEASE_ABBREVS.get(level, level),
+        getattr(version_info, "serial", None) or 0,
+    )
+
+def _package_relative_path(ctx, src):
+    """Path of `src` below the target's package, or None if it lives elsewhere.
+
+    Bazel only lets a target declare outputs below its own package, so sources
+    from other packages or repositories are left for the runtime to compile.
+    """
+    if src.is_directory or src.extension != "py":
+        return None
+    if src.owner.workspace_name != ctx.label.workspace_name or src.owner.package != ctx.label.package:
+        return None
+    prefix = paths.join(src.root.path, src.owner.workspace_root, src.owner.package)
+    return paths.relativize(src.path, prefix)
+
+def _transitive_pyc(targets):
+    return [
+        target[OutputGroupInfo][PYC_OUTPUT_GROUP]
+        for target in targets
+        if OutputGroupInfo in target and PYC_OUTPUT_GROUP in target[OutputGroupInfo]
+    ]
+
+def pyc_output_group(ctx, srcs, deps):
+    """Declares the bytecode of `srcs` and merges it with that of `deps`.
+
+    Args:
+        ctx: rule context of a rule carrying `PYC_ATTRS` and `PYC_TOOLCHAINS`.
+        srcs: the target's source files.
+        deps: targets whose `pyc` output group is carried transitively.
+
+    Returns:
+        depset of the bytecode files, empty when no Python toolchain or
+        exec-tools toolchain resolved.
+    """
+    transitive = _transitive_pyc(deps)
+    py_toolchain = ctx.toolchains[PY_TOOLCHAIN]
+    exec_toolchain = ctx.toolchains[EXEC_TOOLS_TOOLCHAIN]
+    runtime = getattr(py_toolchain, "py3_runtime", None) if py_toolchain else None
+    exec_runtime = getattr(exec_toolchain, "exec_runtime", None) if exec_toolchain else None
+    if runtime == None or exec_runtime == None or not getattr(runtime, "pyc_tag", None):
+        return depset(transitive = transitive)
+
+    version = _expected_version(runtime.interpreter_version_info)
+    mode = ctx.attr._pyc_invalidation_mode[BuildSettingInfo].value
+    direct = []
+    for src in srcs:
+        relative = _package_relative_path(ctx, src)
+        if relative == None:
+            continue
+        pyc = ctx.actions.declare_file(paths.join(
+            paths.dirname(relative),
+            "__pycache__",
+            "{}.{}.pyc".format(paths.replace_extension(paths.basename(relative), ""), runtime.pyc_tag),
+        ))
+        args = ctx.actions.args()
+        args.add_all(["-S", "-E", "-s", "-B"])
+        args.add(ctx.file._pyc_compile)
+        args.add("--invalidation-mode", mode)
+        args.add("--expect-version", version)
+        args.add(src)
+        args.add(src.short_path)
+        args.add(pyc)
+        ctx.actions.run(
+            outputs = [pyc],
+            inputs = depset([src, ctx.file._pyc_compile], transitive = [exec_runtime.files]),
+            executable = exec_runtime.interpreter,
+            arguments = [args],
+            mnemonic = "PyCompile",
+            progress_message = "Compiling %{input} to bytecode",
+            execution_requirements = {"supports-path-mapping": "1"},
+            toolchain = EXEC_TOOLS_TOOLCHAIN,
+        )
+        direct.append(pyc)
+    return depset(direct, transitive = transitive)
