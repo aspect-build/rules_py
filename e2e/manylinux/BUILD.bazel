@@ -1,6 +1,6 @@
-load("@aspect_rules_py//py:container.bzl", "py_wheel_process")
-load("@aspect_rules_py//py:manylinux.bzl", "py_auditwheel")
 load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+load("@rules_py//py:container.bzl", "py_wheel_process")
+load("@rules_py//py:manylinux.bzl", "py_auditwheel")
 load("@rules_python//python:packaging.bzl", "py_wheel", "py_wheel_dist")
 load(":processor.bzl", "copy_processor")
 

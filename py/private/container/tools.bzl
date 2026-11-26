@@ -94,7 +94,7 @@ container_toolchain = rule(
     doc = "Map executable labels to tool roles for //py/container:toolchain_type.",
 )
 
-def container_cc_toolchain(name, tools, target_compatible_with = [], exec_compatible_with = [], **cc_config_options):
+def container_cc_toolchain(name, tools, target_compatible_with = [], exec_compatible_with = [], target_settings = [], **cc_config_options):
     """Register a Unix C++ toolchain backed by source-file image shims.
 
     Args:
@@ -104,6 +104,8 @@ def container_cc_toolchain(name, tools, target_compatible_with = [], exec_compat
             cc_toolchain_config points to this target name plus "_config".
         target_compatible_with: Constraints selecting the target environment.
         exec_compatible_with: Constraints selecting the execution image.
+        target_settings: Configuration settings selecting this toolchain for
+            opted-in target graphs.
         **cc_config_options: Attributes of unix_cc_toolchain_config, including
             CPU, compiler, ABI, system include directories, and compiler/linker
             flags. No image layout, architecture, or runtime flags are assumed.
@@ -128,4 +130,5 @@ def container_cc_toolchain(name, tools, target_compatible_with = [], exec_compat
         toolchain_type = "@bazel_tools//tools/cpp:toolchain_type",
         target_compatible_with = target_compatible_with,
         exec_compatible_with = exec_compatible_with,
+        target_settings = target_settings,
     )

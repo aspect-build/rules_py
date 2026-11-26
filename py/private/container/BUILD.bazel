@@ -1,4 +1,36 @@
+load("@bazel_lib//:bzl_library.bzl", "bzl_library")
+load("//py:defs.bzl", "py_library", "py_unittest_test")
+
+# gazelle:resolve starlark @rules_python//python:packaging.bzl @rules_python//python:packaging_bzl
+
 exports_files(
     ["process_wheel.py"],
     visibility = ["//visibility:public"],
+)
+
+py_library(
+    name = "process_wheel",
+    srcs = ["process_wheel.py"],
+    imports = ["."],
+)
+
+py_unittest_test(
+    name = "process_wheel_test",
+    size = "small",
+    srcs = ["test_process_wheel.py"],
+    deps = [":process_wheel"],
+)
+
+bzl_library(
+    name = "tools",
+    srcs = ["tools.bzl"],
+    visibility = ["//py:__subpackages__"],
+    deps = ["@bazel_tools//tools/cpp:unix_cc_toolchain_config.bzl"],
+)
+
+bzl_library(
+    name = "wheel",
+    srcs = ["wheel.bzl"],
+    visibility = ["//py:__subpackages__"],
+    deps = ["@rules_python//python:packaging_bzl"],
 )

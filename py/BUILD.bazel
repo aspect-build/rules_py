@@ -204,6 +204,23 @@ bzl_library(
 )
 
 bzl_library(
+    name = "container",
+    srcs = ["container.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//py/private/container:tools",
+        "//py/private/container:wheel",
+    ],
+)
+
+bzl_library(
+    name = "manylinux",
+    srcs = ["manylinux.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [":container"],
+)
+
+bzl_library(
     name = "config",
     srcs = ["config.bzl"],
     visibility = ["//visibility:public"],

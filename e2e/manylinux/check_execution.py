@@ -47,5 +47,7 @@ for action in actions:
 assert counts["CppCompile", "docker"] == 3, counts
 assert counts["CppLink", "docker"] == 3, counts
 assert counts["PyWheelProcess", "docker"] == 4, counts
-assert counts["Genrule", "linux-sandbox"] >= 1, counts
+assert any(
+    mnemonic == "Genrule" and runner != "docker" for mnemonic, runner in counts
+), counts
 print(counts)

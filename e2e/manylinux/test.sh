@@ -26,7 +26,7 @@ if bazel --output_base="$scratch/bazel" build --config=docker //:rejected_2014 >
     echo 'A wheel requiring glibc 2.25 incorrectly passed manylinux2014' >&2
     exit 1
 fi
-rg -F 'too-recent versioned symbols' "$scratch/rejection.log"
+grep -F 'too-recent versioned symbols' "$scratch/rejection.log"
 probe=$(bazel --output_base="$scratch/bazel" cquery @quote_tools//:probe --output=starlark --starlark:expr='target.files.to_list()[0].path')
 docker run --rm --pull=never --network=none \
     -v "$(readlink -f "$scratch/bazel/$probe"):/probe:ro" "$image_2_28" /probe 'trailing argument'

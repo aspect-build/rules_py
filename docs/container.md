@@ -1,6 +1,6 @@
 # Execution-image tools and wheel processing
 
-Load the generic API from `@aspect_rules_py//py:container.bzl`. Image selection,
+Load the generic API from `@rules_py//py:container.bzl`. Image selection,
 compiler configuration, and wheel compatibility policy are independent. Any
 execution image can be used if it provides the declared tools and `/bin/sh`
 for the generated shims. Image inspection and downloads are not performed by
@@ -11,7 +11,7 @@ these rules.
 `container_tools` is a repository rule. In `MODULE.bazel`:
 
 ```starlark
-container_tools = use_repo_rule("@aspect_rules_py//py:container.bzl", "container_tools")
+container_tools = use_repo_rule("@rules_py//py:container.bzl", "container_tools")
 container_tools(
     name = "image_tools",
     tools = {
@@ -51,7 +51,7 @@ See [the complete example](../e2e/manylinux/toolchains/profiles.bzl).
 
 For other actions, `container_toolchain(name, tools = {label: role})` produces
 `ToolchainInfo` with executable files by role. Register it using
-`@aspect_rules_py//py/container:toolchain_type` and the desired execution
+`@rules_py//py/container:toolchain_type` and the desired execution
 constraints. Source shims and executable rules with data/runfiles are both
 supported; those files and runfiles trees are declared action inputs.
 
@@ -101,7 +101,7 @@ selected image's compiler.
 
 ## Local Docker execution
 
-With Bazel 9.1.1, use the following flags (substitute your platform labels):
+With Bazel 9.3.3, use the following flags (substitute your platform labels):
 
 ```text
 build:container-docker --experimental_enable_docker_sandbox
@@ -128,13 +128,16 @@ Use the same platforms and toolchains, configure your `--remote_executor`,
 and replace the Docker flags with:
 
 ```text
-build:container-remote --spawn_strategy=remote,worker,sandboxed,local
+build:container-remote --remote_cache=
+build:container-remote --noremote_local_fallback
+build:container-remote --spawn_strategy=worker,sandboxed,remote,local
 build:container-remote --allowed_strategies_by_exec_platform=//:manylinux_2_28=remote
 build:container-remote --allowed_strategies_by_exec_platform=//:manylinux2014=remote
 ```
 
 The executor must honor `container-image` and provide the pinned image.
-Host generators still require an execution platform appropriate to your
-executor. The processor action uses its declared image tools and needs
+Host generators retain their normal execution strategies. Clearing the cache
+override lets Bazel use the executor's gRPC cache, and disabling local fallback
+prevents image tools from running on the host. The processor action needs
 no network access. This example is validated locally with Docker; a remote
 service must be validated against its own scheduling and image policy.

@@ -1,6 +1,6 @@
 # Building manylinux wheels
 
-`py_auditwheel`, loaded from `@aspect_rules_py//py:manylinux.bzl`, is a policy
+`py_auditwheel`, loaded from `@rules_py//py:manylinux.bzl`, is a policy
 adapter for the [generic execution-image tools API](container.md). It supplies
 `auditwheel repair --plat <policy> --only-plat --wheel-dir {output_dir} {wheel}`
 to `py_wheel_process`. A wheel requiring newer glibc symbols fails instead of
