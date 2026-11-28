@@ -244,7 +244,7 @@ filegroup(
 
 """
         venv_dlls_attr = "    venv_dlls = [\":venv_dlls\"],\n"
-        core_include = '["**/*.py", "**/*.pyd", "**/*.dll", "**/*.exe", "include/**", "Lib/**"]'
+        core_include = '["**/*.py", "**/*.pyd", "**/*.dll", "**/*.exe", "include/**", "Lib/**", "libs/**"]'
         core_exclude = '["Lib/**/test/**", "Lib/**/tests/**", "**/__pycache__/*.pyc*"]'
     else:
         core_include = '["bin/**", "lib/**"]'
