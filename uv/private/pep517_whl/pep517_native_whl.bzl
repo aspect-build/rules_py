@@ -308,6 +308,7 @@ def _pep517_native_whl(ctx):
         env[_INFER_CXX_COMPANION] = "1"
 
     cross_args = []
+    execution_requirements = {}
     if cross:
         cc_toolchain = cc_toolchain_raw
         if hasattr(cc_toolchain, "cc_provider_in_toolchain") and hasattr(cc_toolchain, "cc"):
@@ -329,6 +330,10 @@ def _pep517_native_whl(ctx):
                 continue
             package_flags = env.get(key) if key in ctx.attr.env else None
             env[key] = toolchain_flags + " " + package_flags if package_flags else toolchain_flags
+        for key, value in cc_layer.action_env.items():
+            if key not in env:
+                env[key] = value
+        execution_requirements = cc_layer.execution_requirements
         if cc_layer.ccshared:
             env["CFLAGS"] = (env.get("CFLAGS", "") + " " + cc_layer.ccshared).strip()
             env["CXXFLAGS"] = (env.get("CXXFLAGS", "") + " " + cc_layer.ccshared).strip()
@@ -383,6 +388,7 @@ def _pep517_native_whl(ctx):
         tools = [tool],
         outputs = [wheel_file],
         env = env,
+        execution_requirements = execution_requirements,
         exec_group = TARGET_EXEC_GROUP,
         resource_set = resource_set(ctx.attr),
     )
