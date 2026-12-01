@@ -117,6 +117,31 @@ py_pytest_test(
     ]
 ]
 
+# A Python subprocess of the test must be measured too: foo.absolute() runs only
+# in one. Needs the .pth file that coverage >= 7.13 installs.
+py_pytest_test(
+    name = "coverage_pytest_subprocess_test",
+    srcs = ["cov_subprocess_test.py"],
+    dep_group = "coverage-drivers",
+    imports = ["."],
+    deps = [
+        ":lib",
+        "@pypi_coverage_drivers//coverage",
+        "@pypi_coverage_drivers//pytest",
+    ],
+)
+
+py_unittest_test(
+    name = "coverage_unittest_subprocess_test",
+    srcs = ["cov_subprocess_unittest_test.py"],
+    dep_group = "coverage-drivers",
+    imports = ["."],
+    deps = [
+        ":lib",
+        "@pypi_coverage_drivers//coverage",
+    ],
+)
+
 # The SF: fixup must also map a source under the chdir, which coveragepy
 # reports relative to the CWD when runfiles are real files (remote execution).
 py_test(
