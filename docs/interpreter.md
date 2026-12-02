@@ -106,6 +106,21 @@ interpreters.configure(
 The `base_url` must point to a directory structure matching PBS releases, where
 `{base_url}/{date}/SHA256SUMS` and `{base_url}/{date}/{asset}` are valid paths.
 
+## Using a checked-in SHA256SUMS
+
+To resolve the release index without network access, check in the
+`SHA256SUMS` file of the release and point `sha256sums` at it:
+
+```starlark
+interpreters.configure(
+    releases = ["20260303"],
+    sha256sums = {"20260303": "//third_party/pbs:SHA256SUMS.20260303"},
+)
+```
+
+The extension reads the file instead of downloading
+`{base_url}/{date}/SHA256SUMS`. Archives are still downloaded from `base_url`.
+
 ## Module scoping
 
 The `configure()` tag and the `pre_release` flag on `toolchain()` are only
