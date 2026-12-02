@@ -122,6 +122,25 @@ def dedupe_shared_installs(install_cfgs):
         install_cfgs.pop(dropped)
     return id_remap
 
+def shared_bdist_exclusions(install_cfgs):
+    """Return `{bdist_name: exclude_glob or None}` for every consumed wheel.
+
+    Derive filtered layouts once when every consumer agrees on its exclusions.
+    Shared wheels with conflicting exclusions (None) retain their RECORD paths
+    so each install can derive its own layout. Exclusions are compared as sets,
+    since glob order and duplicates do not change which files are removed.
+    """
+    bdist_exclusions = {}
+    for install_cfg in install_cfgs.values():
+        exclusions = sorted({pattern: None for pattern in install_cfg.exclude_glob}.keys())
+        for whl_label in install_cfg.whls.values():
+            if not whl_label:
+                continue
+            bdist_name = whl_label.split("//", 1)[0].lstrip("@")
+            if bdist_exclusions.setdefault(bdist_name, exclusions) != exclusions:
+                bdist_exclusions[bdist_name] = None
+    return bdist_exclusions
+
 def map_scc_installs(scc_graph, install_table):
     """Map SCC members to install labels, merging markers for shared targets.
 
@@ -856,17 +875,7 @@ def _uv_impl(module_ctx):
         else:
             fail("Unsupported archive! {}".format(repr(sdist_cfg)))
 
-    # Derive filtered layouts once when every consumer agrees on its exclusions.
-    # Shared wheels with conflicting exclusions retain their RECORD paths so
-    # each install can derive its own layout.
-    bdist_exclusions = {}
-    for install_cfg in cfg.install_cfgs.values():
-        for whl_label in install_cfg.whls.values():
-            if not whl_label:
-                continue
-            bdist_name = whl_label.split("//", 1)[0].lstrip("@")
-            if bdist_exclusions.setdefault(bdist_name, install_cfg.exclude_glob) != install_cfg.exclude_glob:
-                bdist_exclusions[bdist_name] = None
+    bdist_exclusions = shared_bdist_exclusions(cfg.install_cfgs)
 
     for bdist_name, bdist_cfg in cfg.bdist_cfgs.items():
         # A per-wheel repo that downloads the wheel AND peeks its RECORD for the
