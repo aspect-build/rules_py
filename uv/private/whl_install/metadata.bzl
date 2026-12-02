@@ -581,14 +581,21 @@ def extract_install_metadata(rctx, whl_path, basename, exclude_glob, carry_recor
       whl_path: A resolved `rctx.path` to the wheel on disk.
       basename: The wheel's file name, which implies the `.dist-info` directory
         holding RECORD/entry_points.txt.
-      exclude_glob: Exclusions shared by every consumer of this wheel.
+      exclude_glob: Exclusions shared by every consumer of this wheel. The
+        derived layout fields are computed from the RECORD paths that survive
+        them; `console_scripts` and `data_files` are unaffected.
       carry_record_paths: Whether conflicting consumers need unfiltered paths.
+        Callers pass an empty `exclude_glob` when this is set, since each
+        consumer then applies its own exclusions at analysis time.
 
     Returns:
       A struct of sorted `list[str]` fields ready to pass straight through as
       the `whl_dist` build rule's attrs: `top_levels`, `top_level_dirs`,
       `namespace_top_levels`, `namespace_entries`, `namespace_dirs`,
-      `regular_roots`, `native_roots`, `console_scripts`, `data_files`.
+      `regular_roots`, `native_roots`, `console_scripts`, `data_files`, and
+      `record_paths`. `record_paths` ignores `exclude_glob`: it holds every
+      site-packages RECORD path when `carry_record_paths` is set, and is
+      empty otherwise.
     """
     record, entry_points, metadata_directory = _read_dist_info(rctx, whl_path, basename)
     data_directory = data_directory_for(metadata_directory)

@@ -182,9 +182,9 @@ def _shared_bdist_exclusions_test_impl(ctx):
 
     asserts.equals(env, {
         "whl__a": ["**/*.rst", "**/tests"],
-        "whl__b": None,
         "whl__c": [],
-    }, mapped)
+    }, mapped.exclusions)
+    asserts.equals(env, {"whl__b": True}, mapped.conflicting)
 
     return unittest.end(env)
 

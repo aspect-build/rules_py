@@ -123,23 +123,32 @@ def dedupe_shared_installs(install_cfgs):
     return id_remap
 
 def shared_bdist_exclusions(install_cfgs):
-    """Return `{bdist_name: exclude_glob or None}` for every consumed wheel.
+    """Group each consumed wheel's exclude_glob across its consumers.
 
     Derive filtered layouts once when every consumer agrees on its exclusions.
-    Shared wheels with conflicting exclusions (None) retain their RECORD paths
-    so each install can derive its own layout. Exclusions are compared as sets,
-    since glob order and duplicates do not change which files are removed.
+    Shared wheels with conflicting exclusions retain their RECORD paths so each
+    install can derive its own layout. Exclusions are compared as sets, since
+    glob order and duplicates do not change which files are removed.
+
+    Returns:
+      A struct with `exclusions`, `{bdist_name: sorted exclude_glob}` for
+      wheels whose consumers agree, and `conflicting`, the set (as
+      `{bdist_name: True}`) of wheels whose consumers disagree.
     """
-    bdist_exclusions = {}
+    exclusions = {}
+    conflicting = {}
     for install_cfg in install_cfgs.values():
-        exclusions = sorted({pattern: None for pattern in install_cfg.exclude_glob}.keys())
+        globs = sorted({pattern: None for pattern in install_cfg.exclude_glob}.keys())
         for whl_label in install_cfg.whls.values():
             if not whl_label:
                 continue
             bdist_name = whl_label.split("//", 1)[0].lstrip("@")
-            if bdist_exclusions.setdefault(bdist_name, exclusions) != exclusions:
-                bdist_exclusions[bdist_name] = None
-    return bdist_exclusions
+            if bdist_name in conflicting:
+                continue
+            if exclusions.setdefault(bdist_name, globs) != globs:
+                exclusions.pop(bdist_name)
+                conflicting[bdist_name] = True
+    return struct(exclusions = exclusions, conflicting = conflicting)
 
 def map_scc_installs(scc_graph, install_table):
     """Map SCC members to install labels, merging markers for shared targets.
@@ -880,14 +889,13 @@ def _uv_impl(module_ctx):
     for bdist_name, bdist_cfg in cfg.bdist_cfgs.items():
         # A per-wheel repo that downloads the wheel AND peeks its RECORD for the
         # install layout, so only the wheel a config selects is ever fetched.
-        exclusions = bdist_exclusions.get(bdist_name, [])
         whl_dist(
             name = bdist_name,
             url = bdist_cfg["url"],
             sha256 = _dist_sha256(bdist_cfg) or "",
             downloaded_file_path = url_basename(bdist_cfg["url"]),
-            exclude_glob = exclusions or [],
-            carry_record_paths = exclusions == None,
+            exclude_glob = bdist_exclusions.exclusions.get(bdist_name, []),
+            carry_record_paths = bdist_name in bdist_exclusions.conflicting,
         )
 
     # Resolve the sdist configure tool. The default is our bundled
