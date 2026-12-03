@@ -1,51 +1,15 @@
 """Fixtures for running Python tests under indexed imports."""
 
+load("//py/tests:flag_transition_test.bzl", "make_flag_transition_test")
 load("//py/private:providers.bzl", "PyWheelsInfo", "make_wheel_record")
 load("//py/private:py_info.bzl", "PyInfo")
 load("//py/private/toolchain:types.bzl", "PY_TOOLCHAIN")
 load("//uv/private/whl_install:metadata.bzl", "derive_layout")
 
-_INDEXED_IMPORTS_FLAG = "//py:experimental_indexed_imports"
-
-def _indexed_imports_impl(_settings, _attr):
-    return {_INDEXED_IMPORTS_FLAG: True}
-
-_indexed_imports_transition = transition(
-    implementation = _indexed_imports_impl,
-    inputs = [],
-    outputs = [_INDEXED_IMPORTS_FLAG],
-)
-
-def _indexed_imports_test_impl(ctx):
-    binary = ctx.attr.binary[0]
-    executable = ctx.actions.declare_file(ctx.label.name)
-    ctx.actions.symlink(
-        output = executable,
-        target_file = binary[DefaultInfo].files_to_run.executable,
-        is_executable = True,
-    )
-    providers = [DefaultInfo(
-        executable = executable,
-        runfiles = binary[DefaultInfo].default_runfiles,
-    )]
-    if RunEnvironmentInfo in binary:
-        providers.append(binary[RunEnvironmentInfo])
-    return providers
-
-indexed_imports_test = rule(
-    implementation = _indexed_imports_test_impl,
+indexed_imports_test = make_flag_transition_test(
+    str(Label("//py:experimental_indexed_imports")),
+    True,
     doc = "Runs `binary` with `--//py:experimental_indexed_imports=true`.",
-    test = True,
-    attrs = {
-        "binary": attr.label(
-            cfg = _indexed_imports_transition,
-            executable = True,
-            mandatory = True,
-        ),
-        "_allowlist_function_transition": attr.label(
-            default = "@bazel_tools//tools/allowlists/function_transition_allowlist",
-        ),
-    },
 )
 
 def _fixture_wheel_impl(ctx):

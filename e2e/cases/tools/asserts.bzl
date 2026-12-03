@@ -34,39 +34,42 @@ _FILTERED_PATHS = [
     "/bazel_tools/tools/bash/runfiles/runfiles.bash",
 ]
 
-def assert_tar_listing(name, actual, expected, exclude = [], disjoint = True, **kwargs):
-    """Snapshot and invariant tests over the tar listings of image layers.
+_INDEXED_IMPORTS_FLAG = "@rules_py//py:experimental_indexed_imports"
 
-    Renders `bsdtar -tv` rows for every tar in `actual` into one multi-layer
-    listing, then declares three targets:
+def _physical_venv_transition_impl(_settings, _attr):
+    return {_INDEXED_IMPORTS_FLAG: False}
 
-      - `name`: a `write_source_file` snapshot of the listing at
-        `snapshots/<expected>` (byte-exact; `bazel run` the target to update).
-      - `name + "_layers_disjoint"`: asserts no file or symlink destination
-        ships in more than one layer (directories are exempt). Guards the
-        mtree-action skip set — a missed exclusion double-ships bytes without
-        failing any build step.
-      - `name + "_no_forbidden_paths"`: asserts stripped bytecode/metadata and
-        `_wheels/` smuggling trees never reappear. Unlike the snapshot, this
-        cannot be silenced by regeneration.
+_physical_venv_transition = transition(
+    implementation = _physical_venv_transition_impl,
+    inputs = [],
+    outputs = [_INDEXED_IMPORTS_FLAG],
+)
 
-    Args:
-        name: base name for the generated targets.
-        actual: labels producing the layer tars, in layer order.
-        expected: file name of the snapshot under `snapshots/`.
-        exclude: extra path substrings whose rows are dropped from the
-            snapshot listing only, for snapshots that only demonstrate the
-            rows they keep. The disjointness test always sees every row.
-        disjoint: set False to skip the disjointness test for layouts with
-            intentional cross-layer overlap.
-        **kwargs: forwarded to the `write_source_file` snapshot target.
-    """
-    actual_listing = "{}_listing".format(name)
+def _physical_venv_files_impl(ctx):
+    return [DefaultInfo(files = depset([
+        file
+        for src in ctx.attr.srcs
+        for file in src[DefaultInfo].files.to_list()
+    ]))]
+
+# Forwards `srcs`, in order, built with the default physical venv layout so
+# golden listings don't depend on `--@rules_py//py:experimental_indexed_imports`.
+_physical_venv_files = rule(
+    implementation = _physical_venv_files_impl,
+    attrs = {
+        "srcs": attr.label_list(cfg = _physical_venv_transition),
+        "_allowlist_function_transition": attr.label(
+            default = "@bazel_tools//tools/allowlists/function_transition_allowlist",
+        ),
+    },
+)
+
+def _layer_listing(name, srcs, out_stem, exclude):
     native.genrule(
-        name = actual_listing,
-        srcs = actual,
+        name = name,
+        srcs = srcs,
         testonly = True,
-        outs = ["_{}.listing".format(name)],
+        outs = ["_{}.listing".format(out_stem)],
         cmd = """\
 iter=0
 for f in $(SRCS); do
@@ -113,16 +116,50 @@ done > $@
         toolchains = ["@bsd_tar_toolchains//:resolved_toolchain"],
     )
 
-    # The golden listing records the default physical venv layout; CI's
-    # indexed-imports job filters this tag. The invariant tests below still run.
-    snapshot_kwargs = dict(kwargs)
-    snapshot_kwargs["tags"] = kwargs.get("tags", []) + ["venv-layout-snapshot"]
+def assert_tar_listing(name, actual, expected, exclude = [], disjoint = True, **kwargs):
+    """Snapshot and invariant tests over the tar listings of image layers.
+
+    Renders `bsdtar -tv` rows for every tar in `actual` into one multi-layer
+    listing, then declares three targets:
+
+      - `name`: a `write_source_file` snapshot of the listing at
+        `snapshots/<expected>` (byte-exact; `bazel run` the target to update).
+      - `name + "_layers_disjoint"`: asserts no file or symlink destination
+        ships in more than one layer (directories are exempt). Guards the
+        mtree-action skip set — a missed exclusion double-ships bytes without
+        failing any build step.
+      - `name + "_no_forbidden_paths"`: asserts stripped bytecode/metadata and
+        `_wheels/` smuggling trees never reappear. Unlike the snapshot, this
+        cannot be silenced by regeneration.
+
+    Args:
+        name: base name for the generated targets.
+        actual: labels producing the layer tars, in layer order.
+        expected: file name of the snapshot under `snapshots/`.
+        exclude: extra path substrings whose rows are dropped from the
+            snapshot listing only, for snapshots that only demonstrate the
+            rows they keep. The disjointness test always sees every row.
+        disjoint: set False to skip the disjointness test for layouts with
+            intentional cross-layer overlap.
+        **kwargs: forwarded to the `write_source_file` snapshot target.
+    """
+    actual_listing = "{}_listing".format(name)
+    _layer_listing(actual_listing, actual, name, exclude)
+
+    # The golden listing records the default physical venv layout whatever
+    # the command line selects; the invariant tests below check the layers
+    # as configured.
+    physical_layers = "{}_physical_venv_layers".format(name)
+    _physical_venv_files(name = physical_layers, srcs = actual, testonly = True)
+    snapshot_listing = "{}_snapshot_listing".format(name)
+    _layer_listing(snapshot_listing, [":" + physical_layers], name + "_snapshot", exclude)
+
     write_source_file(
         name = name,
-        in_file = actual_listing,
+        in_file = snapshot_listing,
         out_file = "snapshots/{}".format(expected),
         testonly = True,
-        **snapshot_kwargs
+        **kwargs
     )
 
     # Invariant tests below share the snapshot target's test filtering.

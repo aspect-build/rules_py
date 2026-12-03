@@ -125,7 +125,7 @@ jobs:
 
     # The same suites with private venvs resolving imports through the
     # experimental import index instead of per-package symlinks. Golden
-    # listings that record the physical layout carry `venv-layout-snapshot`.
+    # snapshots pin the flag off themselves.
     test-indexed-imports:
         name: test indexed imports (${{ matrix.workspace.path }})
         runs-on: ubuntu-latest
@@ -147,7 +147,7 @@ jobs:
               run: >-
                 aspect test --task:name=test-indexed-imports-${{ matrix.workspace.slug }}
                 --bazel-flag=--@rules_py//py:experimental_indexed_imports=true
-                --bazel-flag=--test_tag_filters=-skip-on-bazel8,-venv-layout-snapshot
+                --bazel-flag=--test_tag_filters=-skip-on-bazel8
                 --bazel-flag=--lockfile_mode=error
                 -- //...
 

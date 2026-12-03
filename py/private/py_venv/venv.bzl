@@ -134,9 +134,7 @@ def _indexed_projection_plan(wheels, wheel_by_site_packages, fully_covered, proj
         if entry in wheel.metadata_top_levels:
             break
         spelling = entry if "/" not in entry else entry.split("/", 1)[0]
-        name = (
-            spelling if "." not in spelling and "-" not in spelling and spelling in wheel.top_level_dirs else _import_name(spelling, wheel)
-        )
+        name = _import_name(spelling, wheel)
         if name == None:
             if spelling.endswith(".pth"):
                 projected_pth_sites.add(site_packages)
@@ -454,6 +452,11 @@ def assemble_venv(
             site_packages_prefix + "_aspect_rules_py_import_index.py",
         )
         declared.extend([index_file, import_index_shim])
+        ctx.actions.expand_template(
+            template = ctx.file._import_index_shim,
+            output = import_index_shim,
+            substitutions = {},
+        )
 
         records = ctx.actions.args()
         records.use_param_file("%s", use_always = True)
@@ -485,8 +488,6 @@ def assemble_venv(
         arguments.add(venv_to_runfiles_escape)
         arguments.add(index_file)
         arguments.add(site_packages_pth_file)
-        arguments.add(ctx.file._import_index_shim)
-        arguments.add(import_index_shim)
 
         exec_toolchain = ctx.toolchains[EXEC_TOOLS_TOOLCHAIN]
         exec_runtime = exec_toolchain.exec_runtime if exec_toolchain else None
@@ -501,10 +502,10 @@ def assemble_venv(
             toolchain = EXEC_TOOLS_TOOLCHAIN,
             arguments = [arguments, records],
             inputs = depset(
-                direct = [ctx.file._import_index_generator, ctx.file._import_index_shim],
+                direct = [ctx.file._import_index_generator],
                 transitive = [exec_runtime.files],
             ),
-            outputs = [index_file, site_packages_pth_file, import_index_shim],
+            outputs = [index_file, site_packages_pth_file],
             execution_requirements = {"supports-path-mapping": "1"},
         )
     else:

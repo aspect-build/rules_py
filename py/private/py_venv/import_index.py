@@ -41,7 +41,7 @@ def generate(
     import_roots = []
     wheel_root_coverage = {}
     source_rows = []
-    records = []
+    metadata_rows = []
     startup_pth_lines = []
     wheel_imports = defaultdict(dict)
     with Path(records_path).open(encoding="utf-8") as record_file:
@@ -64,7 +64,7 @@ def generate(
                 name, _, site_packages = value.partition("\t")
                 root = escape + "/" + site_packages
                 if kind == "M":
-                    records.append("D\t" + name + "\t" + root)
+                    metadata_rows.append("D\t" + name + "\t" + root)
                 else:
                     wheel_imports[name][root] = None
             else:
@@ -72,7 +72,7 @@ def generate(
 
     records = [
         "I\t" + name + "\t" + "\t".join(roots) for name, roots in wheel_imports.items()
-    ] + records
+    ] + metadata_rows
 
     roots = [("K", "")]
     opaque_sources = {source for source, is_tree in source_rows if is_tree}
@@ -115,7 +115,6 @@ def generate(
 
     claimed_positions = set().union(*claims.values())
 
-    del source_rows
     namespace_claims = defaultdict(set)
     regular_packages = set()
     opaque_namespaces = set()
@@ -187,8 +186,7 @@ def generate(
 
 
 if __name__ == "__main__":
-    workspace, escape, venv_escape, index_file, pth_file = sys.argv[1:6]
-    helper_source, helper_output, records_path = sys.argv[6:]
+    workspace, escape, venv_escape, index_file, pth_file, records_path = sys.argv[1:]
     index, pth = generate(
         records_path=records_path,
         workspace=workspace,
@@ -197,4 +195,3 @@ if __name__ == "__main__":
     )
     Path(index_file).write_text(index, encoding="utf-8")
     Path(pth_file).write_text(pth, encoding="utf-8")
-    Path(helper_output).write_bytes(Path(helper_source).read_bytes())
