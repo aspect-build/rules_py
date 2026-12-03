@@ -126,7 +126,6 @@ done > $@
         **snapshot_kwargs
     )
 
-    # Invariant tests below share the snapshot target's test filtering.
     test_kwargs = {k: kwargs[k] for k in ("tags", "size", "timeout") if k in kwargs}
 
     # A missed `covered_files` contribution double-ships bytes without
