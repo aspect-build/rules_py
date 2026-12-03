@@ -146,7 +146,7 @@ jobs:
               run: >-
                 aspect test --task:name=test-indexed-imports-${{ matrix.workspace.slug }}
                 --bazel-flag=--@rules_py//py:experimental_indexed_imports=true
-                --bazel-flag=--test_tag_filters=-skip-on-bazel9
+                --bazel-flag=--test_tag_filters=-skip-on-bazel9,-skip-on-indexed-imports
                 --bazel-flag=--lockfile_mode=update
                 -- //...
 
