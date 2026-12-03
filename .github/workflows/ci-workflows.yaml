@@ -123,9 +123,6 @@ jobs:
                     bash test.sh
                 fi
 
-    # The same suites with private venvs resolving imports through the
-    # experimental import index instead of per-package symlinks. Golden
-    # snapshots pin the flag off themselves.
     test-indexed-imports:
         name: test indexed imports (${{ matrix.workspace.path }})
         runs-on: ubuntu-latest
@@ -136,6 +133,8 @@ jobs:
                 workspace:
                 - { path: ".", slug: "root" }
                 - { path: "e2e/cases", slug: "e2e" }
+        env:
+            USE_BAZEL_VERSION: 8.x
         steps:
             - uses: actions/checkout@v6
             - uses: aspect-build/setup-aspect@ebca96eb49ef58c00d4226de8bd3a0813507dd87 # v2026.38.3
