@@ -113,12 +113,16 @@ done > $@
         toolchains = ["@bsd_tar_toolchains//:resolved_toolchain"],
     )
 
+    # The golden listing records the default physical venv layout; CI's
+    # indexed-imports job filters this tag. The invariant tests below still run.
+    snapshot_kwargs = dict(kwargs)
+    snapshot_kwargs["tags"] = kwargs.get("tags", []) + ["venv-layout-snapshot"]
     write_source_file(
         name = name,
         in_file = actual_listing,
         out_file = "snapshots/{}".format(expected),
         testonly = True,
-        **kwargs
+        **snapshot_kwargs
     )
 
     # Invariant tests below share the snapshot target's test filtering.

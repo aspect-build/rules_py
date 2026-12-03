@@ -123,6 +123,34 @@ jobs:
                     bash test.sh
                 fi
 
+    # The same suites with private venvs resolving imports through the
+    # experimental import index instead of per-package symlinks. Golden
+    # listings that record the physical layout carry `venv-layout-snapshot`.
+    test-indexed-imports:
+        name: test indexed imports (${{ matrix.workspace.path }})
+        runs-on: ubuntu-latest
+        timeout-minutes: 90
+        strategy:
+            fail-fast: false
+            matrix:
+                workspace:
+                - { path: ".", slug: "root" }
+                - { path: "e2e/cases", slug: "e2e" }
+        steps:
+            - uses: actions/checkout@v6
+            - uses: aspect-build/setup-aspect@ebca96eb49ef58c00d4226de8bd3a0813507dd87 # v2026.38.3
+              with:
+                aspect-api-token: ${{ secrets.ASPECT_CLOUD_API_TOKEN }}
+            # Only `test //...`: each test.sh invokes bazel without the flag.
+            - name: Test
+              working-directory: ${{ matrix.workspace.path }}
+              run: >-
+                aspect test --task:name=test-indexed-imports-${{ matrix.workspace.slug }}
+                --bazel-flag=--@rules_py//py:experimental_indexed_imports=true
+                --bazel-flag=--test_tag_filters=-skip-on-bazel8,-venv-layout-snapshot
+                --bazel-flag=--lockfile_mode=error
+                -- //...
+
     test-darwin:
         name: test (., ${{ matrix.runner }})
         if: >-
