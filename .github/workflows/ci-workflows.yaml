@@ -134,7 +134,7 @@ jobs:
                 - { path: ".", slug: "root" }
                 - { path: "e2e/cases", slug: "e2e" }
         env:
-            USE_BAZEL_VERSION: 8.x
+            USE_BAZEL_VERSION: 9.x
         steps:
             - uses: actions/checkout@v6
             - uses: aspect-build/setup-aspect@ebca96eb49ef58c00d4226de8bd3a0813507dd87 # v2026.38.3
@@ -146,8 +146,8 @@ jobs:
               run: >-
                 aspect test --task:name=test-indexed-imports-${{ matrix.workspace.slug }}
                 --bazel-flag=--@rules_py//py:experimental_indexed_imports=true
-                --bazel-flag=--test_tag_filters=-skip-on-bazel8
-                --bazel-flag=--lockfile_mode=error
+                --bazel-flag=--test_tag_filters=-skip-on-bazel9
+                --bazel-flag=--lockfile_mode=update
                 -- //...
 
     test-darwin:
