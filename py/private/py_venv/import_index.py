@@ -1,7 +1,8 @@
 """Build a runtime import index from declared Bazel artifact paths.
 
 Input C/H/R describe covered, known-layout, and raw roots; S/T/L/Q/A/B describe
-source/symlink paths; W records virtual wheel projections and their owners;
+source/symlink paths; W and M give each virtual wheel import name and metadata
+directory with its owning site-packages (venv.bzl derives the import names);
 E lines open the generated .pth, ahead of the finder and the retained roots.
 Output I/D retain wheels, R preserves root order, and P/N map imports/namespaces
 to roots. Only artifact paths are consumed; source contents are not action inputs.
@@ -59,18 +60,13 @@ def generate(
                 startup_pth_lines.append(value)
             elif kind in {"C", "H"}:
                 wheel_root_coverage[value] = kind == "C"
-            elif kind == "W":
-                entry, _, site_packages = value.partition("\t")
+            elif kind in {"W", "M"}:
+                name, _, site_packages = value.partition("\t")
                 root = escape + "/" + site_packages
-                if "/" not in entry and entry.endswith((".dist-info", ".egg-info")):
-                    records.append("D\t" + entry + "\t" + root)
-                    continue
-                name = entry.split("/", 1)[0]
-                if name.endswith((".py", ".pyc")):
-                    name = name.rsplit(".", 1)[0]
-                elif name.endswith((".so", ".pyd")):
-                    name = name.split(".", 1)[0]
-                wheel_imports[name][root] = None
+                if kind == "M":
+                    records.append("D\t" + name + "\t" + root)
+                else:
+                    wheel_imports[name][root] = None
             else:
                 raise ValueError(f"Invalid import index record: {row!r}")
 

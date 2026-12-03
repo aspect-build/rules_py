@@ -113,11 +113,14 @@ def _symlink_record(symlink):
 def _root_symlink_record(symlink):
     return ("B\t" if symlink.target_file.is_directory else "A\t") + symlink.path
 
-def _wheel_projection_record(projection):
-    return "W\t" + projection[0] + "\t" + projection[1]
-
 def _indexed_projection_plan(wheels, wheel_by_site_packages, fully_covered, projections):
-    """Select safe projections and retain existing collision/.pth semantics."""
+    """Select safe projections and retain existing collision/.pth semantics.
+
+    Returns:
+      (retained, records): the projections that stay physical, and generator
+      input rows for the rest: `W\t<import name>\t<site-packages>` per import
+      entry, `M\t<metadata dir>\t<site-packages>` per metadata directory.
+    """
     import_spellings = {}
     projected_pth_sites = set()
     candidate_entries = {}
@@ -165,12 +168,18 @@ def _indexed_projection_plan(wheels, wheel_by_site_packages, fully_covered, proj
     for entry, site_packages in projections.items():
         if not eligible_wheels.get(site_packages) or (
             entry not in candidate_entries and
-            not entry.endswith(".dist-info") and
-            not entry.endswith(".egg-info")
+            ("/" in entry or not (entry.endswith(".dist-info") or entry.endswith(".egg-info")))
         ):
             retained_projections[entry] = projections.pop(entry)
 
-    return retained_projections, projections
+    records = []
+    for entry, site_packages in projections.items():
+        name = candidate_entries.get(entry)
+        if name == None:
+            records.append("M\t" + entry + "\t" + site_packages)
+        else:
+            records.append("W\t" + name + "\t" + site_packages)
+    return retained_projections, records
 
 def assemble_venv(
         ctx,
@@ -233,21 +242,25 @@ def assemble_venv(
         console_scripts: list[File] — `bin/<name>` wrappers.
     """
 
+    resolution = resolve_wheel_collisions(
+        ctx,
+        wheels,
+        console_scripts = console_script_tmpl != None,
+    )
+    enforce_collision_policy(resolution.collisions, package_collisions)
+    top_level_to_site_pkgs = resolution.top_level_to_site_pkgs
+    fully_covered_site_pkgs = resolution.fully_covered
+    console_scripts_map = resolution.console_scripts_map
+    merge_groups = resolution.merge_groups
+    data_file_to_site_pkgs = resolution.data_file_to_site_pkgs
+    wheel_by_site_packages = resolution.wheel_by_sp
+
     # Wheels whose top-level layout is known but which stay on the `.pth`
     # fallback. Their root entries — including any root `.pth` files — were
     # projected into the venv site-packages, so `_format_imp` emits a plain
     # path line. Wheels without a known layout (e.g. source-built scripts)
     # project nothing and must use `site.addsitedir`.
-    wheel_by_site_packages = {}
-    known_layout_site_pkgs = set()
-    top_level_to_site_pkgs, fully_covered_site_pkgs, console_scripts_map, merge_groups, data_file_to_site_pkgs, collisions = resolve_wheel_collisions(
-        ctx,
-        wheels,
-        console_scripts = console_script_tmpl != None,
-        wheel_by_sp = wheel_by_site_packages,
-        known_layout_site_pkgs = known_layout_site_pkgs,
-    )
-    enforce_collision_policy(collisions, package_collisions)
+    known_layout_site_pkgs = resolution.known_layout_site_pkgs
 
     # All toolchain-derived path/flag math (runfiles escape arithmetic,
     # wheel/venv lib-dir names, pyvenv.cfg home, versioned python names,
@@ -264,9 +277,9 @@ def assemble_venv(
     site_packages_rel = tc.site_packages_rel
 
     declared = []  # accumulator for all outputs
-    wheel_projections = None
+    wheel_records = None
     if indexed_runfiles != None:
-        top_level_to_site_pkgs, wheel_projections = _indexed_projection_plan(
+        top_level_to_site_pkgs, wheel_records = _indexed_projection_plan(
             wheels,
             wheel_by_site_packages,
             fully_covered_site_pkgs,
@@ -463,7 +476,7 @@ def assemble_venv(
             indexed_runfiles.root_symlinks,
             map_each = _root_symlink_record,
         )
-        records.add_all(wheel_projections.items(), map_each = _wheel_projection_record)
+        records.add_all(wheel_records)
 
         arguments = ctx.actions.args()
         arguments.add(ctx.file._import_index_generator)

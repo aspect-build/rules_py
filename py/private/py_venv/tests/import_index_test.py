@@ -24,16 +24,13 @@ class ImportIndexTest(unittest.TestCase):
         index, _ = self._generate(
             [
                 "R\t_main",
-                "W\tnamespace/first\texternal/shared",
-                "W\tfirst-1.dist-info\texternal/shared",
-                "W\todd.name.py\texternal/shared",
-                "W\tnamespace/second\texternal/shared-extra",
-                "W\tother.name.pyc\texternal/shared-extra",
-                "W\tnamespace/first_again\texternal/shared",
-                "W\tnative.cpython-312-x86_64-linux-gnu.so\texternal/shared-extra",
-                "W\tnamespace/nested.dist-info\texternal/shared-extra",
-                "W\todd name\texternal/shared",
-                "W\tsecond-1.egg-info\texternal/shared-extra",
+                "W\tnamespace\texternal/shared",
+                "M\tfirst-1.dist-info\texternal/shared",
+                "W\todd_name\texternal/shared",
+                "W\tnamespace\texternal/shared-extra",
+                "W\tnamespace\texternal/shared",
+                "W\tnative\texternal/shared-extra",
+                "M\tsecond-1.egg-info\texternal/shared-extra",
             ]
         )
 
@@ -41,10 +38,8 @@ class ImportIndexTest(unittest.TestCase):
             [row for row in index if row.startswith(("I\t", "D\t"))],
             [
                 "I\tnamespace\t../../../external/shared\t../../../external/shared-extra",
-                "I\todd.name\t../../../external/shared",
-                "I\tother.name\t../../../external/shared-extra",
+                "I\todd_name\t../../../external/shared",
                 "I\tnative\t../../../external/shared-extra",
-                "I\todd name\t../../../external/shared",
                 "D\tfirst-1.dist-info\t../../../external/shared",
                 "D\tsecond-1.egg-info\t../../../external/shared-extra",
             ],
