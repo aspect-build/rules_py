@@ -12,7 +12,7 @@ import sys
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Sequence
+    from collections.abc import Iterator, Sequence
     from importlib.machinery import ModuleSpec
     from importlib.metadata import Distribution, DistributionFinder
     from pathlib import Path
@@ -71,36 +71,36 @@ def install_import_index() -> None:
                 raise ValueError(f"Invalid Python import index record in {index_path}")
 
     def indexed_path_distribution(
-        distribution_type: type[Distribution],
-        metadata_path: Path,
-        ref: Callable[[Distribution], Callable[[], Distribution | None]],
+        distribution_type: type[Distribution], metadata_path: Path
     ) -> Distribution:
         distribution = distribution_type(metadata_path)
         original_read_text = distribution_type.read_text
         canonical_path = os.path.normcase(os.path.abspath(os.fspath(metadata_path)))
-        distribution_reference = ref(distribution)
+
+        def read_text(filename: str) -> str | None:
+            # Read through a fresh instance for the same path: `distribution`
+            # may already be gone (`distribution(name).read_text(...)` keeps no
+            # reference), and holding it here would make a reference cycle.
+            return original_read_text(distribution_type(metadata_path), filename)
 
         def cached_read_text(filename: str) -> str | None:
-            instance = distribution_reference()
-            if instance is None:
-                raise ReferenceError("Indexed wheel distribution no longer exists")
             if filename not in (
                 "entry_points.txt",
                 "METADATA",
                 "PKG-INFO",
             ):
-                return original_read_text(instance, filename)
+                return read_text(filename)
 
             cache_key = (canonical_path, filename)
             try:
                 return indexed_metadata_text[cache_key]
             except KeyError:
                 # Indexed wheel runfiles are immutable, including absent files.
-                text = original_read_text(instance, filename)
+                text = read_text(filename)
                 indexed_metadata_text[cache_key] = text
                 return text
 
-        # Preserve the concrete type without an instance/bound-method reference cycle.
+        # An instance attribute keeps the concrete type, unlike a subclass.
         distribution.read_text = cached_read_text
         return distribution
 
@@ -376,7 +376,6 @@ def install_import_index() -> None:
                     DistributionFinder = metadata_module.DistributionFinder
                     PathDistribution = metadata_module.PathDistribution
                 from pathlib import Path
-                from weakref import ref
 
                 context_values = {} if context is None else vars(context).copy()
                 # Insert indexed metadata at site-packages' original sys.path position.
@@ -393,7 +392,6 @@ def install_import_index() -> None:
                     yield indexed_path_distribution(
                         PathDistribution,
                         Path(wheel_root) / metadata_directory,
-                        ref,
                     )
 
                 trailing_paths = search_paths[site_packages_position + 1 :]
