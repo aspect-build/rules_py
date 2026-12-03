@@ -113,9 +113,9 @@ done > $@
         toolchains = ["@bsd_tar_toolchains//:resolved_toolchain"],
     )
 
-    # The golden listing records the default physical venv layout, which
-    # `--@rules_py//py:experimental_indexed_imports` replaces; the invariant
-    # tests below hold in both layouts.
+    # The golden listing records the default physical venv layout, but
+    # `--@rules_py//py:experimental_indexed_imports` replaces it with a
+    # separate index.
     snapshot_kwargs = dict(kwargs)
     snapshot_kwargs["tags"] = kwargs.get("tags", []) + ["skip-on-indexed-imports"]
     write_source_file(
