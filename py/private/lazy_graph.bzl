@@ -121,6 +121,9 @@ def check_lazy_closure(ctx, targets):
 def _materialize_lazy(ctx):
     return depset(transitive = [node[PyLazyGraphInfo].lazy for node in ctx.attr.lazy_graph]).to_list()
 
+def _materialize_types(ctx):
+    return depset(transitive = [node[PyLazyGraphInfo].types for node in ctx.attr.lazy_graph]).to_list()
+
 LAZY_EXECUTABLE_ATTRS = {
     "lazy_graph": attr.label_list(
         doc = "Internal, set by the macros: the `.lazy` nodes of `deps`, read to materialize their `lazy_deps`.",
@@ -128,6 +131,9 @@ LAZY_EXECUTABLE_ATTRS = {
         providers = [PyLazyGraphInfo],
     ),
     "_lazy": attr.label_list(materializer = _materialize_lazy),
+    # Read from the same `lazy_graph` as `_lazy`, not from what `_lazy`
+    # materialized: chained materializers crash Bazel 9.3.2.
+    "_lazy_types": attr.label_list(materializer = _materialize_types),
 } if HAS_DORMANT_DEPS else {}
 
 def lazy_deps_of(ctx):
@@ -140,6 +146,20 @@ def lazy_deps_of(ctx):
         list of targets, empty without `--experimental_dormant_deps`.
     """
     return getattr(ctx.attr, "_lazy", [])
+
+def type_deps_of(ctx):
+    """The libraries an executable materialized from the `type_deps` of its closure.
+
+    They feed only the type-checking fields (`transitive_pyi_files`,
+    `pyi_imports`), the way `pyi_deps` do, never runfiles or imports.
+
+    Args:
+        ctx: rule context.
+
+    Returns:
+        list of targets, empty without `--experimental_dormant_deps`.
+    """
+    return getattr(ctx.attr, "_lazy_types", [])
 
 def dormant_label(dep):
     """The label of a dormant dependency.
