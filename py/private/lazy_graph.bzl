@@ -290,7 +290,9 @@ def declare_lazy_node(name, deps, lazy_deps = [], type_deps = [], visibility = N
 def py_lazy_graph_leaf(name, **kwargs):
     """A node with no lazy imports, for targets that are not a `py_library`.
 
-    Declares nothing without `--experimental_dormant_deps`.
+    Without `--experimental_dormant_deps` it is an empty `filegroup`, so the
+    `<dep>.lazy` aliases users declare as an escape hatch never dangle, for
+    `bazel query` among others.
 
     Args:
         name: name of the node.
@@ -298,3 +300,27 @@ def py_lazy_graph_leaf(name, **kwargs):
     """
     if HAS_DORMANT_DEPS:
         py_lazy_node(name = name, **kwargs)
+    else:
+        native.filegroup(name = name, tags = ["manual"], **kwargs)
+
+def declare_lazy_leaf(name, visibility = None, testonly = None):
+    """Declares `<name>.lazy` as the empty node, for a target with no lazy imports of its own.
+
+    Rules that libraries put in `deps` but that are not `py_library` call it, so
+    the `.lazy` node of a dependent finds one. Nothing is declared without
+    `--experimental_dormant_deps`.
+
+    Args:
+        name: the target's name.
+        visibility: the target's visibility.
+        testonly: whether the target is testonly.
+    """
+    if not HAS_DORMANT_DEPS:
+        return
+    native.alias(
+        name = name + LAZY_NODE_SUFFIX,
+        actual = Label("//py:no_lazy_graph"),
+        visibility = visibility,
+        testonly = testonly,
+        tags = ["manual"],
+    )

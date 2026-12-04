@@ -110,7 +110,9 @@ def _closure_aspect_impl(target, ctx):
     version = None
     freethreaded = None
     pbs_archive = None
-    for attr_name in ["deps", "data"]:
+
+    # `_lazy`: the libraries a venv materialized from `lazy_deps`.
+    for attr_name in ["deps", "data", "_lazy"]:
         for dep in _label_targets(getattr(ctx.rule.attr, attr_name, None)):
             if _PexClosureInfo in dep:
                 wheels.append(dep[_PexClosureInfo].wheels)
@@ -191,7 +193,7 @@ def _closure_aspect_impl(target, ctx):
 def _closure_aspect_def(scie):
     return aspect(
         implementation = _closure_aspect_impl,
-        attr_aspects = ["deps", "data", "actual", "venv"],
+        attr_aspects = ["deps", "data", "actual", "venv", "_lazy"],
         # Lets the aspect read `ctx.rule.toolchains[PY_TOOLCHAIN]` at py_venv nodes.
         toolchains_aspects = [PY_TOOLCHAIN],
         # Only a scie resolves the archive toolchain, since analyzing it fetches
