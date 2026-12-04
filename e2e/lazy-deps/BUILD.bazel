@@ -173,3 +173,28 @@ lazy_graph_test(
     target_under_test = ":test_uses_tool.lazy",
     types = [":t"],
 )
+
+# A target of this package declared without a node, here a rules_python
+# library, is left out of the graph with no escape hatch needed.
+rules_python_py_library(
+    name = "rp_plain",
+    srcs = ["rp.py"],
+)
+
+py_library(
+    name = "uses_rp_plain",
+    deps = [
+        ":a",
+        ":rp_plain",
+    ],
+)
+
+lazy_graph_test(
+    name = "same_package_without_node_test",
+    lazy = [
+        ":b",
+        ":c",
+    ],
+    target_under_test = ":uses_rp_plain.lazy",
+    types = [":t"],
+)
