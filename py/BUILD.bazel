@@ -1,4 +1,6 @@
 load("@bazel_lib//:bzl_library.bzl", "bzl_library")
+load("@bazel_skylib//rules:common_settings.bzl", "string_flag")
+load("//py/private:pyc.bzl", "PYC_MODES")
 load("//py/private/interpreter:launcher.bzl", "py_interpreter_launcher")
 
 # Consumed by //docs:py_api (stardoc). exports_files gives the implicit .bzl file
@@ -60,6 +62,16 @@ alias(
 alias(
     name = "emit_rules_python_providers",
     actual = "//py/private:emit_rules_python_providers",
+    visibility = ["//visibility:public"],
+)
+
+# PEP 552 invalidation mode of the bytecode in the `pyc` output group:
+# `unchecked-hash` trusts it until Bazel rebuilds it; `checked-hash` makes the
+# runtime re-validate it against its source on every import.
+string_flag(
+    name = "pyc_invalidation_mode",
+    build_setting_default = "unchecked-hash",
+    values = PYC_MODES,
     visibility = ["//visibility:public"],
 )
 
