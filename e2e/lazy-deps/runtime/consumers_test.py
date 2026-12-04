@@ -33,6 +33,7 @@ class ConsumersTest(unittest.TestCase):
         for source in ("runtime/a.py", "runtime/b.py", "runtime/c.py"):
             self.assertTrue(_has(members, source), source)
         self.assertTrue(any("/coverage/" in name for name in members), "the wheel of c")
+        self.assertTrue(_has(members, "runtime/lazy_data.txt"), "a file without PyInfo in lazy_deps")
 
     def test_the_pex_carries_the_lazy_libraries(self) -> None:
         entries = _pex_entries()

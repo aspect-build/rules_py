@@ -110,11 +110,26 @@ py_test(
 )
 
 # Depends on runtime:a alone: b, c and c's wheel come from the lazy_deps of a.
+# A file without PyInfo straight in lazy_deps: no aspect node carries it.
+filegroup(
+    name = "lazy_data",
+    srcs = ["lazy_data.txt"],
+)
+
+py_library(
+    name = "with_data",
+    lazy_deps = [":lazy_data"],
+    deps = [":init"],
+)
+
 py_binary(
     name = "app",
     srcs = ["app.py"],
     main = "app.py",
-    deps = [":a"],
+    deps = [
+        ":a",
+        ":with_data",
+    ],
 )
 
 py_image_layer(
