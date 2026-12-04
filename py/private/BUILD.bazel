@@ -2,7 +2,7 @@ load("@bazel_lib//:bzl_library.bzl", "bzl_library")
 load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
 load("//py:defs.bzl", _py_binary_rule = "py_binary", _py_test_rule = "py_test")
 load(":py_image_layer.bzl", "py_layer_tier")
-load(":py_library.bzl", "py_library")
+load(":py_library_macro.bzl", "py_library")
 
 package(default_visibility = ["//py:__subpackages__"])
 
@@ -83,6 +83,15 @@ bzl_library(
 )
 
 bzl_library(
+    name = "py_library_macro",
+    srcs = ["py_library_macro.bzl"],
+    deps = [
+        ":lazy_graph",
+        ":py_library",
+    ],
+)
+
+bzl_library(
     name = "py_library",
     srcs = ["py_library.bzl"],
     deps = [
@@ -107,7 +116,7 @@ bzl_library(
     name = "py_pytest_main",
     srcs = ["py_pytest_main.bzl"],
     deps = [
-        ":py_library",
+        ":py_library_macro",
         "@rules_python//python:defs_bzl",
     ],
 )
@@ -127,7 +136,7 @@ bzl_library(
     name = "py_unittest_test",
     srcs = ["py_unittest_test.bzl"],
     deps = [
-        ":py_library",
+        ":py_library_macro",
         "//py/private/py_venv:defs",
     ],
 )
@@ -194,6 +203,11 @@ bzl_library(
 bzl_library(
     name = "compression",
     srcs = ["compression.bzl"],
+)
+
+bzl_library(
+    name = "lazy_graph",
+    srcs = ["lazy_graph.bzl"],
 )
 
 bzl_library(

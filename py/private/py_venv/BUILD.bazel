@@ -78,6 +78,7 @@ bzl_library(
         ":py_venv_exec",
         ":types",
         ":venv",
+        "//py/private:lazy_graph",
         "//py/private:py_library",
         "//py/private:py_semantics",
         "//py/private:transitions",
