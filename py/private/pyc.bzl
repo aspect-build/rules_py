@@ -13,6 +13,18 @@ load("//py/private/toolchain:types.bzl", "EXEC_TOOLS_TOOLCHAIN", "PY_TOOLCHAIN")
 
 PYC_OUTPUT_GROUP = "pyc"
 
+PycInfo = provider(
+    doc = """Bytecode a target declared itself, for consumers that place each file.
+
+The `pyc` output group is transitive; this is the part of it the target's own
+sources compiled to, so a consumer walking the graph (the image layer aspect)
+can put each `.pyc` wherever it puts the source beside it.""",
+    fields = {
+        "own": "depset[File]: bytecode of this target's own first-party sources.",
+        "precompile": "The precompile mode of an executable, `\"off\"` or `\"pycache\"`; None for a library.",
+    },
+)
+
 PYC_MODES = ["checked-hash", "unchecked-hash"]
 
 PRECOMPILE_MODES = ["off", "pycache"]
@@ -121,13 +133,29 @@ def pyc_output_group(ctx, srcs, deps):
         depset of the bytecode files, empty when no Python toolchain or
         exec-tools toolchain resolved.
     """
+    return compile_pyc(ctx, srcs, deps).all
+
+def compile_pyc(ctx, srcs, deps):
+    """Declares the bytecode of `srcs` and merges it with that of `deps`.
+
+    Args:
+        ctx: rule context of a rule carrying `PYC_ATTRS` and `PYC_TOOLCHAINS`.
+        srcs: the target's source files.
+        deps: targets whose `pyc` output group is carried transitively.
+
+    Returns:
+        struct with `own`, the depset of the bytecode `srcs` compiled to, and
+        `all`, that merged with the `pyc` output groups of `deps`. Both are
+        empty of this target's files when no Python toolchain or exec-tools
+        toolchain resolved.
+    """
     transitive = _transitive_pyc(deps)
     py_toolchain = ctx.toolchains[PY_TOOLCHAIN]
     exec_toolchain = ctx.toolchains[EXEC_TOOLS_TOOLCHAIN]
     runtime = getattr(py_toolchain, "py3_runtime", None) if py_toolchain else None
     exec_runtime = getattr(exec_toolchain, "exec_runtime", None) if exec_toolchain else None
     if runtime == None or exec_runtime == None or not getattr(runtime, "pyc_tag", None):
-        return depset(transitive = transitive)
+        return struct(own = depset(), all = depset(transitive = transitive))
 
     version = _expected_version(runtime.interpreter_version_info)
     mode = ctx.attr._pyc_invalidation_mode[BuildSettingInfo].value
@@ -160,4 +188,4 @@ def pyc_output_group(ctx, srcs, deps):
             toolchain = EXEC_TOOLS_TOOLCHAIN,
         )
         direct.append(pyc)
-    return depset(direct, transitive = transitive)
+    return struct(own = depset(direct), all = depset(direct, transitive = transitive))
