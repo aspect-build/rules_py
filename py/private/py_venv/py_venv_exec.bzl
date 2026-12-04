@@ -142,9 +142,11 @@ def _py_venv_exec_impl(ctx):
     if precompile == "sourceless":
         _check_sourceless(ctx, passed_env, inherited_env)
         venv_pyc = venv[PycInfo]
-        entrypoint = venv_pyc.colocated.get(main.short_path)
-        if entrypoint == None:
-            fail("{}: precompile = \"sourceless\" found no bytecode for main {}. Only a source a target in its own package lists in `srcs` compiles.".format(ctx.label, main.short_path))
+
+        # A main nothing compiled (another package, a generated file of
+        # another target) ships as its source, like any other uncompiled
+        # source of the sourceless set.
+        entrypoint = venv_pyc.colocated.get(main.short_path, main)
         import_sources = venv_pyc.sourceless
     embedded_args, transformed_args = launcher.append_runfile(
         file = entrypoint,
@@ -349,6 +351,12 @@ that must match the terminal's Python environment in `deps`.
 })
 
 _test_attrs = dict({
+    "sourceless_as_pycache": attr.bool(
+        default = False,
+        doc = """Internal: set by `py_pytest_test`. pytest collects and rewrites `.py` files,
+so `precompile = "sourceless"` ships `pycache` bytecode beside the sources
+instead.""",
+    ),
     # Magic attribute to make coverage --combined_report flag work.
     # There's no docs about this.
     # See https://github.com/bazelbuild/bazel/blob/fde4b67009d377a3543a3dc8481147307bd37d36/tools/test/collect_coverage.sh#L186-L194

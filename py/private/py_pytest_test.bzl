@@ -152,6 +152,9 @@ def py_pytest_test(
 
     kwargs["testonly"] = True
 
+    # pytest collects and rewrites `.py` files, which sourceless removes.
+    kwargs["sourceless_as_pycache"] = True
+
     deps = list(deps)
     main = pytest_driver_wiring(
         name = name,

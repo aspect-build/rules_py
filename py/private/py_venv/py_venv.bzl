@@ -556,6 +556,10 @@ def py_venv_link(name, venv, link_name = None, **kwargs):
     """
     link_script = str(Label("//py/private/py_venv:templates/link.py"))
     kwargs.setdefault("include_console_scripts", True)
+
+    # The link script runs from source with `isolated = False`, which
+    # sourceless refuses; it ships no bytecode whatever the flag says.
+    kwargs.setdefault("precompile", "off")
     _py_venv_exec(
         name = name,
         main = link_script,

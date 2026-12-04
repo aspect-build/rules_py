@@ -1,4 +1,4 @@
-load("//py:defs.bzl", "py_binary", "py_library", "py_pex_binary", "py_test", "py_venv")
+load("//py:defs.bzl", "py_binary", "py_library", "py_pex_binary", "py_pytest_test", "py_test", "py_unittest_test", "py_venv")
 load("//py/tests:analysis_failure_test.bzl", "analysis_failure_test")
 load(":defs.bzl", "precompile_under_coverage")
 
@@ -131,4 +131,29 @@ py_test(
     srcs = ["venv_test.py"],
     data = [":venv"],
     main = "venv_test.py",
+)
+
+# A main of another package, which nothing compiles, ships as its source.
+py_test(
+    name = "entry_main_test",
+    srcs = [
+        "mod.py",
+        "//py/tests/pyc/sourceless/entry:entry.py",
+    ],
+    imports = ["."],
+    main = "//py/tests/pyc/sourceless/entry:entry.py",
+    precompile = "sourceless",
+)
+
+py_unittest_test(
+    name = "unittest_sourceless_test",
+    srcs = ["unittest_sourceless_test.py"],
+    precompile = "sourceless",
+)
+
+py_pytest_test(
+    name = "pytest_sourceless_test",
+    srcs = ["pytest_sourceless_test.py"],
+    precompile = "sourceless",
+    deps = ["@pypi//pytest"],
 )
