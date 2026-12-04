@@ -351,6 +351,9 @@ that must match the terminal's Python environment in `deps`.
 })
 
 _test_attrs = dict({
+    # A sourceless test passes having run nothing when its runner finds tests
+    # by their source file names, so a sourceless flag ships pycache here.
+    "_test_ships_sources": attr.bool(default = True),
     "sourceless_as_pycache": attr.bool(
         default = False,
         doc = """Internal: set by `py_pytest_test`. pytest collects and rewrites `.py` files,
