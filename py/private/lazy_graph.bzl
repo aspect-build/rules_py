@@ -56,6 +56,105 @@ py_lazy_node = rule(
     dependency_resolution_rule = True,
 ) if HAS_DORMANT_DEPS else None
 
+PyLazyClosureInfo = provider(
+    doc = """What the closure check of an executable compares, carried by the real `py_library`.
+
+Materialization follows one lazy edge only (a materializer that reads what
+another one materialized crashes Bazel), so `lazy_deps` must list the
+transitive closure of a library's deferred imports. An executable checks that
+every library its runtime closure reaches has its own `lazy_deps` in that
+closure.""",
+    fields = {
+        "present": "depset of the label strings of the libraries in this target's runtime closure: itself and its deps.",
+        "required": "depset of struct(owner, dep): each library of the closure with each label of its own `lazy_deps`.",
+    },
+)
+
+def lazy_closure_info(label, lazy_dep_labels, deps):
+    """The `PyLazyClosureInfo` of a library.
+
+    Args:
+        label: the library's Label.
+        lazy_dep_labels: label strings of the library's own `lazy_deps`.
+        deps: the library's runtime deps.
+
+    Returns:
+        PyLazyClosureInfo.
+    """
+    infos = [dep[PyLazyClosureInfo] for dep in deps if PyLazyClosureInfo in dep]
+    return PyLazyClosureInfo(
+        present = depset(
+            [str(label)] + [str(dep.label) for dep in deps],
+            transitive = [info.present for info in infos],
+        ),
+        required = depset(
+            [struct(owner = str(label), dep = dep) for dep in lazy_dep_labels],
+            transitive = [info.required for info in infos],
+        ),
+    )
+
+def check_lazy_closure(ctx, targets):
+    """Fails analysis when a library of the closure misses one of its `lazy_deps`.
+
+    `targets` are the executable's deps and the libraries it materialized. A
+    dormant label it materialized counts as present as written, so an alias
+    in `lazy_deps` (a wheel of a hub, for instance) matches its entry.
+
+    Args:
+        ctx: rule context of the executable.
+        targets: its runtime deps, materialized ones included.
+    """
+    infos = [target[PyLazyClosureInfo] for target in targets if PyLazyClosureInfo in target]
+    required = depset(transitive = [info.required for info in infos]).to_list()
+    if not required:
+        return
+    requested = [
+        str(dormant_label(dep))
+        for node in getattr(ctx.attr, "lazy_graph", [])
+        for dep in node[PyLazyGraphInfo].lazy.to_list()
+    ]
+    present = {label: True for label in depset(
+        [str(target.label) for target in targets] + requested,
+        transitive = [info.present for info in infos],
+    ).to_list()}
+    missing = {}
+    for item in required:
+        if item.dep not in present:
+            missing.setdefault(item.dep, []).append(item.owner)
+    if not missing:
+        return
+    lines = [
+        "  {} (in lazy_deps of {})".format(dep, ", ".join(sorted(owners)))
+        for dep, owners in sorted(missing.items())
+    ]
+    fail(("{}: lazy_deps are materialized one edge deep, so they must list the transitive closure of " +
+          "deferred imports. These libraries are lazily imported by others in the closure but are in no " +
+          "lazy_deps or deps this target reaches:\n{}\nAdd them to lazy_deps of the library that lazily " +
+          "imports the first library of each chain.").format(ctx.label, "\n".join(lines)))
+
+def _materialize_lazy(ctx):
+    return depset(transitive = [node[PyLazyGraphInfo].lazy for node in ctx.attr.lazy_graph]).to_list()
+
+LAZY_EXECUTABLE_ATTRS = {
+    "lazy_graph": attr.label_list(
+        doc = "Internal, set by the macros: the `.lazy` nodes of `deps`, read to materialize their `lazy_deps`.",
+        for_dependency_resolution = True,
+        providers = [PyLazyGraphInfo],
+    ),
+    "_lazy": attr.label_list(materializer = _materialize_lazy),
+} if HAS_DORMANT_DEPS else {}
+
+def lazy_deps_of(ctx):
+    """The libraries an executable materialized from the `lazy_deps` of its closure.
+
+    Args:
+        ctx: rule context.
+
+    Returns:
+        list of targets, empty without `--experimental_dormant_deps`.
+    """
+    return getattr(ctx.attr, "_lazy", [])
+
 def dormant_label(dep):
     """The label of a dormant dependency.
 
@@ -116,6 +215,25 @@ def _known_without_node(dep):
     if dep.package != native.package_name() or native.existing_rule(dep.name) == None:
         return False
     return native.existing_rule(dep.name + LAZY_NODE_SUFFIX) == None
+
+def lazy_graph_of(name, deps):
+    """The nodes a target's macro hands its rule: those of its `deps`.
+
+    For use in macros only: it resolves labels against the calling package.
+
+    Args:
+        name: name of the target, which locates its repository.
+        deps: its `deps`: a list of labels, a `select()`, or None.
+
+    Returns:
+        list of node labels; empty without `--experimental_dormant_deps`.
+    """
+    if not HAS_DORMANT_DEPS or type(deps) not in ("list", "tuple"):
+        return []
+    return lazy_graph_deps(
+        [native.package_relative_label(dep) for dep in deps],
+        native.package_relative_label(":" + name).repo_name,
+    )
 
 def declare_lazy_node(name, deps, lazy_deps = [], type_deps = [], visibility = None, testonly = None):
     """Declares the `<name>.lazy` node of a target that may appear in `deps`.

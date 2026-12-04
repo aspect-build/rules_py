@@ -27,7 +27,7 @@ layout details.
 
 load("@bazel_lib//lib:expand_make_vars.bzl", "expand_locations", "expand_variables")
 load("@bazel_lib//lib:paths.bzl", "BASH_RLOCATION_FUNCTION", "to_rlocation_path")
-load("//py/private:lazy_graph.bzl", "declare_lazy_node")
+load("//py/private:lazy_graph.bzl", "HAS_DORMANT_DEPS", "LAZY_EXECUTABLE_ATTRS", "check_lazy_closure", "declare_lazy_node", "lazy_closure_info", "lazy_deps_of", "lazy_graph_of")
 load("//py/private:py_library.bzl", _py_library = "py_library_utils")
 load("//py/private:py_semantics.bzl", _py_semantics = "semantics")
 load("//py/private:transitions.bzl", "python_transition")
@@ -54,6 +54,7 @@ def _assemble_venv_target(ctx, executable, console_scripts):
     kept out of `runtime_runfiles` — present for `bazel run` on the venv
     itself, opt-in for consuming launchers.
     """
+    check_lazy_closure(ctx, ctx.attr.deps + lazy_deps_of(ctx))
     py_toolchain = _py_semantics.resolve_toolchain(ctx)
     virtual_resolution = _py_library.resolve_virtuals(ctx)
     imports_depset = _py_library.make_imports_depset(
@@ -131,7 +132,11 @@ def _venv_providers(ctx, venv, venv_only, executable = None, include_sources = F
     runfiles = venv.runtime_runfiles.merge(ctx.runfiles(files = venv_only))
     if include_sources:
         runfiles = runfiles.merge(ctx.runfiles(transitive_files = venv.transitive_sources))
-    return [
+
+    # A binary or test may be a dep of another target, whose closure check
+    # must see what this venv carries: its deps and what it materialized.
+    closure = [lazy_closure_info(ctx.label, [], ctx.attr.deps + lazy_deps_of(ctx))] if HAS_DORMANT_DEPS else []
+    return closure + [
         DefaultInfo(
             files = depset([executable]) if executable != None else None,
             executable = executable,
@@ -143,7 +148,7 @@ def _venv_providers(ctx, venv, venv_only, executable = None, include_sources = F
         coverage_common.instrumented_files_info(
             ctx,
             source_attributes = ["srcs"],
-            dependency_attributes = ["deps"],
+            dependency_attributes = ["deps"] + (["_lazy"] if hasattr(ctx.attr, "_lazy") else []),
             extensions = ["py"],
         ),
     ]
@@ -272,6 +277,7 @@ does not reinsert a wheel.
 })
 
 _lib_attrs.update(**_py_library.attrs)
+_lib_attrs.update(**LAZY_EXECUTABLE_ATTRS)
 
 # Attrs only the executable variant reads — launcher template, REPL
 # flags, env vars forwarded via RunEnvironmentInfo.
@@ -355,6 +361,10 @@ def _wrap_with_debug(rule):
             Label(":debug_venv_setting"): True,
             "//conditions:default": False,
         })
+        if "lazy_graph" not in kwargs:
+            lazy_graph = lazy_graph_of(kwargs["name"], kwargs.get("deps"))
+            if lazy_graph:
+                kwargs["lazy_graph"] = lazy_graph
         return rule(**kwargs)
 
     return helper
@@ -444,6 +454,9 @@ def py_binary_with_venv(py_rule, name, main, srcs = [], deps = [], data = [], im
         venv_kwargs["freethreaded"] = freethreaded
     venv_kwargs["srcs"] = srcs
     venv_kwargs["deps"] = deps
+    lazy_graph = lazy_graph_of(name, deps)
+    if lazy_graph:
+        venv_kwargs["lazy_graph"] = lazy_graph
     venv_kwargs["imports"] = imports
     venv_kwargs["data"] = data
 

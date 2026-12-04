@@ -1,0 +1,124 @@
+load("@rules_py//py:defs.bzl", "py_binary", "py_library", "py_pytest_test", "py_test", "py_unittest_test")
+load("@rules_py//py/tests:analysis_failure_test.bzl", "analysis_failure_test")
+
+py_library(
+    name = "init",
+    srcs = ["__init__.py"],
+    imports = [".."],
+)
+
+# a and b import each other inside functions, and b imports c the same way:
+# lazy_deps hold that closure, flattened.
+py_library(
+    name = "a",
+    srcs = ["a.py"],
+    lazy_deps = [
+        ":b",
+        ":c",
+    ],
+    deps = [":init"],
+)
+
+py_library(
+    name = "b",
+    srcs = ["b.py"],
+    lazy_deps = [
+        ":a",
+        ":c",
+    ],
+    deps = [":init"],
+)
+
+# Its wheel reaches a test only through the lazy_deps that materialize c.
+py_library(
+    name = "c",
+    srcs = ["c.py"],
+    deps = [
+        ":init",
+        "@pypi//coverage",
+    ],
+)
+
+# Depends on a alone: b and c come from the lazy_deps of a.
+py_test(
+    name = "runtime_test",
+    srcs = ["runtime_test.py"],
+    deps = [":a"],
+)
+
+# The same through the public venv a binary exposes.
+py_test(
+    name = "runtime_venv_test",
+    srcs = ["runtime_test.py"],
+    expose_venv = True,
+    main = "runtime_test.py",
+    deps = [":a"],
+)
+
+# Lists b but not what b lazily imports: the closure check names a and c.
+py_library(
+    name = "shallow",
+    lazy_deps = [":b"],
+    deps = [":init"],
+)
+
+py_test(
+    name = "shallow_bin",
+    srcs = ["runtime_test.py"],
+    main = "runtime_test.py",
+    tags = ["manual"],
+    deps = [":shallow"],
+)
+
+analysis_failure_test(
+    name = "closure_check_test",
+    expected_error = "lazy_deps are materialized one edge deep",
+    target_under_test = ":_shallow_bin.venv",
+)
+
+py_unittest_test(
+    name = "unittest_test",
+    srcs = ["test_lazy_unittest.py"],
+    deps = [":a"],
+)
+
+py_pytest_test(
+    name = "pytest_test",
+    srcs = ["test_lazy_pytest.py"],
+    pytest_args = [
+        "-p",
+        "no:cacheprovider",
+    ],
+    deps = [
+        ":a",
+        "@pypi//pytest",
+    ],
+)
+
+# A wheel straight in lazy_deps: materialized and present for the closure check.
+py_library(
+    name = "wheel_lazy",
+    srcs = ["wheel_lazy.py"],
+    lazy_deps = ["@pypi//coverage"],
+    deps = [":init"],
+)
+
+py_test(
+    name = "wheel_lazy_test",
+    srcs = ["wheel_lazy_test.py"],
+    deps = [":wheel_lazy"],
+)
+
+# A test that depends on a binary gets the lazy_deps of the binary's deps.
+py_binary(
+    name = "tool",
+    srcs = ["tool.py"],
+    deps = [":a"],
+)
+
+py_test(
+    name = "through_binary_test",
+    srcs = ["runtime_test.py"],
+    main = "runtime_test.py",
+    deps = [":tool"],
+)
