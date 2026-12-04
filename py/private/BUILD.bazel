@@ -105,6 +105,7 @@ bzl_library(
     name = "pyc",
     srcs = ["pyc.bzl"],
     deps = [
+        ":py_info_interop",
         "//py/private/toolchain:types",
         "@bazel_skylib//lib:paths",
         "@bazel_skylib//rules:common_settings",
@@ -173,6 +174,7 @@ bzl_library(
     deps = [
         ":providers",
         ":py_info",
+        ":pyc",
         ":scie",
         "//py/private/py_venv:types",
         "//py/private/toolchain:types",

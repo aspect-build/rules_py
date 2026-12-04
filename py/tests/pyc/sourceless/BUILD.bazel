@@ -1,0 +1,132 @@
+load("//py:defs.bzl", "py_binary", "py_library", "py_pex_binary", "py_test", "py_venv")
+load("//py/tests:analysis_failure_test.bzl", "analysis_failure_test")
+load(":defs.bzl", "precompile_under_coverage")
+
+package(default_testonly = True)
+
+py_library(
+    name = "lib",
+    srcs = ["libmod.py"],
+    imports = ["."],
+)
+
+py_binary(
+    name = "tool",
+    srcs = ["tool.py"],
+    imports = ["."],
+    main = "tool.py",
+)
+
+py_test(
+    name = "sourceless_test",
+    srcs = [
+        "mod.py",
+        "sourceless_test.py",
+        "//py/tests/pyc/other:other.py",
+    ],
+    data = [":tool"],
+    imports = ["."],
+    main = "sourceless_test.py",
+    precompile = "sourceless",
+    deps = [":lib"],
+)
+
+py_binary(
+    name = "app",
+    srcs = [
+        "main.py",
+        "mod.py",
+    ],
+    imports = ["."],
+    main = "main.py",
+    precompile = "sourceless",
+)
+
+precompile_under_coverage(
+    name = "app_under_coverage",
+    binary = ":app",
+)
+
+py_test(
+    name = "coverage_test",
+    srcs = ["coverage_test.py"],
+    data = [":app_under_coverage"],
+    env = {"MODE_FILE": "$(rootpath :app_under_coverage)"},
+    main = "coverage_test.py",
+)
+
+py_binary(
+    name = "optimized_option",
+    srcs = ["main.py"],
+    interpreter_options = ["-OO"],
+    main = "main.py",
+    precompile = "sourceless",
+    tags = ["manual"],
+)
+
+py_binary(
+    name = "optimized_env",
+    srcs = ["main.py"],
+    env = {"PYTHONOPTIMIZE": "1"},
+    main = "main.py",
+    precompile = "sourceless",
+    tags = ["manual"],
+)
+
+py_binary(
+    name = "optimized_inherited",
+    srcs = ["main.py"],
+    env_inherit = ["PYTHONOPTIMIZE"],
+    main = "main.py",
+    precompile = "sourceless",
+    tags = ["manual"],
+)
+
+py_binary(
+    name = "optimized_unisolated",
+    srcs = ["main.py"],
+    isolated = False,
+    main = "main.py",
+    precompile = "sourceless",
+    tags = ["manual"],
+)
+
+[
+    analysis_failure_test(
+        name = "optimized_{}_test".format(name),
+        expected_error = expected,
+        target_under_test = ":optimized_" + name,
+    )
+    for name, expected in [
+        ("option", "interpreter_options -OO asks for optimization"),
+        ("env", "remove PYTHONOPTIMIZE from env and env_inherit"),
+        ("inherited", "remove PYTHONOPTIMIZE from env and env_inherit"),
+        ("unisolated", "needs isolated = True"),
+    ]
+]
+
+py_pex_binary(
+    name = "app_pex",
+    binary = ":app",
+    tags = ["manual"],
+)
+
+analysis_failure_test(
+    name = "pex_test",
+    expected_error = "a pex packages sources and compiles them on its own interpreter",
+    target_under_test = ":app_pex",
+)
+
+py_venv(
+    name = "venv",
+    srcs = ["mod.py"],
+    imports = ["."],
+    precompile = "sourceless",
+)
+
+py_test(
+    name = "venv_test",
+    srcs = ["venv_test.py"],
+    data = [":venv"],
+    main = "venv_test.py",
+)

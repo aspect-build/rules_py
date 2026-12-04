@@ -87,7 +87,8 @@ def assemble_venv(
         site_merge_script_py,
         console_script_tmpl,
         windows_long_paths_py,
-        venv_name):
+        venv_name,
+        refuse_optimized = False):
     """Declare every file + symlink that makes up a venv for a target.
 
     Args:
@@ -120,6 +121,9 @@ def assemble_venv(
         extension modules from paths longer than MAX_PATH (usually
         `ctx.file._windows_long_paths`). Only installed when `is_windows`.
       venv_name: str — the venv dir basename (e.g. "." + venv_stem).
+      refuse_optimized: Whether the interpreter exits at startup when run
+        optimized (`-O` or `PYTHONOPTIMIZE`): a sourceless venv ships
+        unoptimized bytecode with no source to recompile.
 
     Returns:
       struct with:
@@ -332,6 +336,14 @@ def assemble_venv(
         "os.environ[\"PATH\"] = _path if _venv_bin in _path.split(os.pathsep) " +
         "else _venv_bin + os.pathsep + _path; del _venv_bin, _path",
     )
+
+    # Sourceless bytecode is compiled unoptimized and has no source to fall
+    # back on, so an optimized interpreter would run it with its asserts.
+    if refuse_optimized:
+        pth_lines.add(
+            "import os, sys; sys.flags.optimize and (sys.stderr.write(" +
+            "\"sourceless bytecode is unoptimized; unset PYTHONOPTIMIZE and -O, or use precompile = \\\"pycache\\\"\\n\"), os._exit(1))",
+        )
 
     # allow_closure lets _format_imp capture fully_covered_site_pkgs /
     # known_layout_site_pkgs so we don't have to materialise imports_depset

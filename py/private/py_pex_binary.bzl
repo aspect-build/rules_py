@@ -24,6 +24,7 @@ load("@bazel_lib//lib:paths.bzl", "to_rlocation_path")
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("//py/private:providers.bzl", "PyWheelsInfo")
 load("//py/private:py_info.bzl", "PyInfo")
+load("//py/private:pyc.bzl", "PycInfo")
 load("//py/private:scie.bzl", "scie_platform_for_triple")
 load("//py/private/py_venv:types.bzl", "PY_VENV_KINDS", "VirtualenvInfo", "venv_root")
 load("//py/private/py_venv:virtuals_resolvers.bzl", "VENV_OWNED_ROOTS")
@@ -268,6 +269,8 @@ def _scie_archive(label, basename):
 
 def _py_python_pex_impl(ctx):
     binary = ctx.attr.binary
+    if PycInfo in binary and binary[PycInfo].precompile == "sourceless":
+        fail("{}: {} is precompile = \"sourceless\"; a pex packages sources and compiles them on its own interpreter. Use precompile = \"off\" or \"pycache\" for it.".format(ctx.label, binary.label))
     binary_default = binary[DefaultInfo]
 
     # py_venv_exec emits depset([launcher, main]) — the non-executable file is

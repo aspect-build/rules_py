@@ -286,8 +286,9 @@ _LayerInfo = provider(
         "source_files": "depset[File] — default source layer candidates, collected from venv providers, binary outputs, and opaque runtime deps; bytes owned by other layers are dropped by the source tar's skip set.",
         "python_sources": "depset[File] — first-party Python `srcs` of library and venv targets, kept apart from the other source layer candidates.",
         "python_bytecode": "depset[File] — the `__pycache__/` bytecode those `srcs` compile to (`PycInfo.own`), shipped beside them when the binaries run in `pycache` mode.",
+        "python_sourceless": "depset[File] — what replaces those `srcs` when the binaries run in `sourceless` mode (`PycInfo.sourceless_own`): colocated `.pyc` files, and the sources nothing compiled.",
         "pip_packages": "depset[struct] — fully transitive pip packages with per-package layers.",
-        "first_party_layers": "depset[struct(label, files, group, bytecode)] — first-party PyInfo targets matched by py_layer_tier.groups; `bytecode` is their own `PycInfo.own`, which joins the group's layer in `pycache` mode.",
+        "first_party_layers": "depset[struct(label, files, group, bytecode, sourceless)] — first-party PyInfo targets matched by py_layer_tier.groups; `bytecode` is their own `PycInfo.own`, which joins the group's layer in `pycache` mode, and `sourceless` replaces `files` in `sourceless` mode.",
         "interpreter_layer": "struct(tar, group, interpreter_files) | None — prebuilt interpreter layer tar + its group name + the files used to build it, declared at the toolchain target's namespace so the tar action-shares across every py_image_layer using that toolchain config. tar=None at the toolchain node when no interpreter group is configured.",
     },
 )
@@ -470,6 +471,7 @@ def _layer_aspect_impl(target, ctx):
             source_files = depset(),
             python_sources = depset(),
             python_bytecode = depset(),
+            python_sourceless = depset(),
             pip_packages = depset(),
             first_party_layers = depset(),
             interpreter_layer = interp_layer,
@@ -479,6 +481,7 @@ def _layer_aspect_impl(target, ctx):
     transitive_source = [info.source_files for info in dep_infos]
     transitive_python = [info.python_sources for info in dep_infos]
     transitive_bytecode = [info.python_bytecode for info in dep_infos]
+    transitive_sourceless = [info.python_sourceless for info in dep_infos]
     transitive_pkgs = [info.pip_packages for info in dep_infos]
     transitive_fp = [info.first_party_layers for info in dep_infos]
     transitive_interp = [info.interpreter_layer for info in dep_infos if info.interpreter_layer != None]
@@ -497,6 +500,7 @@ def _layer_aspect_impl(target, ctx):
             source_files = depset(transitive = transitive_source),
             python_sources = depset(transitive = transitive_python),
             python_bytecode = depset(transitive = transitive_bytecode),
+            python_sourceless = depset(transitive = transitive_sourceless),
             pip_packages = depset(
                 direct = [struct(
                     artifact_key = wheel.install_tree,
@@ -514,6 +518,7 @@ def _layer_aspect_impl(target, ctx):
     own_source = []
     own_python = []
     own_bytecode = []
+    own_sourceless = []
     own_fp = []
     interpreter_layer = None
     kind = ctx.rule.kind
@@ -537,6 +542,7 @@ def _layer_aspect_impl(target, ctx):
             source_files = depset(transitive = transitive_source),
             python_sources = depset(transitive = transitive_python),
             python_bytecode = depset(transitive = transitive_bytecode),
+            python_sourceless = depset(transitive = transitive_sourceless),
             pip_packages = depset(transitive = transitive_pkgs),
             first_party_layers = depset(transitive = transitive_fp),
             interpreter_layer = interp,
@@ -549,16 +555,19 @@ def _layer_aspect_impl(target, ctx):
         label_str = normalize_label(str(target.label))
         fp_group = plan.whole_groups.get(label_str, None)
         own_pyc = target[PycInfo].own if PycInfo in target else depset()
+        own_replacing = target[PycInfo].sourceless_own if PycInfo in target else target[DefaultInfo].files
         if fp_group != None:
             own_fp.append(struct(
                 label = label_str,
                 files = own_depset,
                 group = fp_group,
                 bytecode = own_pyc,
+                sourceless = depset(transitive = [own_replacing] + _opaque_dep_files(ctx.rule.attr, ("data", "deps"))),
             ))
         else:
             own_python.append(target[DefaultInfo].files)
             own_bytecode.append(own_pyc)
+            own_sourceless.append(own_replacing)
             own_source.extend(_opaque_dep_files(ctx.rule.attr, ("data", "deps")))
 
     if VirtualenvInfo in target:
@@ -568,6 +577,9 @@ def _layer_aspect_impl(target, ctx):
         own_python.append(depset(ctx.rule.files.srcs))
         if PycInfo in target:
             own_bytecode.append(target[PycInfo].own)
+            own_sourceless.append(target[PycInfo].sourceless_own)
+        else:
+            own_sourceless.append(depset(ctx.rule.files.srcs))
         own_source.extend(_opaque_dep_files(ctx.rule.attr, ("data", "deps")))
         if PY_TOOLCHAIN in ctx.rule.toolchains:
             py_tc = ctx.rule.toolchains[PY_TOOLCHAIN]
@@ -596,6 +608,7 @@ def _layer_aspect_impl(target, ctx):
         source_files = depset(transitive = transitive_source + own_source),
         python_sources = depset(transitive = transitive_python + own_python),
         python_bytecode = depset(transitive = transitive_bytecode + own_bytecode),
+        python_sourceless = depset(transitive = transitive_sourceless + own_sourceless),
         pip_packages = depset(transitive = transitive_pkgs),
         first_party_layers = depset(direct = own_fp, transitive = transitive_fp),
         interpreter_layer = interpreter_layer,
@@ -1159,7 +1172,9 @@ def _py_image_layer_impl(ctx):
         fail("py_image_layer requires at least one binary")
     single_binary = len(binaries) == 1
     infos = [binary[_LayerInfo] for binary in binaries]
-    pycache = _image_precompile_mode(binaries) == "pycache"
+    precompile = _image_precompile_mode(binaries)
+    pycache = precompile == "pycache"
+    sourceless = precompile == "sourceless"
     bsdtar, bsdtar_files = _tar_toolchain(ctx)
 
     # Normalized labels can collide across lock universes, and one wheel target
@@ -1273,7 +1288,7 @@ def _py_image_layer_impl(ctx):
                 if entry.label in seen_fp_labels:
                     continue
                 seen_fp_labels.add(entry.label)
-            fp_group_files.setdefault(entry.group, []).append(entry.files)
+            fp_group_files.setdefault(entry.group, []).append(entry.sourceless if sourceless else entry.files)
             if pycache:
                 fp_group_files[entry.group].append(entry.bytecode)
     fp_by_group = {group: [depset(transitive = files)] for group, files in fp_group_files.items()}
@@ -1300,7 +1315,10 @@ def _py_image_layer_impl(ctx):
         group,
     )
 
-    layer_sources = [info.source_files for info in infos] + [info.python_sources for info in infos]
+    layer_sources = [info.source_files for info in infos] + [
+        info.python_sourceless if sourceless else info.python_sources
+        for info in infos
+    ]
     if pycache:
         layer_sources.extend([info.python_bytecode for info in infos])
     if repo_mapping != None:
@@ -1607,7 +1625,9 @@ def py_image_layer(
 
     Binaries built with `precompile = "pycache"` (or `--@rules_py//py:precompile=pycache`)
     ship each first-party source's `__pycache__/` bytecode in the same layer as the
-    source: a first-party group's layer or the "default" layer. All binaries of one
+    source: a first-party group's layer or the "default" layer. Binaries built with
+    `precompile = "sourceless"` ship each compiled first-party source's colocated
+    `.pyc` in that layer in place of the source. All binaries of one
     `py_image_layer` must share a precompile mode.
 
     Args:
