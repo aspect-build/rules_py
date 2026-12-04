@@ -290,6 +290,7 @@ def _py_python_pex_impl(ctx):
 
     wheels = closure.wheels
     wheels_list = wheels.to_list()
+
     # The binary's runfiles without the bytecode a `pycache` binary ships, so
     # the pex neither waits for nor hashes files it never packages.
     pyc_info = binary[PycInfo] if PycInfo in binary else None
