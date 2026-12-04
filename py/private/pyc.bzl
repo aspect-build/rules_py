@@ -26,6 +26,8 @@ The `pyc` output group holds the same depset, for users who request it with
 
 PYC_MODES = ["checked-hash", "unchecked-hash"]
 
+PRECOMPILE_MODES = ["off", "pycache"]
+
 PYC_TOOLCHAINS = [
     config_common.toolchain_type(PY_TOOLCHAIN, mandatory = False),
     config_common.toolchain_type(EXEC_TOOLS_TOOLCHAIN, mandatory = False),
@@ -41,6 +43,48 @@ PYC_ATTRS = {
         providers = [BuildSettingInfo],
     ),
 }
+
+PRECOMPILE_ATTRS = {
+    "precompile": attr.string(
+        default = "",
+        values = [""] + PRECOMPILE_MODES,
+        doc = """Whether the runfiles carry the bytecode of this target's sources and deps.
+
+`"pycache"` adds the `pyc` output group: each first-party source's PEP 3147
+`__pycache__/<stem>.<cache tag>.pyc`, beside the source, so imports load it
+instead of compiling. `"off"` ships sources alone. Unset (`""`) defers to
+`--@rules_py//py:precompile`, which defaults to `"off"`. The bytecode is
+compiled by the libraries themselves, so the mode never changes their
+configuration.
+""",
+    ),
+    "_precompile_flag": attr.label(
+        default = "//py:precompile",
+        providers = [BuildSettingInfo],
+    ),
+}
+
+def precompile_mode(ctx):
+    """The precompile mode of a rule carrying `PRECOMPILE_ATTRS`.
+
+    Args:
+        ctx: rule context.
+
+    Returns:
+        `"off"` or `"pycache"`: the `precompile` attribute, else the flag.
+    """
+    return ctx.attr.precompile or ctx.attr._precompile_flag[BuildSettingInfo].value
+
+def pyc_of(targets):
+    """The `PycInfo` bytecode of `targets`, as one depset.
+
+    Args:
+        targets: targets that may carry `PycInfo`.
+
+    Returns:
+        depset of bytecode files.
+    """
+    return depset(transitive = _transitive_pyc(targets))
 
 _PRERELEASE_ABBREVS = {"alpha": "a", "beta": "b", "candidate": "rc"}
 
