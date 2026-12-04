@@ -27,7 +27,7 @@ layout details.
 
 load("@bazel_lib//lib:expand_make_vars.bzl", "expand_locations", "expand_variables")
 load("@bazel_lib//lib:paths.bzl", "BASH_RLOCATION_FUNCTION", "to_rlocation_path")
-load("//py/private:lazy_graph.bzl", "LAZY_EXECUTABLE_ATTRS", "check_lazy_closure", "declare_lazy_node", "lazy_deps_of", "lazy_graph_of")
+load("//py/private:lazy_graph.bzl", "HAS_DORMANT_DEPS", "LAZY_EXECUTABLE_ATTRS", "check_lazy_closure", "declare_lazy_node", "lazy_closure_info", "lazy_deps_of", "lazy_graph_of")
 load("//py/private:py_library.bzl", _py_library = "py_library_utils")
 load("//py/private:py_semantics.bzl", _py_semantics = "semantics")
 load("//py/private:transitions.bzl", "python_transition")
@@ -133,7 +133,10 @@ def _venv_providers(ctx, venv, venv_only, executable = None, include_sources = F
     if include_sources:
         runfiles = runfiles.merge(ctx.runfiles(transitive_files = venv.transitive_sources))
 
-    return [
+    # A binary or test may be a dep of another target, whose closure check
+    # must see what this venv carries: its deps and what it materialized.
+    closure = [lazy_closure_info(ctx.label, [], ctx.attr.deps + lazy_deps_of(ctx))] if HAS_DORMANT_DEPS else []
+    return closure + [
         DefaultInfo(
             files = depset([executable]) if executable != None else None,
             executable = executable,
