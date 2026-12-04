@@ -51,7 +51,7 @@ def py_library(name, lazy_deps = [], type_deps = [], **kwargs):
         name = name + LAZY_NODE_SUFFIX,
         visibility = kwargs.get("visibility"),
         deps = lazy_graph_deps(
-            [native.package_relative_label(dep) for dep in kwargs["deps"]] if type(kwargs.get("deps")) == "list" else None,
+            [native.package_relative_label(dep) for dep in kwargs["deps"]] if type(kwargs.get("deps")) in ("list", "tuple") else None,
             native.package_relative_label(":" + name).repo_name,
         ),
         lazy_deps = lazy_deps,

@@ -537,7 +537,7 @@ an importable `main()` for custom setup/teardown around pytest).
 | Name  | Description | Default Value |
 | :------------- | :------------- | :------------- |
 | <a id="py_pytest_main-name"></a>name |  The name of the runable target that updates the test entry file.   |  none |
-| <a id="py_pytest_main-py_library"></a>py_library |  Use this attribute to override the default py_library rule.   |  `<rule py_library>` |
+| <a id="py_pytest_main-py_library"></a>py_library |  Use this attribute to override the default py_library rule.   |  `<function py_library from //py/private:py_library_macro.bzl>` |
 | <a id="py_pytest_main-deps"></a>deps |  A list containing the pytest library target, e.g., @pypi_pytest//:pkg.   |  `[]` |
 | <a id="py_pytest_main-data"></a>data |  A list of data dependencies to pass to the py_library target.   |  `[]` |
 | <a id="py_pytest_main-testonly"></a>testonly |  A boolean indicating if the py_library target is testonly.   |  `True` |

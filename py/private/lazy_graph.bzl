@@ -99,7 +99,7 @@ def lazy_graph_deps(deps, repo_name):
     Returns:
         list of node labels.
     """
-    if deps == None or type(deps) != "list":
+    if deps == None or type(deps) not in ("list", "tuple"):
         return []
     return [lazy_node_label(dep) for dep in deps if dep.repo_name == repo_name]
 
