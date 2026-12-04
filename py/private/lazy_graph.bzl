@@ -183,11 +183,12 @@ def lazy_node_label(dep):
 def lazy_graph_deps(deps, repo_name):
     """The nodes a library's node points at, derived from its eager `deps`.
 
-    Only a `py_library` has a node, and a node cannot point at anything but
-    another node. Deps of other repositories (wheels, `rules_python` targets,
-    libraries of other modules) are left out, and so is a `select()`, which a
-    node cannot hold. A target of the library's own repository that is not a
-    `py_library` (an alias, a `rules_python` or proto target) needs a
+    A node cannot point at anything but another node. Deps of other
+    repositories (wheels, `rules_python` targets, libraries of other modules)
+    are left out, and so is a `select()`, which a node cannot hold. So is a
+    target of the calling package already declared without a node. A target
+    of another package of the same repository that is not a rules_py library,
+    binary or test (an alias, a `rules_python` or proto target) needs a
     `<dep>.lazy` declared beside it, usually an alias to
     `@rules_py//py:no_lazy_graph`.
 
@@ -200,7 +201,20 @@ def lazy_graph_deps(deps, repo_name):
     """
     if deps == None or type(deps) not in ("list", "tuple"):
         return []
-    return [lazy_node_label(dep) for dep in deps if dep.repo_name == repo_name]
+    return [lazy_node_label(dep) for dep in deps if dep.repo_name == repo_name and not _known_without_node(dep)]
+
+def _known_without_node(dep):
+    """Whether `dep` is a target of this package already declared without a node.
+
+    Every macro that declares a node does so next to its target, so a target
+    of the calling package that exists without `<name>.lazy` (a `genrule`, a
+    proto or `rules_python` target, a test fixture) has none and is left out.
+    A target declared later in the file, or in another package, cannot be
+    seen and is assumed to have one.
+    """
+    if dep.package != native.package_name() or native.existing_rule(dep.name) == None:
+        return False
+    return native.existing_rule(dep.name + LAZY_NODE_SUFFIX) == None
 
 def lazy_graph_of(name, deps):
     """The nodes a target's macro hands its rule: those of its `deps`.
