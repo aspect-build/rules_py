@@ -151,33 +151,6 @@ Must not be testonly. `py_image_layer` transitions the `//py:layer_tier` flag to
 | <a id="py_layer_tier-strip_prefix"></a>strip_prefix |  Prefix stripped from source file paths. Empty means use the binary's short_path.   | String | optional |  `""`  |
 
 
-<a id="py_unpacked_wheel"></a>
-
-## py_unpacked_wheel
-
-<pre>
-load("@rules_py//py:defs.bzl", "py_unpacked_wheel")
-
-py_unpacked_wheel(<a href="#py_unpacked_wheel-name">name</a>, <a href="#py_unpacked_wheel-src">src</a>, <a href="#py_unpacked_wheel-console_scripts">console_scripts</a>, <a href="#py_unpacked_wheel-data_files">data_files</a>, <a href="#py_unpacked_wheel-namespace_entries">namespace_entries</a>, <a href="#py_unpacked_wheel-namespace_top_levels">namespace_top_levels</a>,
-                  <a href="#py_unpacked_wheel-top_levels">top_levels</a>)
-</pre>
-
-
-
-**ATTRIBUTES**
-
-
-| Name  | Description | Type | Mandatory | Default |
-| :------------- | :------------- | :------------- | :------------- | :------------- |
-| <a id="py_unpacked_wheel-name"></a>name |  A unique name for this target.   | <a href="https://bazel.build/concepts/labels#target-names">Name</a> | required |  |
-| <a id="py_unpacked_wheel-src"></a>src |  The Wheel file, as defined by https://packaging.python.org/en/latest/specifications/binary-distribution-format/#binary-distribution-format   | <a href="https://bazel.build/concepts/labels">Label</a> | required |  |
-| <a id="py_unpacked_wheel-console_scripts"></a>console_scripts |  Console-script entry points declared by this wheel, in the form `"name=module:func"`.<br><br>`py_binary` consumes these via `PyWheelsInfo` to generate executable wrappers under `<venv>/bin/<name>`. Typically populated from the wheel's `*.dist-info/entry_points.txt` `[console_scripts]` section.   | List of strings | optional |  `[]`  |
-| <a id="py_unpacked_wheel-data_files"></a>data_files |  PEP 427 `.data/data/` prefix-relative install paths (e.g. `share/foo/bar.txt`).<br><br>Venv assembly projects these into the venv prefix via `ctx.actions.symlink`. Typically populated by the `uv` wheel-install repo rule; hand-written `py_unpacked_wheel` targets may set it to expose data files shipped under the wheel's `<name>-<version>.data/data/` tree.<br><br>Must list the wheel's prefix tree **completely**. Assembly binds a whole directory with a single symlink when one wheel owns everything resolved beneath it, so an undeclared file sitting next to a declared one is still reachable under `sys.prefix` — an under-declared list changes which collisions are reported, not what the venv exposes.   | List of strings | optional |  `[]`  |
-| <a id="py_unpacked_wheel-namespace_entries"></a>namespace_entries |  Concrete entries this wheel installs beneath its `namespace_top_levels`.<br><br>See the equivalent attribute on the `whl_install` rule for the full story; short version: `/`-joined paths like `jaraco/functools` that let venv assembly materialise a merged namespace directory out of per-entry symlinks, so static tools that inspect `site-packages/` directly see the package. When empty, namespace merging falls back to `.pth`-based resolution (runtime-only).   | List of strings | optional |  `[]`  |
-| <a id="py_unpacked_wheel-namespace_top_levels"></a>namespace_top_levels |  Subset of `top_levels` that are PEP 420 namespace packages.<br><br>See the equivalent attribute on the `whl_install` rule for the full story; short version: names listed here suppress collision errors when multiple wheels claim the same top-level, because Python's namespace machinery is meant to merge their contributions.   | List of strings | optional |  `[]`  |
-| <a id="py_unpacked_wheel-top_levels"></a>top_levels |  Complete list of immediate entries the wheel installs into site-packages.<br><br>When set, downstream rules can assemble a merged `site-packages/` tree via `ctx.actions.symlink` instead of relying on `.pth` entries. The list must include packages, modules, `.pth` files, and `*.dist-info` directories. If left empty (the default), other rules preserve the complete wheel root and fall back to `.pth`-based import resolution.<br><br>Typically populated by the `uv` wheel-install repo rule. Hand-written `py_unpacked_wheel` targets may populate this to opt into symlink-based venv assembly.   | List of strings | optional |  `[]`  |
-
-
 <a id="whl_filegroup"></a>
 
 ## whl_filegroup
@@ -765,6 +738,32 @@ ORed, `*` is fnmatch). Unknown args are rejected rather than ignored.
 | <a id="py_unittest_test-deps"></a>deps |  Dependencies. `coverage` is required only for coverage; JUnit XML is emitted by a built-in writer, so no third-party runner is needed.   |  `[]` |
 | <a id="py_unittest_test-resolutions"></a>resolutions |  virtual-dep resolutions, a dict of virtual dependency name to the label of an installed package providing it.   |  `None` |
 | <a id="py_unittest_test-kwargs"></a>kwargs |  forwarded to the underlying test rule and sibling py_venv.   |  none |
+
+
+<a id="py_unpacked_wheel"></a>
+
+## py_unpacked_wheel
+
+<pre>
+load("@rules_py//py:defs.bzl", "py_unpacked_wheel")
+
+py_unpacked_wheel(<a href="#py_unpacked_wheel-name">name</a>, <a href="#py_unpacked_wheel-kwargs">**kwargs</a>)
+</pre>
+
+A wheel unpacked for use in `deps`.
+
+It has no lazy imports, so under `--experimental_dormant_deps` it also
+declares `<name>.lazy` as the empty node, which the `.lazy` node of a
+library depending on it points at.
+
+
+**PARAMETERS**
+
+
+| Name  | Description | Default Value |
+| :------------- | :------------- | :------------- |
+| <a id="py_unpacked_wheel-name"></a>name |  the target's name.   |  none |
+| <a id="py_unpacked_wheel-kwargs"></a>kwargs |  the attributes of the `py_unpacked_wheel` rule.   |  none |
 
 
 <a id="py_venv"></a>

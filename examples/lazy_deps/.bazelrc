@@ -1,0 +1,7 @@
+# The root's Aspect rc; see e2e/crossbuild/.bazelrc for why .aspect/generated/ is committed here.
+try-import %workspace%/../../.aspect/bazelrc
+import %workspace%/../../bazel/workspace.bazelrc
+
+# lazy_deps and type_deps stay out of the build graph only with dormant
+# dependencies; without the flag they join deps and the cycle below fails.
+common --experimental_dormant_deps
