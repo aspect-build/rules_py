@@ -83,6 +83,20 @@ bzl_library(
 )
 
 bzl_library(
+    name = "lazy_graph",
+    srcs = ["lazy_graph.bzl"],
+)
+
+bzl_library(
+    name = "py_library_macro",
+    srcs = ["py_library_macro.bzl"],
+    deps = [
+        ":lazy_graph",
+        ":py_library",
+    ],
+)
+
+bzl_library(
     name = "py_library",
     srcs = ["py_library.bzl"],
     deps = [

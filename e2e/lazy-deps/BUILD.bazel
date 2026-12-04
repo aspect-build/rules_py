@@ -1,0 +1,128 @@
+load("@rules_py//py:defs.bzl", "py_library")
+load("@rules_python//python:defs.bzl", rules_python_py_library = "py_library")
+load(":graph_test.bzl", "lazy_graph_test")
+
+# a and b import each other inside functions, and a imports c the same way.
+# lazy_deps hold the transitive lazy closure, as a generator would flatten it.
+py_library(
+    name = "a",
+    srcs = ["a.py"],
+    lazy_deps = [
+        ":b",
+        ":c",
+    ],
+    type_deps = [":t"],
+)
+
+py_library(
+    name = "b",
+    srcs = ["b.py"],
+    lazy_deps = [
+        ":a",
+        ":c",
+    ],
+)
+
+py_library(
+    name = "c",
+    srcs = ["c.py"],
+)
+
+py_library(
+    name = "t",
+    srcs = ["t.py"],
+)
+
+# Reaches a's lazy imports through an eager dep.
+py_library(
+    name = "eager",
+    deps = [":a"],
+)
+
+lazy_graph_test(
+    name = "cycle_test",
+    lazy = [
+        ":b",
+        ":c",
+    ],
+    target_under_test = ":a.lazy",
+    types = [":t"],
+)
+
+lazy_graph_test(
+    name = "back_edge_test",
+    lazy = [
+        ":a",
+        ":c",
+    ],
+    target_under_test = ":b.lazy",
+)
+
+lazy_graph_test(
+    name = "through_eager_deps_test",
+    lazy = [
+        ":b",
+        ":c",
+    ],
+    target_under_test = ":eager.lazy",
+    types = [":t"],
+)
+
+# A dep of another repository has no node and is left out of the graph.
+py_library(
+    name = "uses_other_repo",
+    deps = [
+        ":a",
+        "@other_repo//:lib",
+    ],
+)
+
+lazy_graph_test(
+    name = "other_repo_test",
+    lazy = [
+        ":b",
+        ":c",
+    ],
+    target_under_test = ":uses_other_repo.lazy",
+    types = [":t"],
+)
+
+# A dep of this repository that is not a py_library declares its node beside it.
+rules_python_py_library(
+    name = "rp",
+    srcs = ["rp.py"],
+)
+
+alias(
+    name = "rp.lazy",
+    actual = "@rules_py//py:no_lazy_graph",
+)
+
+py_library(
+    name = "uses_rules_python",
+    deps = [
+        ":a",
+        ":rp",
+    ],
+)
+
+lazy_graph_test(
+    name = "rules_python_test",
+    lazy = [
+        ":b",
+        ":c",
+    ],
+    target_under_test = ":uses_rules_python.lazy",
+    types = [":t"],
+)
+
+# A node cannot take a select(), so one in deps leaves the eager graph out.
+py_library(
+    name = "selected",
+    deps = select({"//conditions:default": [":a"]}),
+)
+
+lazy_graph_test(
+    name = "select_test",
+    target_under_test = ":selected.lazy",
+)
