@@ -225,6 +225,7 @@ def _py_venv_exec_impl(ctx):
         ),
         OutputGroupInfo(**{PYC_OUTPUT_GROUP: pyc}),
         PycInfo(
+            transitive = pyc,
             own = depset(),
             precompile = precompile,
             sourceless = venv[PycInfo].sourceless if PycInfo in venv else vinfo.transitive_sources,
