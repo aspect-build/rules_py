@@ -3,7 +3,7 @@
 load("@bazel_skylib//lib:paths.bzl", "paths")
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
 load("//py/private:py_info_interop.bzl", "RulesPythonPyInfo")
-load("//py/private:pyc.bzl", "PYC_TOOLCHAINS")
+load("//py/private:pyc.bzl", "PYC_TOOLCHAINS", "PycInfo")
 load("//py/private/toolchain:types.bzl", "EXEC_TOOLS_TOOLCHAIN", "PY_TOOLCHAIN")
 
 def _fake_rules_python_library_impl(ctx):
@@ -125,4 +125,34 @@ def _stamps_test_impl(ctx):
 stamps_test = analysistest.make(
     _stamps_test_impl,
     attrs = {"expected": attr.string_list()},
+)
+
+def _fake_forwarder_impl(ctx):
+    sources = depset(ctx.files.generated)
+    return [
+        DefaultInfo(files = sources, runfiles = ctx.runfiles(files = ctx.files.generated)),
+        RulesPythonPyInfo(
+            transitive_sources = sources,
+            transitive_pyc_files = depset(),
+            imports = depset(),
+        ),
+    ]
+
+fake_forwarder = rule(
+    implementation = _fake_forwarder_impl,
+    doc = "A @rules_python forwarder without `srcs`, as py_proto_library is, whose PyInfo lists generated sources.",
+    attrs = {"generated": attr.label_list(allow_files = [".py"])},
+)
+
+def _sourceless_keeps_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    sourceless = _names(target[PycInfo].sourceless)
+    for path in ctx.attr.sources:
+        asserts.true(env, path in sourceless, path + " ships under sourceless")
+    return analysistest.end(env)
+
+sourceless_keeps_test = analysistest.make(
+    _sourceless_keeps_test_impl,
+    attrs = {"sources": attr.string_list(mandatory = True)},
 )
