@@ -56,7 +56,7 @@ def py_library(name, lazy_deps = [], type_deps = [], **kwargs):
 
     _py_library_rule(
         name = name,
-        lazy_dep_labels = [str(native.package_relative_label(dep)) for dep in lazy_deps],
+        lazy_dep_labels = [str(native.package_relative_label(dep)) for dep in (lazy_deps or [])],
         **kwargs
     )
     py_lazy_node(
