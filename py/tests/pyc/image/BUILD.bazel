@@ -1,4 +1,5 @@
-load("//py:defs.bzl", "py_binary", "py_image_layer", "py_layer_tier", "py_library", "py_test")
+load("@bazel_skylib//rules:build_test.bzl", "build_test")
+load("//py:defs.bzl", "py_binary", "py_image_layer", "py_layer_tier", "py_library", "py_test", "py_venv")
 load("//py/tests:analysis_failure_test.bzl", "analysis_failure_test")
 
 py_library(
@@ -88,4 +89,26 @@ analysis_failure_test(
     name = "mixed_modes_test",
     expected_error = "py_image_layer binaries must share a precompile mode",
     target_under_test = ":mixed_layers",
+)
+
+# An executable venv reports no precompile mode of its own; in an image it
+# counts as `off`, so it combines with an `off` binary.
+py_venv(
+    name = "venv",
+    srcs = ["main.py"],
+    deps = [":plain"],
+)
+
+py_image_layer(
+    name = "venv_and_binary_layers",
+    binaries = [
+        ":app_off",
+        ":venv",
+    ],
+    tags = ["manual"],
+)
+
+build_test(
+    name = "venv_and_binary_layers_test",
+    targets = [":venv_and_binary_layers"],
 )
