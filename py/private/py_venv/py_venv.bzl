@@ -29,7 +29,7 @@ load("@bazel_lib//lib:expand_make_vars.bzl", "expand_locations", "expand_variabl
 load("@bazel_lib//lib:paths.bzl", "BASH_RLOCATION_FUNCTION", "to_rlocation_path")
 load("//py/private:py_library.bzl", _py_library = "py_library_utils")
 load("//py/private:py_semantics.bzl", _py_semantics = "semantics")
-load("//py/private:pyc.bzl", "PRECOMPILE_ATTRS", "PYC_ATTRS", "PYC_OUTPUT_GROUP", "PycInfo", "compile_pyc", "precompile_mode")
+load("//py/private:pyc.bzl", "PRECOMPILE_ATTRS", "PYC_ATTRS", "PYC_OUTPUT_GROUP", "compile_pyc", "make_pyc_info", "precompile_mode")
 load("//py/private:transitions.bzl", "python_transition")
 load("//py/private/toolchain:types.bzl", "EXEC_TOOLS_TOOLCHAIN", "PY_TOOLCHAIN")
 load(":py_venv_exec.bzl", _py_venv_exec = "py_venv_exec")
@@ -86,6 +86,7 @@ def _assemble_venv_target(ctx, executable, console_scripts):
         console_script_tmpl = ctx.file._console_script_tmpl if console_scripts else None,
         windows_long_paths_py = ctx.file._windows_long_paths,
         venv_name = ".{}".format(venv_stem),
+        refuse_optimized = executable and precompile_mode(ctx) == "sourceless",
     )
     venv_only = assembled.console_scripts + ([assembled.activate] if assembled.activate != None else [])
 
@@ -130,13 +131,20 @@ def _venv_providers(ctx, venv, venv_only, executable = None, include_sources = F
     """Providers emitted by both the executable and lib variants.
 
     `precompile` is the executable variant's mode; in `"pycache"` its own
-    runfiles carry the `pyc` output group. The lib variant passes None: the
-    launcher that consumes it decides.
+    runfiles carry the `pyc` output group, and in `"sourceless"` they carry
+    the sourceless set in place of the sources. The lib variant passes None:
+    the launcher that consumes it decides.
     """
     runfiles = venv.runtime_runfiles.merge(ctx.runfiles(files = venv_only))
-    pyc = compile_pyc(ctx, ctx.files.srcs, ctx.attr.deps)
+    pyc = compile_pyc(
+        ctx,
+        ctx.files.srcs,
+        ctx.attr.deps,
+        extra_sources = _py_library.resolve_virtuals(ctx).srcs,
+    )
     if include_sources:
-        runfiles = runfiles.merge(ctx.runfiles(transitive_files = venv.transitive_sources))
+        sources = pyc.sourceless if precompile == "sourceless" else venv.transitive_sources
+        runfiles = runfiles.merge(ctx.runfiles(transitive_files = sources))
     if precompile == "pycache":
         runfiles = runfiles.merge(ctx.runfiles(transitive_files = pyc.all))
     return [
@@ -150,7 +158,7 @@ def _venv_providers(ctx, venv, venv_only, executable = None, include_sources = F
         # The bytecode of the venv's first-party sources and deps; built only
         # when requested, e.g. by a `precompile = "pycache"` consumer.
         OutputGroupInfo(**{PYC_OUTPUT_GROUP: pyc.all}),
-        PycInfo(transitive = pyc.all, own = pyc.own, precompile = precompile, runfiles_without_pyc = None),
+        make_pyc_info(pyc, precompile = precompile),
         # `bazel coverage` finds this by walking the consumer's `venv` attr.
         coverage_common.instrumented_files_info(
             ctx,
@@ -548,6 +556,10 @@ def py_venv_link(name, venv, link_name = None, **kwargs):
     """
     link_script = str(Label("//py/private/py_venv:templates/link.py"))
     kwargs.setdefault("include_console_scripts", True)
+
+    # The link script runs from source with `isolated = False`, which
+    # sourceless refuses; it ships no bytecode whatever the flag says.
+    kwargs.setdefault("precompile", "off")
     _py_venv_exec(
         name = name,
         main = link_script,

@@ -269,6 +269,8 @@ def _scie_archive(label, basename):
 
 def _py_python_pex_impl(ctx):
     binary = ctx.attr.binary
+    if PycInfo in binary and binary[PycInfo].precompile == "sourceless":
+        fail("{}: {} is precompile = \"sourceless\"; a pex packages sources and compiles them on its own interpreter. Use precompile = \"off\" or \"pycache\" for it.".format(ctx.label, binary.label))
     binary_default = binary[DefaultInfo]
 
     # py_venv_exec emits depset([launcher, main]) — the non-executable file is

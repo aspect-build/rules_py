@@ -29,6 +29,7 @@ py_library(
     for mode in [
         "off",
         "pycache",
+        "sourceless",
     ]
 ]
 
@@ -58,6 +59,7 @@ py_layer_tier(
     for mode in [
         "off",
         "pycache",
+        "sourceless",
     ]
 ]
 
@@ -75,6 +77,14 @@ py_layer_tier(
         "pycache",
     ]
 ]
+
+py_test(
+    name = "sourceless_layers_test",
+    srcs = ["sourceless_layers_test.py"],
+    args = ["$(rootpaths :sourceless_layers)"],
+    data = [":sourceless_layers"],
+    main = "sourceless_layers_test.py",
+)
 
 py_image_layer(
     name = "mixed_layers",

@@ -22,6 +22,28 @@ load(":types.bzl", "VirtualenvInfo", "venv_root")
 # label at run time.
 _CONTEXTUAL_ENV_KEYS = ("BAZEL_TARGET", "BAZEL_WORKSPACE", "BAZEL_TARGET_NAME")
 
+def _optimizes(opt):
+    """Whether a single-dash interpreter option bundles `-O`; `-W`, `-X`, `-c` and `-m` take the rest as their argument."""
+    if not opt.startswith("-") or opt.startswith("--"):
+        return False
+    for letter in opt[1:].elems():
+        if not letter.isalpha() or letter in "WXcm":
+            return False
+        if letter == "O":
+            return True
+    return False
+
+def _check_sourceless(ctx, passed_env, inherited_env):
+    """Fails where the interpreter could run optimized: sourceless bytecode is
+    unoptimized and has no source to recompile, so it would keep its asserts."""
+    for opt in ctx.attr.interpreter_options:
+        if _optimizes(opt):
+            fail("{}: precompile = \"sourceless\" ships unoptimized bytecode; interpreter_options {} asks for optimization. Use precompile = \"pycache\" or \"off\".".format(ctx.label, opt))
+    if "PYTHONOPTIMIZE" in passed_env or "PYTHONOPTIMIZE" in inherited_env:
+        fail("{}: precompile = \"sourceless\" ships unoptimized bytecode; remove PYTHONOPTIMIZE from env and env_inherit, or use precompile = \"pycache\" or \"off\".".format(ctx.label))
+    if not ctx.attr.isolated:
+        fail("{}: precompile = \"sourceless\" needs isolated = True, which keeps PYTHONOPTIMIZE from the invoking environment away from its unoptimized bytecode.".format(ctx.label))
+
 def _single_venv(value):
     # A transitioned label attr may present as a single-element list.
     if type(value) == "list":
@@ -111,8 +133,23 @@ def _py_venv_exec_impl(ctx):
             embedded_args = embedded_args,
             transformed_args = transformed_args,
         )
+
+    # Sourceless ships the main's colocated bytecode in its place; CPython
+    # runs a `.pyc` path like a script.
+    precompile = precompile_mode(ctx)
+    import_sources = vinfo.transitive_sources
+    entrypoint = main
+    if precompile == "sourceless":
+        _check_sourceless(ctx, passed_env, inherited_env)
+        venv_pyc = venv[PycInfo]
+
+        # A main nothing compiled (another package, a generated file of
+        # another target) ships as its source, like any other uncompiled
+        # source of the sourceless set.
+        entrypoint = venv_pyc.colocated.get(main.short_path, main)
+        import_sources = venv_pyc.sourceless
     embedded_args, transformed_args = launcher.append_runfile(
-        file = main,
+        file = entrypoint,
         embedded_args = embedded_args,
         transformed_args = transformed_args,
     )
@@ -135,8 +172,8 @@ def _py_venv_exec_impl(ctx):
     # runtime_runfiles, so a terminal can substitute the source set without
     # re-deriving the rest.
     runfiles = ctx.runfiles(
-        files = ctx.files.data + [main],
-        transitive_files = depset(transitive = [vinfo.transitive_sources] + data_sources),
+        files = ctx.files.data + [entrypoint],
+        transitive_files = depset(transitive = [import_sources] + data_sources),
     ).merge(vinfo.runtime_runfiles).merge_all(
         [target[DefaultInfo].default_runfiles for target in ctx.attr.data],
     )
@@ -145,15 +182,15 @@ def _py_venv_exec_impl(ctx):
 
     # The bytecode beside the sources it was compiled from: the venv's own
     # sources and deps, and those of Python `data` targets, whose sources
-    # the runfiles carry too.
-    pyc = depset(transitive = [
-        pyc_of([venv]),
-        pyc_of([target for target in ctx.attr.data if has_py_info(target)]),
-    ])
-    precompile = precompile_mode(ctx)
+    # the runfiles carry too. Sourceless replaces the venv's sources only:
+    # `data` targets keep theirs, with their bytecode beside them.
+    data_pyc = pyc_of([target for target in ctx.attr.data if has_py_info(target)])
+    pyc = depset(transitive = [pyc_of([venv]), data_pyc])
     runfiles_without_pyc = depset([executable_launcher], transitive = [runfiles.files])
     if precompile == "pycache":
         runfiles = runfiles.merge(ctx.runfiles(transitive_files = pyc))
+    elif precompile == "sourceless":
+        runfiles = runfiles.merge(ctx.runfiles(transitive_files = data_pyc))
 
     instrumented_files_info = coverage_common.instrumented_files_info(
         ctx,
@@ -164,7 +201,7 @@ def _py_venv_exec_impl(ctx):
 
     providers = [
         DefaultInfo(
-            files = depset([executable_launcher, main]),
+            files = depset([executable_launcher, entrypoint]),
             executable = executable_launcher,
             runfiles = runfiles,
         ),
@@ -187,7 +224,16 @@ def _py_venv_exec_impl(ctx):
             inherited_environment = inherited_env,
         ),
         OutputGroupInfo(**{PYC_OUTPUT_GROUP: pyc}),
-        PycInfo(transitive = pyc, own = depset(), precompile = precompile, runfiles_without_pyc = runfiles_without_pyc),
+        PycInfo(
+            transitive = pyc,
+            own = depset(),
+            precompile = precompile,
+            sourceless = venv[PycInfo].sourceless if PycInfo in venv else vinfo.transitive_sources,
+            sourceless_own = depset(),
+            colocated = {},
+            colocated_own = {},
+            runfiles_without_pyc = runfiles_without_pyc,
+        ),
     ]
 
     if ctx.attr._emit_rules_python_providers[BuildSettingInfo].value:
@@ -306,6 +352,15 @@ that must match the terminal's Python environment in `deps`.
 })
 
 _test_attrs = dict({
+    # A sourceless test passes having run nothing when its runner finds tests
+    # by their source file names, so a sourceless flag ships pycache here.
+    "_test_ships_sources": attr.bool(default = True),
+    "sourceless_as_pycache": attr.bool(
+        default = False,
+        doc = """Internal: set by `py_pytest_test`. pytest collects and rewrites `.py` files,
+so `precompile = "sourceless"` ships `pycache` bytecode beside the sources
+instead.""",
+    ),
     # Magic attribute to make coverage --combined_report flag work.
     # There's no docs about this.
     # See https://github.com/bazelbuild/bazel/blob/fde4b67009d377a3543a3dc8481147307bd37d36/tools/test/collect_coverage.sh#L186-L194

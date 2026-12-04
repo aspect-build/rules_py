@@ -105,6 +105,7 @@ bzl_library(
     name = "pyc",
     srcs = ["pyc.bzl"],
     deps = [
+        ":py_info_interop",
         "//py/private/toolchain:types",
         "@bazel_skylib//lib:paths",
         "@bazel_skylib//rules:common_settings",
