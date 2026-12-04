@@ -6,6 +6,7 @@ without binding them to a particular version of that package.
 
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
+load("//py/private:lazy_graph.bzl", "HAS_DORMANT_DEPS", "lazy_closure_info", "lazy_deps_of")
 load("//py/private:providers.bzl", "PyWheelsInfo")
 load("//py/private:pth.bzl", "make_imports_depset")
 load("//py/private:py_info.bzl", "PyInfo")
@@ -21,11 +22,15 @@ def _type_stubs(files):
 def _runtime_sources(files):
     return [file for file in files if not _is_type_stub(file)]
 
+def _runtime_deps(ctx):
+    """`deps`, plus what an executable materialized from `lazy_deps`."""
+    return getattr(ctx.attr, "deps", []) + lazy_deps_of(ctx)
+
 def _make_instrumented_files_info(ctx):
     return coverage_common.instrumented_files_info(
         ctx,
         source_attributes = ["srcs"],
-        dependency_attributes = ["data", "deps"],
+        dependency_attributes = ["data", "deps"] + (["_lazy"] if hasattr(ctx.attr, "_lazy") else []),
         extensions = ["py"],
     )
 
@@ -37,7 +42,7 @@ def _make_srcs_depset(ctx, extra_depsets = []):
         direct = _runtime_sources(ctx.files.srcs),
         transitive = [
             get_transitive_sources(target)
-            for target in ctx.attr.deps
+            for target in _runtime_deps(ctx)
             if has_py_info(target)
         ] + extra_depsets,
     )
@@ -53,7 +58,7 @@ def _make_pyi_depset(ctx, extra_depsets = []):
         direct = _type_stubs(ctx.files.srcs),
         transitive = [
             get_transitive_pyi_files(target)
-            for target in ctx.attr.deps
+            for target in _runtime_deps(ctx)
         ] + [
             depset(transitive = [get_transitive_sources(target), get_transitive_pyi_files(target)])
             for target in pyi_deps
@@ -65,7 +70,7 @@ def _make_pyi_imports_depset(ctx, extra_depsets = []):
     pyi_deps = getattr(ctx.attr, "pyi_deps", [])
     return depset(transitive = extra_depsets + [
         get_pyi_imports(target)
-        for target in getattr(ctx.attr, "deps", [])
+        for target in _runtime_deps(ctx)
     ] + [
         depset(transitive = [get_py_info(target).imports, get_pyi_imports(target)])
         for target in pyi_deps
@@ -77,7 +82,7 @@ def _make_virtual_depset(ctx):
         direct = getattr(ctx.attr, "virtual_deps", []),
         transitive = [
             target[PyInfo].virtual_dependencies
-            for target in ctx.attr.deps
+            for target in _runtime_deps(ctx)
             if PyInfo in target
         ],
     )
@@ -97,7 +102,7 @@ def _make_virtual_resolutions_depset(ctx):
         ],
         transitive = [
             target[PyInfo].virtual_resolutions
-            for target in ctx.attr.deps
+            for target in _runtime_deps(ctx)
             if PyInfo in target
         ],
     )
@@ -144,7 +149,7 @@ def _resolve_virtuals(ctx):
 
 def _make_imports_depset(ctx, extra_imports_depsets = []):
     return make_imports_depset(
-        deps = getattr(ctx.attr, "deps", []),
+        deps = _runtime_deps(ctx),
         imports = getattr(ctx.attr, "imports", []),
         workspace_name = ctx.workspace_name,
         label = ctx.label,
@@ -165,7 +170,7 @@ def _make_wheels_depset(ctx):
     """
     transitive = [
         target[PyWheelsInfo].wheels
-        for target in getattr(ctx.attr, "deps", [])
+        for target in _runtime_deps(ctx)
         if PyWheelsInfo in target
     ]
     for target in getattr(ctx.attr, "resolutions", {}).values():
@@ -174,7 +179,7 @@ def _make_wheels_depset(ctx):
     return depset(order = "postorder", transitive = transitive)
 
 def _make_merged_runfiles(ctx, extra_depsets = [], extra_runfiles = [], extra_runfiles_depsets = []):
-    runfiles_targets = getattr(ctx.attr, "deps", []) + getattr(ctx.attr, "data", [])
+    runfiles_targets = _runtime_deps(ctx) + getattr(ctx.attr, "data", [])
     runfiles = ctx.runfiles(
         files = getattr(ctx.files, "data", []) + extra_runfiles,
         transitive_files = depset(
@@ -218,6 +223,9 @@ def _py_library_impl(ctx):
         ),
         instrumented_files_info,
     ]
+
+    if HAS_DORMANT_DEPS:
+        providers.append(lazy_closure_info(ctx.label, getattr(ctx.attr, "lazy_dep_labels", []), ctx.attr.deps))
 
     if getattr(ctx.attr, "_emit_rules_python_providers", None) and ctx.attr._emit_rules_python_providers[BuildSettingInfo].value:
         # Compatibility shim for trees mid-migration: keeps not-yet-converted
@@ -310,6 +318,9 @@ py_library = rule(
     implementation = py_library_utils.implementation,
     attrs = dict({
         "virtual_deps": attr.string_list(allow_empty = True, default = []),
+        "lazy_dep_labels": attr.string_list(
+            doc = "Internal, set by the `py_library` macro: the labels of `lazy_deps`, for the closure check of executables.",
+        ),
         "_emit_rules_python_providers": attr.label(default = "//py/private:emit_rules_python_providers"),
     }, **py_library_utils.attrs),
     provides = py_library_utils.py_library_providers,
