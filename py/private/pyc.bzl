@@ -101,7 +101,9 @@ bytecode beside them. Under
 `--@rules_py//py:pyc_invalidation_mode=checked-hash` such reused bytecode
 must be checked-hash, which a validation action checks.
 `"off"` ships sources alone. Unset (`""`) defers to
-`--@rules_py//py:precompile`, which defaults to `"off"`. The bytecode is
+`--@rules_py//py:precompile`, which defaults to `"off"`; a test turns a
+`"sourceless"` flag into `"pycache"`, since test runners find tests by their
+source file names and a sourceless test would pass having run none. The bytecode is
 compiled by the libraries themselves, so the mode never changes their
 configuration.
 """,
@@ -123,13 +125,19 @@ def precompile_mode(ctx):
         else the flag, which applies to target configurations only, so exec
         tools stay `"off"` unless their attribute says otherwise;
         `"pycache"` in place of `"sourceless"` under `bazel coverage`, which
-        needs the sources, or for a rule whose `sourceless_as_pycache` is
-        set.
+        needs the sources, for a rule whose `sourceless_as_pycache` is set,
+        and for a test whose `"sourceless"` comes from the flag rather than
+        its own attribute.
     """
     mode = ctx.attr.precompile
-    if not mode:
+    from_flag = not mode
+    if from_flag:
         mode = "off" if ctx.configuration.is_tool_configuration() else ctx.attr._precompile_flag[BuildSettingInfo].value
-    if mode == "sourceless" and (ctx.configuration.coverage_enabled or getattr(ctx.attr, "sourceless_as_pycache", False)):
+    if mode != "sourceless":
+        return mode
+    if ctx.configuration.coverage_enabled or getattr(ctx.attr, "sourceless_as_pycache", False):
+        return "pycache"
+    if from_flag and getattr(ctx.attr, "_test_ships_sources", False):
         return "pycache"
     return mode
 
