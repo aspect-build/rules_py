@@ -1,5 +1,6 @@
 load("//py:defs.bzl", "py_library", "py_test")
 load(":defs.bzl", "pyc_with_mode")
+load(":version_test.bzl", "pyc_compatible_test")
 
 package(default_testonly = True)
 
@@ -78,3 +79,5 @@ py_test(
     data = ["//py/private:pyc_compile.py"],
     main = "compiler_test.py",
 )
+
+pyc_compatible_test(name = "pyc_compatible_test")
