@@ -76,10 +76,10 @@ def precompile_mode(ctx):
     return ctx.attr.precompile or ctx.attr._precompile_flag[BuildSettingInfo].value
 
 def pyc_of(targets):
-    """The `pyc` output groups of `targets`, as one depset.
+    """The `PycInfo` bytecode of `targets`, as one depset.
 
     Args:
-        targets: targets that may carry a `pyc` output group.
+        targets: targets that may carry `PycInfo`.
 
     Returns:
         depset of bytecode files.

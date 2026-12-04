@@ -12,7 +12,7 @@ load("@hermetic_launcher//launcher:lib.bzl", "launcher")
 load("//py/private:py_info.bzl", "PyInfo")
 load("//py/private:py_info_interop.bzl", "RulesPythonPyInfo", "get_transitive_sources", "has_py_info")
 load("//py/private:py_semantics.bzl", _py_semantics = "semantics")
-load("//py/private:pyc.bzl", "PRECOMPILE_ATTRS", "PYC_OUTPUT_GROUP", "precompile_mode", "pyc_of")
+load("//py/private:pyc.bzl", "PRECOMPILE_ATTRS", "PYC_OUTPUT_GROUP", "PycInfo", "precompile_mode", "pyc_of")
 load("//py/private:transitions.bzl", "reset_python_flags_transition", "venv_python_transition")
 load(":types.bzl", "VirtualenvInfo", "venv_root")
 
@@ -185,6 +185,7 @@ def _py_venv_exec_impl(ctx):
             inherited_environment = inherited_env,
         ),
         OutputGroupInfo(**{PYC_OUTPUT_GROUP: pyc}),
+        PycInfo(transitive = pyc),
     ]
 
     if ctx.attr._emit_rules_python_providers[BuildSettingInfo].value:
