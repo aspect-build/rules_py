@@ -96,12 +96,17 @@ libraries they name.
 A node can only point at other nodes, never at a real library, so it finds the
 node of a dependency by name: `<dep>.lazy`.
 
-- Every `py_library` and `py_unpacked_wheel` declares one.
+- Every `py_library`, `py_unpacked_wheel`, `py_binary` and `py_test` (with
+  `py_pytest_test` and `py_unittest_test`) declares one, since `deps` may name
+  a binary or a test too.
 - Dependencies from other repositories (wheels from `uv`, rules_python targets,
   other modules) are skipped.
-- A dependency in your repository that is neither, such as an `alias` or a
-  rules_python or proto target, needs a node next to it. Declare one as an
-  alias, either to the node of what it wraps or to the empty node:
+- A dependency of the same package that is already declared without a node
+  (a `genrule`, a proto or rules_python target) is skipped too.
+- Any other dependency in your repository, such as an `alias` or a
+  rules_python or proto target of another package, or one declared further
+  down the same file, needs a node next to it. Declare one as an alias,
+  either to the node of what it wraps or to the empty node:
 
   ```starlark
   alias(
