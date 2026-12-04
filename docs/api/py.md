@@ -203,6 +203,11 @@ its code objects, and `OUT` the file to write: PEP 552 hash-based bytecode the
 target runtime loads. The compiler must fail rather than write bytecode for
 another version.
 
+The compiler cannot be a rules_py `py_binary` or anything else that compiles
+bytecode itself: resolving its own `pyc_compiler_toolchain_type` would make a
+dependency cycle. Use a native binary, a script, or a wrapper that runs an
+interpreter.
+
 `python_version` names the runtime the compiler targets, in the same form as
 `VERSION`. A target whose runtime differs gets no bytecode and ships its
 sources, as with the default compiler. Left empty, every target is compiled
