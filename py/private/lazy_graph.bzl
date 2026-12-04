@@ -221,6 +221,38 @@ def lazy_graph_of(name, deps):
         native.package_relative_label(":" + name).repo_name,
     )
 
+def declare_lazy_node(name, deps, lazy_deps = [], type_deps = [], visibility = None, testonly = None):
+    """Declares the `<name>.lazy` node of a target that may appear in `deps`.
+
+    A `py_library` records its own `lazy_deps` and `type_deps`; a `py_binary`
+    or `py_test`, which `deps` may name too, records none and only summarizes
+    those of its eager deps. Declares nothing without
+    `--experimental_dormant_deps`.
+
+    Args:
+        name: name of the target the node belongs to.
+        deps: the target's `deps`: a list of labels, a `select()`, or None.
+        lazy_deps: the target's own `lazy_deps`.
+        type_deps: the target's own `type_deps`.
+        visibility: visibility of the target.
+        testonly: testonly of the target.
+    """
+    if not HAS_DORMANT_DEPS:
+        return
+    py_lazy_node(
+        name = name + LAZY_NODE_SUFFIX,
+        visibility = visibility,
+        deps = lazy_graph_deps(
+            [native.package_relative_label(dep) for dep in deps] if type(deps) in ("list", "tuple") else None,
+            native.package_relative_label(":" + name).repo_name,
+        ),
+        lazy_deps = lazy_deps,
+        type_deps = type_deps,
+        testonly = testonly,
+        # Graph only: nothing builds from a node, so `bazel build //...` skips it.
+        tags = ["manual"],
+    )
+
 def py_lazy_graph_leaf(name, **kwargs):
     """A node with no lazy imports, for targets that are not a `py_library`.
 

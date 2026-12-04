@@ -5,7 +5,7 @@ attribute such as `deps` as a `select()` even when it was given a list, so it
 could never derive the `.lazy` node's deps.
 """
 
-load(":lazy_graph.bzl", "HAS_DORMANT_DEPS", "LAZY_NODE_SUFFIX", "lazy_graph_deps", "py_lazy_node")
+load(":lazy_graph.bzl", "HAS_DORMANT_DEPS", "declare_lazy_node")
 load(":py_library.bzl", _py_library_rule = "py_library")
 
 def py_library(name, lazy_deps = [], type_deps = [], **kwargs):
@@ -59,18 +59,13 @@ def py_library(name, lazy_deps = [], type_deps = [], **kwargs):
         lazy_dep_labels = [str(native.package_relative_label(dep)) for dep in (lazy_deps or [])],
         **kwargs
     )
-    py_lazy_node(
-        name = name + LAZY_NODE_SUFFIX,
-        visibility = kwargs.get("visibility"),
-        deps = lazy_graph_deps(
-            [native.package_relative_label(dep) for dep in kwargs["deps"]] if type(kwargs.get("deps")) in ("list", "tuple") else None,
-            native.package_relative_label(":" + name).repo_name,
-        ),
+    declare_lazy_node(
+        name,
+        kwargs.get("deps"),
         lazy_deps = lazy_deps,
         type_deps = type_deps,
+        visibility = kwargs.get("visibility"),
         testonly = kwargs.get("testonly"),
-        # Graph only: nothing builds from a node, so `bazel build //...` skips it.
-        tags = ["manual"],
     )
 
 def _plus(base, extra):

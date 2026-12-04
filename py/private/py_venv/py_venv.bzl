@@ -27,7 +27,7 @@ layout details.
 
 load("@bazel_lib//lib:expand_make_vars.bzl", "expand_locations", "expand_variables")
 load("@bazel_lib//lib:paths.bzl", "BASH_RLOCATION_FUNCTION", "to_rlocation_path")
-load("//py/private:lazy_graph.bzl", "LAZY_EXECUTABLE_ATTRS", "check_lazy_closure", "lazy_deps_of", "lazy_graph_of")
+load("//py/private:lazy_graph.bzl", "LAZY_EXECUTABLE_ATTRS", "check_lazy_closure", "declare_lazy_node", "lazy_deps_of", "lazy_graph_of")
 load("//py/private:py_library.bzl", _py_library = "py_library_utils")
 load("//py/private:py_semantics.bzl", _py_semantics = "semantics")
 load("//py/private:transitions.bzl", "python_transition")
@@ -132,6 +132,7 @@ def _venv_providers(ctx, venv, venv_only, executable = None, include_sources = F
     runfiles = venv.runtime_runfiles.merge(ctx.runfiles(files = venv_only))
     if include_sources:
         runfiles = runfiles.merge(ctx.runfiles(transitive_files = venv.transitive_sources))
+
     return [
         DefaultInfo(
             files = depset([executable]) if executable != None else None,
@@ -486,6 +487,10 @@ def py_binary_with_venv(py_rule, name, main, srcs = [], deps = [], data = [], im
             testonly = testonly,
             visibility = visibility,
         )
+
+    # `deps` may name a binary or test, so it summarizes the lazy graph of
+    # its own deps the way a library does.
+    declare_lazy_node(name, deps, visibility = visibility, testonly = testonly)
 
     py_rule(
         name = name,
