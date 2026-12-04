@@ -1,6 +1,6 @@
 load("//py:defs.bzl", "py_binary", "py_library", "py_pex_binary", "py_pytest_test", "py_test", "py_unittest_test", "py_venv")
 load("//py/tests:analysis_failure_test.bzl", "analysis_failure_test")
-load(":defs.bzl", "precompile_under_coverage")
+load(":defs.bzl", "precompile_under_coverage", "precompile_under_sourceless_flag")
 
 package(default_testonly = True)
 
@@ -156,4 +156,62 @@ py_pytest_test(
     srcs = ["pytest_sourceless_test.py"],
     precompile = "sourceless",
     deps = ["@pypi//pytest"],
+)
+
+# A sourceless flag gives tests pycache: runners find tests by source file name.
+py_test(
+    name = "flag_test",
+    srcs = ["discover_main.py"],
+    main = "discover_main.py",
+    tags = ["manual"],
+)
+
+py_unittest_test(
+    name = "flag_unittest",
+    srcs = ["test_discovered.py"],
+    tags = ["manual"],
+)
+
+py_pytest_test(
+    name = "flag_pytest",
+    srcs = ["pytest_sourceless_test.py"],
+    tags = ["manual"],
+    deps = ["@pypi//pytest"],
+)
+
+py_binary(
+    name = "flag_binary",
+    srcs = ["main.py"],
+    main = "main.py",
+    tags = ["manual"],
+)
+
+precompile_under_sourceless_flag(
+    name = "modes_under_sourceless_flag",
+    targets = [
+        ":flag_binary",
+        ":flag_pytest",
+        ":flag_test",
+        ":flag_unittest",
+        ":sourceless_test",
+    ],
+)
+
+py_test(
+    name = "test_modes_test",
+    srcs = ["test_modes_test.py"],
+    data = [":modes_under_sourceless_flag"],
+    env = {"MODES_FILE": "$(rootpath :modes_under_sourceless_flag)"},
+    main = "test_modes_test.py",
+)
+
+# Finds its tests by file name, as `manage.py test` does: under the sourceless
+# flag it must still run them.
+py_test(
+    name = "discover_test",
+    srcs = [
+        "discover_main.py",
+        "test_discovered.py",
+    ],
+    main = "discover_main.py",
 )

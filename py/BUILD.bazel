@@ -85,8 +85,9 @@ string_flag(
 # Whether py_binary and py_test ship the `pyc` output group of their sources
 # and deps in their runfiles, for targets that leave `precompile` unset:
 # `off` ships sources alone; `pycache` adds `__pycache__/` bytecode beside them;
-# `sourceless` ships colocated bytecode in place of the sources it compiled.
-# It applies to target configurations; exec tools stay `off`.
+# `sourceless` ships colocated bytecode in place of the sources it compiled,
+# except in tests, which ship `pycache`. It applies to target configurations;
+# exec tools stay `off`.
 string_flag(
     name = "precompile",
     build_setting_default = "off",
