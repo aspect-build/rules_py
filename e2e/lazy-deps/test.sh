@@ -36,7 +36,7 @@ expect_cycle --noexperimental_dormant_deps -- //:a
 "$BAZEL" test --lockfile_mode=off -- //runtime:runtime_test >"$log" 2>&1 || { cat "$log" >&2; fail "runtime_test"; }
 cp runtime/c.py "$log.c"
 trap 'cp "$log.c" runtime/c.py; rm -f "$log" "$log.c"' EXIT
-printf '\nTOUCHED = True\n' >>runtime/c.py
+printf '\nTOUCHED = "%s"\n' "$(date +%s)-$$-$RANDOM" >>runtime/c.py
 "$BAZEL" test --lockfile_mode=off -- //runtime:runtime_test >"$log" 2>&1 || { cat "$log" >&2; fail "runtime_test after a change"; }
 cp "$log.c" runtime/c.py
 if grep -q "(cached) PASSED" "$log"; then
