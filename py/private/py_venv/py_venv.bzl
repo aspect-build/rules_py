@@ -29,6 +29,7 @@ load("@bazel_lib//lib:expand_make_vars.bzl", "expand_locations", "expand_variabl
 load("@bazel_lib//lib:paths.bzl", "BASH_RLOCATION_FUNCTION", "to_rlocation_path")
 load("//py/private:py_library.bzl", _py_library = "py_library_utils")
 load("//py/private:py_semantics.bzl", _py_semantics = "semantics")
+load("//py/private:pyc.bzl", "PYC_ATTRS", "PYC_OUTPUT_GROUP", "pyc_output_group")
 load("//py/private:transitions.bzl", "python_transition")
 load("//py/private/toolchain:types.bzl", "EXEC_TOOLS_TOOLCHAIN", "PY_TOOLCHAIN")
 load(":py_venv_exec.bzl", _py_venv_exec = "py_venv_exec")
@@ -138,6 +139,9 @@ def _venv_providers(ctx, venv, venv_only, executable = None, include_sources = F
         ),
         # Deliberately no PyInfo: a venv is a terminal artifact, not a source of imports.
         venv,
+        # The bytecode of the venv's first-party sources and deps; built only
+        # when requested, e.g. by a `precompile = "pycache"` consumer.
+        OutputGroupInfo(**{PYC_OUTPUT_GROUP: pyc_output_group(ctx, ctx.files.srcs, ctx.attr.deps)}),
         # `bazel coverage` finds this by walking the consumer's `venv` attr.
         coverage_common.instrumented_files_info(
             ctx,
@@ -271,6 +275,7 @@ does not reinsert a wheel.
 })
 
 _lib_attrs.update(**_py_library.attrs)
+_lib_attrs.update(**PYC_ATTRS)
 
 # Attrs only the executable variant reads — launcher template, REPL
 # flags, env vars forwarded via RunEnvironmentInfo.

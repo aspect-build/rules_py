@@ -12,6 +12,7 @@ load("@hermetic_launcher//launcher:lib.bzl", "launcher")
 load("//py/private:py_info.bzl", "PyInfo")
 load("//py/private:py_info_interop.bzl", "RulesPythonPyInfo", "get_transitive_sources", "has_py_info")
 load("//py/private:py_semantics.bzl", _py_semantics = "semantics")
+load("//py/private:pyc.bzl", "PRECOMPILE_ATTRS", "PYC_OUTPUT_GROUP", "precompile_mode", "pyc_of")
 load("//py/private:transitions.bzl", "reset_python_flags_transition", "venv_python_transition")
 load(":types.bzl", "VirtualenvInfo", "venv_root")
 
@@ -142,6 +143,16 @@ def _py_venv_exec_impl(ctx):
     if ctx.attr.include_console_scripts:
         runfiles = runfiles.merge(ctx.runfiles(transitive_files = vinfo.console_scripts))
 
+    # The bytecode beside the sources it was compiled from: the venv's own
+    # sources and deps, and those of Python `data` targets, whose sources
+    # the runfiles carry too.
+    pyc = depset(transitive = [
+        pyc_of([venv]),
+        pyc_of([target for target in ctx.attr.data if has_py_info(target)]),
+    ])
+    if precompile_mode(ctx) == "pycache":
+        runfiles = runfiles.merge(ctx.runfiles(transitive_files = pyc))
+
     instrumented_files_info = coverage_common.instrumented_files_info(
         ctx,
         source_attributes = ["main"],
@@ -173,6 +184,7 @@ def _py_venv_exec_impl(ctx):
             environment = passed_env,
             inherited_environment = inherited_env,
         ),
+        OutputGroupInfo(**{PYC_OUTPUT_GROUP: pyc}),
     ]
 
     if ctx.attr._emit_rules_python_providers[BuildSettingInfo].value:
@@ -184,7 +196,7 @@ def _py_venv_exec_impl(ctx):
 
     return providers
 
-_attrs = dict({
+_attrs = PRECOMPILE_ATTRS | dict({
     "env": attr.string_dict(
         doc = "Environment variables to set when running the binary.",
         default = {},
