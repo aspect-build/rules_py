@@ -1,0 +1,60 @@
+"""End to end: the bytecode modes of --@rules_py//py:precompile.
+
+test.sh runs `//...` once per mode on top of the CI run in `off`, then drives
+the cases a test target cannot express: `bazel coverage` of a sourceless test,
+and the checked-hash validation of bytecode a rules_python library reused.
+"""
+
+module(name = "precompile_e2e")
+
+bazel_dep(name = "rules_py")
+bazel_dep(name = "bazel_lib", version = "3.0.0")
+bazel_dep(name = "bazel_skylib", version = "1.4.2")
+bazel_dep(name = "container_structure_test", version = "1.22.1")
+bazel_dep(name = "platforms", version = "1.0.0")
+bazel_dep(name = "rules_oci", version = "2.2.7")
+bazel_dep(name = "rules_python", version = "1.9.0")
+bazel_dep(name = "rules_shell", version = "0.4.1")
+
+local_path_override(
+    module_name = "rules_py",
+    path = "../..",
+)
+
+# rules_python's toolchain backs the precompilation its own py_library does;
+# rules_py's hub, registered first, serves the py_* targets of both rulesets.
+python = use_extension("@rules_python//python/extensions:python.bzl", "python")
+python.toolchain(
+    is_default = True,
+    python_version = "3.12",
+)
+
+interpreters = use_extension("@rules_py//py:extensions.bzl", "python_interpreters")
+interpreters.toolchain(python_version = "3.12")
+use_repo(interpreters, "python_interpreters")
+
+register_toolchains("@python_interpreters//:all")
+
+uv = use_extension("@rules_py//uv:extensions.bzl", "uv")
+uv.declare_hub(hub_name = "pypi")
+uv.project(
+    hub_name = "pypi",
+    lock = "//:uv.lock",
+    pyproject = "//:pyproject.toml",
+)
+use_repo(uv, "pypi")
+
+# Base image for the container test; mirror.gcr.io serves the same
+# digest-pinned index e2e/cases pulls, without public.ecr.aws's rate limits.
+oci = use_extension("@rules_oci//oci:extensions.bzl", "oci")
+oci.pull(
+    name = "ubuntu",
+    digest = "sha256:c35e29c9450151419d9448b0fd75374fec4fff364a27f176fb458d472dfc9e54",
+    image = "mirror.gcr.io/library/ubuntu",
+    platforms = [
+        "linux/arm64/v8",
+        "linux/amd64",
+    ],
+    tag = "latest",
+)
+use_repo(oci, "ubuntu")
