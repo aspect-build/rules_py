@@ -1,0 +1,74 @@
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
+load("//py:defs.bzl", "py_library", "py_pyc_compiler_toolchain", "py_test")
+load(":defs.bzl", "pyc_with_toolchain")
+
+package(default_testonly = True)
+
+sh_binary(
+    name = "stub_compiler",
+    srcs = ["stub_compiler.sh"],
+)
+
+py_pyc_compiler_toolchain(
+    name = "stub",
+    compiler = ":stub_compiler",
+)
+
+# Targets a runtime no test interpreter has, so nothing compiles with it.
+py_pyc_compiler_toolchain(
+    name = "stub_for_another_version",
+    compiler = ":stub_compiler",
+    python_version = "2.7",
+)
+
+toolchain(
+    name = "stub_toolchain",
+    toolchain = ":stub",
+    toolchain_type = "//py:pyc_compiler_toolchain_type",
+)
+
+toolchain(
+    name = "stub_for_another_version_toolchain",
+    toolchain = ":stub_for_another_version",
+    toolchain_type = "//py:pyc_compiler_toolchain_type",
+)
+
+[
+    py_library(
+        name = name,
+        srcs = [name + ".py"],
+    )
+    for name in [
+        "custom",
+        "default",
+        "mismatch",
+    ]
+]
+
+pyc_with_toolchain(
+    name = "custom_pyc",
+    toolchain = ":stub_toolchain",
+    deps = [":custom"],
+)
+
+pyc_with_toolchain(
+    name = "default_pyc",
+    deps = [":default"],
+)
+
+pyc_with_toolchain(
+    name = "mismatch_pyc",
+    toolchain = ":stub_for_another_version_toolchain",
+    deps = [":mismatch"],
+)
+
+py_test(
+    name = "compiler_toolchain_test",
+    srcs = ["compiler_toolchain_test.py"],
+    data = [
+        ":custom_pyc",
+        ":default_pyc",
+        ":mismatch_pyc",
+    ],
+    main = "compiler_toolchain_test.py",
+)

@@ -423,6 +423,24 @@ tars. Note that `lzop` and `lrzip` are the two filters libarchive implements by
 shelling out to a same-named binary, which a sandboxed action is not guaranteed
 to have — prefer a `py_layer_compressor` there.
 
+## Bytecode
+
+`py_library` compiles each first-party source to PEP 552 hash-based bytecode
+at `__pycache__/<stem>.<cache tag>.pyc` beside it, exposed as the `pyc` output
+group and built only when something requests it. `py_binary`, `py_test` and
+`py_venv` take `precompile = "off" | "pycache" | "sourceless"` (or
+`--@rules_py//py:precompile`): `pycache` ships the bytecode beside the
+sources, `sourceless` ships colocated `.pyc` files in place of them.
+`--@rules_py//py:pyc_invalidation_mode` selects `unchecked-hash` (default) or
+`checked-hash` bytecode.
+
+By default the exec-tools interpreter compiles. To use another compiler,
+register a [`py_pyc_compiler_toolchain`](docs/api/py.md#py_pyc_compiler_toolchain) for
+`@rules_py//py:pyc_compiler_toolchain_type`; its compiler runs once per source
+with `--invalidation-mode MODE --expect-version VERSION SRC DFILE OUT`, and a
+target whose runtime differs from the toolchain's `python_version` keeps its
+sources.
+
 ## IDE Integration
 
 `rules_py` generates standard virtualenv structures that IDEs understand.

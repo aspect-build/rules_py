@@ -31,6 +31,12 @@ toolchain_type(
 )
 
 bzl_library(
+    name = "pyc_compiler",
+    srcs = ["pyc_compiler.bzl"],
+    visibility = ["//py:__subpackages__"],
+)
+
+bzl_library(
     name = "repo",
     srcs = ["repo.bzl"],
     visibility = ["//py:__subpackages__"],
