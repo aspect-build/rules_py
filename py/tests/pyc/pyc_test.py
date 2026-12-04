@@ -10,7 +10,7 @@ CHECKED_HASH = 0b11
 
 
 class PycOutputGroupTest(unittest.TestCase):
-    def assert_bytecode(self, source, flags):
+    def assert_bytecode(self, source: str, flags: int) -> object:
         pyc = importlib.util.cache_from_source(source)
         self.assertTrue(os.path.isfile(pyc), "missing " + pyc)
         with open(pyc, "rb") as f:
@@ -22,28 +22,28 @@ class PycOutputGroupTest(unittest.TestCase):
         self.assertEqual(data[8:16], importlib.util.source_hash(source_bytes))
         code = marshal.loads(data[16:])
         self.assertEqual(code.co_filename, source)
-        namespace = {}
+        namespace: dict[str, object] = {}
         exec(code, namespace)
         return namespace["VALUE"]
 
-    def test_sources_of_the_package(self):
+    def test_sources_of_the_package(self) -> None:
         self.assertEqual(self.assert_bytecode("py/tests/pyc/a.py", UNCHECKED_HASH), "a")
         self.assertEqual(self.assert_bytecode("py/tests/pyc/sub/b.py", UNCHECKED_HASH), "b")
 
-    def test_generated_source(self):
+    def test_generated_source(self) -> None:
         self.assertEqual(self.assert_bytecode("py/tests/pyc/gen.py", UNCHECKED_HASH), "gen")
 
-    def test_transitive_dependency(self):
+    def test_transitive_dependency(self) -> None:
         self.assertEqual(self.assert_bytecode("py/tests/pyc/dep.py", UNCHECKED_HASH), "dep")
 
-    def test_source_shared_by_two_targets(self):
+    def test_source_shared_by_two_targets(self) -> None:
         self.assertEqual(self.assert_bytecode("py/tests/pyc/shared.py", UNCHECKED_HASH), "shared")
 
-    def test_source_of_another_package_is_not_compiled(self):
+    def test_source_of_another_package_is_not_compiled(self) -> None:
         pyc = importlib.util.cache_from_source("py/tests/pyc/other/other.py")
         self.assertFalse(os.path.exists(pyc), pyc)
 
-    def test_checked_hash_mode(self):
+    def test_checked_hash_mode(self) -> None:
         self.assertEqual(self.assert_bytecode("py/tests/pyc/checked/checked.py", CHECKED_HASH), "checked")
 
 

@@ -19,14 +19,14 @@ _PRERELEASE_ABBREVS = {"alpha": "a", "beta": "b", "candidate": "rc"}
 _FLAGS = {"unchecked-hash": 0b01, "checked-hash": 0b11}
 
 
-def running_version():
+def running_version() -> str:
     major, minor, micro, level, serial = sys.version_info
     if level == "final":
         return "{}.{}".format(major, minor)
     return "{}.{}.{}{}{}".format(major, minor, micro, _PRERELEASE_ABBREVS.get(level, level), serial)
 
 
-def check_version(expected):
+def check_version(expected: str) -> None:
     actual = running_version()
     if actual != expected:
         sys.exit(
@@ -35,7 +35,7 @@ def check_version(expected):
         )
 
 
-def compile_source(src, dfile, mode):
+def compile_source(src: str, dfile: str, mode: str) -> bytes:
     with open(src, "rb") as f:
         source = f.read()
     try:
@@ -52,7 +52,7 @@ def compile_source(src, dfile, mode):
     )
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--invalidation-mode", choices=sorted(_FLAGS), required=True)
     parser.add_argument("--expect-version", required=True)
