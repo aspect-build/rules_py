@@ -203,7 +203,8 @@ def _package_relative_path(ctx, src):
     return paths.relativize(src.path, prefix)
 
 def _transitive_pyc(targets):
-    return [target[PycInfo].transitive for target in targets if PycInfo in target]
+    infos = [pyc_info(target) for target in targets]
+    return [info.transitive for info in infos if info]
 
 def pyc_output_group(ctx, srcs, deps):
     """Declares the bytecode of `srcs` and merges it with that of `deps`.
