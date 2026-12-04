@@ -133,6 +133,7 @@ def _py_venv_exec_impl(ctx):
             embedded_args = embedded_args,
             transformed_args = transformed_args,
         )
+
     # Sourceless ships the main's colocated bytecode in its place; CPython
     # runs a `.pyc` path like a script.
     precompile = precompile_mode(ctx)
