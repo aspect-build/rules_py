@@ -6,7 +6,7 @@ without binding them to a particular version of that package.
 
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
-load("//py/private:lazy_graph.bzl", "HAS_DORMANT_DEPS", "lazy_closure_info", "lazy_deps_of")
+load("//py/private:lazy_graph.bzl", "HAS_DORMANT_DEPS", "lazy_closure_info", "lazy_deps_of", "type_deps_of")
 load("//py/private:providers.bzl", "PyWheelsInfo")
 load("//py/private:pth.bzl", "make_imports_depset")
 load("//py/private:py_info.bzl", "PyInfo")
@@ -51,8 +51,9 @@ def _make_pyi_depset(ctx, extra_depsets = []):
     # Stubs are partitioned out of `transitive_sources` to match rules_python's
     # PyInfo shape, where `.pyi` files never count as runtime sources.
     # `pyi_deps` contribute their whole closure here and nowhere else, so a
-    # type checker sees them while runfiles, imports and wheels do not.
-    pyi_deps = getattr(ctx.attr, "pyi_deps", [])
+    # type checker sees them while runfiles, imports and wheels do not. An
+    # executable's materialized `type_deps` count as `pyi_deps`.
+    pyi_deps = getattr(ctx.attr, "pyi_deps", []) + [target for target in type_deps_of(ctx) if has_py_info(target)]
     return depset(
         order = "postorder",
         direct = _type_stubs(ctx.files.srcs),
@@ -67,7 +68,7 @@ def _make_pyi_depset(ctx, extra_depsets = []):
 
 def _make_pyi_imports_depset(ctx, extra_depsets = []):
     """Import roots only type checkers need; never written to a `.pth`."""
-    pyi_deps = getattr(ctx.attr, "pyi_deps", [])
+    pyi_deps = getattr(ctx.attr, "pyi_deps", []) + [target for target in type_deps_of(ctx) if has_py_info(target)]
     return depset(transitive = extra_depsets + [
         get_pyi_imports(target)
         for target in _runtime_deps(ctx)

@@ -24,7 +24,8 @@ def py_library(name, lazy_deps = [], type_deps = [], **kwargs):
     A `py_binary`, `py_test` or `py_venv` that depends on the library
     materializes the `lazy_deps` its `deps` reach: they join its runfiles,
     `sys.path` and venv like any other dependency, so a deferred import
-    resolves hermetically. `type_deps` never reach a runnable target. Since
+    resolves hermetically. Their `type_deps` reach only its type-checking
+    fields, never its runfiles. Since
     materialization follows one lazy edge, an executable fails analysis when a
     library it reaches lists a lazy dependency that nothing else in its closure
     brings, and names what to add.
@@ -43,7 +44,11 @@ def py_library(name, lazy_deps = [], type_deps = [], **kwargs):
             to the next, list the transitive closure: if `:b` lazily imports
             `:c`, a library that lazily imports `:b` lists both.
         type_deps: Libraries imported only under `if TYPE_CHECKING:`, which may
-            form cycles with this one.
+            form cycles with this one. Executables materialize them into
+            `PyInfo.transitive_pyi_files` and `PyInfo.pyi_imports` only, where a
+            type checker reads them; they never reach runfiles. The same
+            one-edge limit as `lazy_deps` applies, but nothing checks it: a
+            missing entry only hides types from the checker.
         **kwargs: Attributes of the `py_library` rule: `srcs`, `deps`,
             `pyi_deps`, `data`, `imports`, `resolutions`, `virtual_deps` and the
             common attributes.

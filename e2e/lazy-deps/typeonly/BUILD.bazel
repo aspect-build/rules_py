@@ -1,0 +1,36 @@
+load("@rules_py//py:defs.bzl", "py_library", "py_test")
+load(":types_test.bzl", "type_deps_test")
+
+py_library(
+    name = "init",
+    srcs = ["__init__.py"],
+    imports = [".."],
+)
+
+# x and y import each other only under `if TYPE_CHECKING:`.
+py_library(
+    name = "x",
+    srcs = ["x.py"],
+    type_deps = [":y"],
+    deps = [":init"],
+)
+
+py_library(
+    name = "y",
+    srcs = ["y.py"],
+    type_deps = [":x"],
+    deps = [":init"],
+)
+
+# Depends on x alone: y reaches it only through the type_deps of x.
+py_test(
+    name = "runtime_test",
+    srcs = ["runtime_test.py"],
+    deps = [":x"],
+)
+
+type_deps_test(
+    name = "type_deps_test",
+    target_under_test = ":runtime_test",
+    type_only = ["typeonly/y.py"],
+)
