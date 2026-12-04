@@ -10,11 +10,13 @@ py_library(
     imports = ["."],
 )
 
+# A data binary in a mode of its own keeps its sources under a sourceless test.
 py_binary(
     name = "tool",
     srcs = ["tool.py"],
     imports = ["."],
     main = "tool.py",
+    precompile = "off",
 )
 
 py_test(

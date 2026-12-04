@@ -34,6 +34,7 @@ class SourcelessTest(unittest.TestCase):
     def test_data_binary_keeps_its_source(self) -> None:
         self.assertTrue(os.path.isfile(PACKAGE + "tool.py"))
         self.assertFalse(os.path.exists(PACKAGE + "tool.pyc"))
+        self.assertTrue(os.path.isfile(PACKAGE + "__pycache__/tool." + sys.implementation.cache_tag + ".pyc"))
 
     def test_no_pycache_layout(self) -> None:
         self.assertFalse(os.path.exists(PACKAGE + "__pycache__/mod." + sys.implementation.cache_tag + ".pyc"))
