@@ -94,3 +94,17 @@ py_pytest_test(
         "@pypi//pytest",
     ],
 )
+
+# A wheel straight in lazy_deps: materialized and present for the closure check.
+py_library(
+    name = "wheel_lazy",
+    srcs = ["wheel_lazy.py"],
+    lazy_deps = ["@pypi//coverage"],
+    deps = [":init"],
+)
+
+py_test(
+    name = "wheel_lazy_test",
+    srcs = ["wheel_lazy_test.py"],
+    deps = [":wheel_lazy"],
+)

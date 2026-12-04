@@ -83,7 +83,10 @@ def lazy_closure_info(label, lazy_dep_labels, deps):
     """
     infos = [dep[PyLazyClosureInfo] for dep in deps if PyLazyClosureInfo in dep]
     return PyLazyClosureInfo(
-        present = depset([str(label)], transitive = [info.present for info in infos]),
+        present = depset(
+            [str(label)] + [str(dep.label) for dep in deps],
+            transitive = [info.present for info in infos],
+        ),
         required = depset(
             [struct(owner = str(label), dep = dep) for dep in lazy_dep_labels],
             transitive = [info.required for info in infos],
@@ -93,18 +96,29 @@ def lazy_closure_info(label, lazy_dep_labels, deps):
 def check_lazy_closure(ctx, targets):
     """Fails analysis when a library of the closure misses one of its `lazy_deps`.
 
-    `targets` are the executable's deps and the libraries it materialized.
+    `targets` are the executable's deps and the libraries it materialized. A
+    dormant label it materialized counts as present as written, so an alias
+    in `lazy_deps` (a wheel of a hub, for instance) matches its entry.
 
     Args:
         ctx: rule context of the executable.
         targets: its runtime deps, materialized ones included.
     """
     infos = [target[PyLazyClosureInfo] for target in targets if PyLazyClosureInfo in target]
-    if not infos:
+    required = depset(transitive = [info.required for info in infos]).to_list()
+    if not required:
         return
-    present = {label: True for label in depset(transitive = [info.present for info in infos]).to_list()}
+    requested = [
+        str(dormant_label(dep))
+        for node in getattr(ctx.attr, "lazy_graph", [])
+        for dep in node[PyLazyGraphInfo].lazy.to_list()
+    ]
+    present = {label: True for label in depset(
+        [str(target.label) for target in targets] + requested,
+        transitive = [info.present for info in infos],
+    ).to_list()}
     missing = {}
-    for item in depset(transitive = [info.required for info in infos]).to_list():
+    for item in required:
         if item.dep not in present:
             missing.setdefault(item.dep, []).append(item.owner)
     if not missing:
