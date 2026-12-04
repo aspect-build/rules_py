@@ -1,6 +1,6 @@
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("//py:defs.bzl", "py_binary", "py_image_layer", "py_library", "py_test")
-load(":defs.bzl", "fake_rules_python_library", "no_bytecode_test", "reuse_test", "stamps_test", "validation_stamps")
+load(":defs.bzl", "fake_forwarder", "fake_rules_python_library", "no_bytecode_test", "reuse_test", "sourceless_keeps_test", "stamps_test", "validation_stamps")
 
 package(default_testonly = True)
 
@@ -171,4 +171,74 @@ py_test(
     args = ["$(rootpaths :layers)"],
     data = [":layers"],
     main = "layers_test.py",
+)
+
+# Sources the aspect leaves uncompiled still ship under sourceless: those of
+# a target precompiled at an optimization level, and those of another package
+# that a forwarder without `srcs` lists.
+fake_forwarder(
+    name = "forwarder",
+    generated = ["//py/tests/pyc/interop/other:gen.py"],
+)
+
+py_library(
+    name = "forwarder_lib",
+    deps = [":forwarder"],
+)
+
+sourceless_keeps_test(
+    name = "optimized_sourceless_test",
+    sources = ["py/tests/pyc/interop/optimized.py"],
+    target_under_test = ":lib",
+)
+
+sourceless_keeps_test(
+    name = "forwarder_sourceless_test",
+    sources = ["py/tests/pyc/interop/other/gen.py"],
+    target_under_test = ":forwarder_lib",
+)
+
+py_binary(
+    name = "app_sourceless",
+    srcs = ["interop_test.py"],
+    main = "interop_test.py",
+    precompile = "sourceless",
+    deps = [":lib"],
+)
+
+py_image_layer(
+    name = "layers_sourceless",
+    binaries = [":app_sourceless"],
+    tags = ["manual"],
+)
+
+py_test(
+    name = "sourceless_layers_test",
+    srcs = ["sourceless_layers_test.py"],
+    args = ["$(rootpaths :layers_sourceless)"],
+    data = [":layers_sourceless"],
+    main = "sourceless_layers_test.py",
+)
+
+# A pip hub wheel's source runs from source: not compiled, still shipped.
+fake_rules_python_library(
+    name = "wheel",
+    srcs = ["wheel/site-packages/wheelmod.py"],
+)
+
+py_library(
+    name = "wheel_lib",
+    deps = [":wheel"],
+)
+
+sourceless_keeps_test(
+    name = "wheel_sourceless_test",
+    sources = ["py/tests/pyc/interop/wheel/site-packages/wheelmod.py"],
+    target_under_test = ":wheel_lib",
+)
+
+no_bytecode_test(
+    name = "wheel_bytecode_test",
+    stem = "wheelmod",
+    target_under_test = ":wheel_lib",
 )

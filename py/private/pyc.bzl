@@ -212,7 +212,7 @@ def pyc_output_group(ctx, srcs, deps):
     """
     return compile_pyc(ctx, srcs, deps).all
 
-def compile_pyc(ctx, srcs, deps, extra_sources = [], existing = {}, retain_sources = False):
+def compile_pyc(ctx, srcs, deps, extra_sources = [], existing = {}, retain_sources = False, compilable = None):
     """Declares the bytecode of `srcs` and merges it with that of `deps`.
 
     Args:
@@ -229,6 +229,8 @@ def compile_pyc(ctx, srcs, deps, extra_sources = [], existing = {}, retain_sourc
             mode (a @rules_python target keeps them in its own runfiles):
             `sourceless` then carries each source with its `__pycache__/`
             bytecode beside it, and no colocated `.pyc` is declared.
+        compilable: predicate over a source; a source it rejects is neither
+            compiled nor reused and ships as it is, staying in `sourceless`.
 
     Returns:
         struct with `own`, the depset of the `__pycache__/` bytecode `srcs`
@@ -280,7 +282,7 @@ def compile_pyc(ctx, srcs, deps, extra_sources = [], existing = {}, retain_sourc
     colocated_own = {}
     for src in runtime_srcs:
         relative = _package_relative_path(ctx, src)
-        if relative == None:
+        if relative == None or (compilable != None and not compilable(src)):
             replacing.append(src)
             continue
         stem = paths.replace_extension(paths.basename(relative), "")
@@ -408,14 +410,22 @@ def _pyc_aspect_impl(target, ctx):
         for out in action.outputs.to_list():
             if out.extension == "pyc":
                 existing[out.short_path] = out
+    deps = getattr(ctx.rule.attr, "deps", [])
+    if type(deps) != "list":
+        deps = []
     if hasattr(ctx.rule.files, "srcs"):
-        # pip hub wheels are third-party and run from source.
-        srcs = [src for src in ctx.rule.files.srcs if "/site-packages/" not in src.short_path]
+        srcs = ctx.rule.files.srcs
     else:
         # A forwarder without `srcs`, such as py_proto_library, lists its
         # generated sources only in PyInfo; protobuf leaves
-        # `direct_original_sources` empty, so the closure is filtered.
-        srcs = [src for src in get_transitive_sources(target).to_list() if _same_package(src, ctx.label)]
+        # `direct_original_sources` empty, so its own are the closure minus
+        # what its Python deps already carry. Those of other packages (the
+        # code of protos it imports) are not compiled but ship as they are.
+        carried = {
+            f: None
+            for f in depset(transitive = [get_transitive_sources(dep) for dep in deps if has_py_info(dep)]).to_list()
+        }
+        srcs = [src for src in get_transitive_sources(target).to_list() if src not in carried]
         for f in depset(transitive = [
             getattr(info, "transitive_pyc_files", depset()),
             getattr(info, "transitive_implicit_pyc_files", depset()),
@@ -425,11 +435,17 @@ def _pyc_aspect_impl(target, ctx):
 
     # rules_python writes optimized bytecode at the paths of the level-0
     # one; reusing it would ship code built for -O, so such a target keeps
-    # its sources and its own bytecode.
-    if existing and getattr(ctx.rule.attr, "precompile_optimize_level", 0):
-        srcs = []
-    deps = getattr(ctx.rule.attr, "deps", [])
-    compiled = compile_pyc(ctx, srcs, deps, existing = existing, retain_sources = True)
+    # its sources and its own bytecode. pip hub wheels are third-party and
+    # run from source. Neither is compiled, and both still ship.
+    optimized = existing and getattr(ctx.rule.attr, "precompile_optimize_level", 0)
+    compiled = compile_pyc(
+        ctx,
+        srcs,
+        deps,
+        existing = existing,
+        retain_sources = True,
+        compilable = lambda src: not optimized and "/site-packages/" not in src.short_path,
+    )
     stamps = []
     if compiled.reused and ctx.attr._pyc_invalidation_mode[BuildSettingInfo].value == "checked-hash":
         stamp = _check_reused(ctx, compiled.reused)
