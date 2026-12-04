@@ -151,6 +151,7 @@ def _py_venv_exec_impl(ctx):
         pyc_of([target for target in ctx.attr.data if has_py_info(target)]),
     ])
     precompile = precompile_mode(ctx)
+    runfiles_without_pyc = depset([executable_launcher], transitive = [runfiles.files])
     if precompile == "pycache":
         runfiles = runfiles.merge(ctx.runfiles(transitive_files = pyc))
 
@@ -186,7 +187,7 @@ def _py_venv_exec_impl(ctx):
             inherited_environment = inherited_env,
         ),
         OutputGroupInfo(**{PYC_OUTPUT_GROUP: pyc}),
-        PycInfo(own = depset(), precompile = precompile),
+        PycInfo(own = depset(), precompile = precompile, runfiles_without_pyc = runfiles_without_pyc),
     ]
 
     if ctx.attr._emit_rules_python_providers[BuildSettingInfo].value:

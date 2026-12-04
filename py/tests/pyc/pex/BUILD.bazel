@@ -1,4 +1,5 @@
 load("//py:defs.bzl", "py_binary", "py_pex_binary", "py_test")
+load(":inputs_test.bzl", "pex_inputs_test")
 
 package(default_testonly = True)
 
@@ -41,4 +42,9 @@ py_test(
         ":pex_pycache",
     ],
     main = "pex_test.py",
+)
+
+pex_inputs_test(
+    name = "pex_inputs_test",
+    target_under_test = ":pex_pycache",
 )

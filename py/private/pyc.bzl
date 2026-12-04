@@ -22,6 +22,7 @@ can put each `.pyc` wherever it puts the source beside it.""",
     fields = {
         "own": "depset[File]: bytecode of this target's own first-party sources.",
         "precompile": "The precompile mode of an executable, `\"off\"` or `\"pycache\"`; None for a library.",
+        "runfiles_without_pyc": "depset[File] | None: an executable's runfiles files without the bytecode it ships in `pycache` mode, for consumers that package sources alone (`py_pex_binary`); None for a library or venv.",
     },
 )
 
