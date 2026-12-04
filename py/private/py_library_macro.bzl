@@ -81,16 +81,14 @@ def _plus(base, extra):
         return extra
     return base + extra
 
-def py_unpacked_wheel(name, **kwargs):
-    """A wheel unpacked for use in `deps`.
+def _py_unpacked_wheel_impl(name, visibility, testonly, **kwargs):
+    _py_unpacked_wheel_rule(name = name, visibility = visibility, testonly = testonly, **kwargs)
 
-    It has no lazy imports, so under `--experimental_dormant_deps` it also
-    declares `<name>.lazy` as the empty node, which the `.lazy` node of a
-    library depending on it points at.
+    # deps may name it; it has no lazy imports, so its node is the empty one.
+    declare_lazy_leaf(name, visibility, testonly)
 
-    Args:
-        name: the target's name.
-        **kwargs: the attributes of the `py_unpacked_wheel` rule.
-    """
-    _py_unpacked_wheel_rule(name = name, **kwargs)
-    declare_lazy_leaf(name, kwargs.get("visibility"), kwargs.get("testonly"))
+py_unpacked_wheel = macro(
+    doc = "A wheel unpacked for use in `deps`; under `--experimental_dormant_deps` it also declares `<name>.lazy` as the empty node.",
+    implementation = _py_unpacked_wheel_impl,
+    inherit_attrs = _py_unpacked_wheel_rule,
+)
