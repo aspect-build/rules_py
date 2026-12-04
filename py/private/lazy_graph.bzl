@@ -203,11 +203,12 @@ def lazy_node_label(dep):
 def lazy_graph_deps(deps, repo_name):
     """The nodes a library's node points at, derived from its eager `deps`.
 
-    Only a `py_library` has a node, and a node cannot point at anything but
-    another node. Deps of other repositories (wheels, `rules_python` targets,
-    libraries of other modules) are left out, and so is a `select()`, which a
-    node cannot hold. A target of the library's own repository that is not a
-    `py_library` (an alias, a `rules_python` or proto target) needs a
+    A node cannot point at anything but another node. Deps of other
+    repositories (wheels, `rules_python` targets, libraries of other modules)
+    are left out, and so is a `select()`, which a node cannot hold. So is a
+    target of the calling package already declared without a node. A target
+    of another package of the same repository that is not a rules_py library,
+    binary or test (an alias, a `rules_python` or proto target) needs a
     `<dep>.lazy` declared beside it, usually an alias to
     `@rules_py//py:no_lazy_graph`.
 
@@ -220,7 +221,20 @@ def lazy_graph_deps(deps, repo_name):
     """
     if deps == None or type(deps) not in ("list", "tuple"):
         return []
-    return [lazy_node_label(dep) for dep in deps if dep.repo_name == repo_name]
+    return [lazy_node_label(dep) for dep in deps if dep.repo_name == repo_name and not _known_without_node(dep)]
+
+def _known_without_node(dep):
+    """Whether `dep` is a target of this package already declared without a node.
+
+    Every macro that declares a node does so next to its target, so a target
+    of the calling package that exists without `<name>.lazy` (a `genrule`, a
+    proto or `rules_python` target, a test fixture) has none and is left out.
+    A target declared later in the file, or in another package, cannot be
+    seen and is assumed to have one.
+    """
+    if dep.package != native.package_name() or native.existing_rule(dep.name) == None:
+        return False
+    return native.existing_rule(dep.name + LAZY_NODE_SUFFIX) == None
 
 def lazy_graph_of(name, deps):
     """The nodes a target's macro hands its rule: those of its `deps`.
@@ -239,6 +253,38 @@ def lazy_graph_of(name, deps):
     return lazy_graph_deps(
         [native.package_relative_label(dep) for dep in deps],
         native.package_relative_label(":" + name).repo_name,
+    )
+
+def declare_lazy_node(name, deps, lazy_deps = [], type_deps = [], visibility = None, testonly = None):
+    """Declares the `<name>.lazy` node of a target that may appear in `deps`.
+
+    A `py_library` records its own `lazy_deps` and `type_deps`; a `py_binary`
+    or `py_test`, which `deps` may name too, records none and only summarizes
+    those of its eager deps. Declares nothing without
+    `--experimental_dormant_deps`.
+
+    Args:
+        name: name of the target the node belongs to.
+        deps: the target's `deps`: a list of labels, a `select()`, or None.
+        lazy_deps: the target's own `lazy_deps`.
+        type_deps: the target's own `type_deps`.
+        visibility: visibility of the target.
+        testonly: testonly of the target.
+    """
+    if not HAS_DORMANT_DEPS:
+        return
+    py_lazy_node(
+        name = name + LAZY_NODE_SUFFIX,
+        visibility = visibility,
+        deps = lazy_graph_deps(
+            [native.package_relative_label(dep) for dep in deps] if type(deps) in ("list", "tuple") else None,
+            native.package_relative_label(":" + name).repo_name,
+        ),
+        lazy_deps = lazy_deps,
+        type_deps = type_deps,
+        testonly = testonly,
+        # Graph only: nothing builds from a node, so `bazel build //...` skips it.
+        tags = ["manual"],
     )
 
 def py_lazy_graph_leaf(name, **kwargs):

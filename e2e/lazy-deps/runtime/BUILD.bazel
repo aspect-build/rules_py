@@ -143,3 +143,17 @@ py_test(
     ],
     main = "consumers_test.py",
 )
+
+# A test that depends on a binary gets the lazy_deps of the binary's deps.
+py_binary(
+    name = "tool",
+    srcs = ["tool.py"],
+    deps = [":a"],
+)
+
+py_test(
+    name = "through_binary_test",
+    srcs = ["runtime_test.py"],
+    main = "runtime_test.py",
+    deps = [":tool"],
+)
