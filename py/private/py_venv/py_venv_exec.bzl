@@ -9,6 +9,7 @@ attrs to the auto-generated sibling.
 load("@bazel_lib//lib:expand_make_vars.bzl", "expand_locations", "expand_variables")
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@hermetic_launcher//launcher:lib.bzl", "launcher")
+load("//py/private:lazy_graph.bzl", "PyLazyClosureInfo")
 load("//py/private:py_info.bzl", "PyInfo")
 load("//py/private:py_info_interop.bzl", "RulesPythonPyInfo", "get_transitive_sources", "has_py_info")
 load("//py/private:py_semantics.bzl", _py_semantics = "semantics")
@@ -174,6 +175,10 @@ def _py_venv_exec_impl(ctx):
             inherited_environment = inherited_env,
         ),
     ]
+
+    # A binary used as a dep hands its closure on to the consumer's check.
+    if PyLazyClosureInfo in venv:
+        providers.append(venv[PyLazyClosureInfo])
 
     if ctx.attr._emit_rules_python_providers[BuildSettingInfo].value:
         providers.append(RulesPythonPyInfo(

@@ -1,4 +1,4 @@
-load("@rules_py//py:defs.bzl", "py_library")
+load("@rules_py//py:defs.bzl", "py_binary", "py_library", "py_test")
 load("@rules_python//python:defs.bzl", rules_python_py_library = "py_library")
 load(":graph_test.bzl", "lazy_graph_test")
 
@@ -12,6 +12,7 @@ py_library(
         ":c",
     ],
     type_deps = [":t"],
+    visibility = ["//bin:__pkg__"],
 )
 
 py_library(
@@ -125,4 +126,75 @@ py_library(
 lazy_graph_test(
     name = "select_test",
     target_under_test = ":selected.lazy",
+)
+
+# deps may name a binary or a test, so they carry a node too: a library or a
+# test that depends on one, in this package or another, reaches the lazy
+# imports of the binary's deps.
+py_binary(
+    name = "tool",
+    srcs = ["tool.py"],
+    deps = [":a"],
+)
+
+py_library(
+    name = "uses_tool",
+    deps = [
+        ":tool",
+        "//bin:tool",
+    ],
+)
+
+lazy_graph_test(
+    name = "through_binaries_test",
+    lazy = [
+        ":b",
+        ":c",
+    ],
+    target_under_test = ":uses_tool.lazy",
+    types = [":t"],
+)
+
+py_test(
+    name = "test_uses_tool",
+    srcs = ["test_uses_tool.py"],
+    deps = [
+        ":tool",
+        "//bin:tool",
+    ],
+)
+
+lazy_graph_test(
+    name = "test_node_test",
+    lazy = [
+        ":b",
+        ":c",
+    ],
+    target_under_test = ":test_uses_tool.lazy",
+    types = [":t"],
+)
+
+# A target of this package declared without a node, here a rules_python
+# library, is left out of the graph with no escape hatch needed.
+rules_python_py_library(
+    name = "rp_plain",
+    srcs = ["rp.py"],
+)
+
+py_library(
+    name = "uses_rp_plain",
+    deps = [
+        ":a",
+        ":rp_plain",
+    ],
+)
+
+lazy_graph_test(
+    name = "same_package_without_node_test",
+    lazy = [
+        ":b",
+        ":c",
+    ],
+    target_under_test = ":uses_rp_plain.lazy",
+    types = [":t"],
 )
