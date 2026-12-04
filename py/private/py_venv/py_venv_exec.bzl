@@ -183,6 +183,7 @@ def _py_venv_exec_impl(ctx):
     # `data` targets keep theirs, with their bytecode beside them.
     data_pyc = pyc_of([target for target in ctx.attr.data if has_py_info(target)])
     pyc = depset(transitive = [pyc_of([venv]), data_pyc])
+    runfiles_without_pyc = depset([executable_launcher], transitive = [runfiles.files])
     if precompile == "pycache":
         runfiles = runfiles.merge(ctx.runfiles(transitive_files = pyc))
     elif precompile == "sourceless":
@@ -227,6 +228,7 @@ def _py_venv_exec_impl(ctx):
             sourceless_own = depset(),
             colocated = {},
             colocated_own = {},
+            runfiles_without_pyc = runfiles_without_pyc,
         ),
     ]
 

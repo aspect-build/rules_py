@@ -27,6 +27,7 @@ can put each `.pyc` wherever it puts the source beside it.""",
     fields = {
         "own": "depset[File]: bytecode of this target's own first-party sources.",
         "precompile": "The precompile mode of an executable, `\"off\"`, `\"pycache\"` or `\"sourceless\"`; None for a library.",
+        "runfiles_without_pyc": "depset[File] | None: an executable's runfiles files without the bytecode it ships in `pycache` mode, for consumers that package sources alone (`py_pex_binary`); None for a library or venv.",
         "sourceless": "depset[File]: what replaces the import sources of this target and its deps under `sourceless`: each compiled first-party source's colocated `.pyc`, every other source as it is.",
         "sourceless_own": "depset[File]: the part of `sourceless` this target's own sources contribute.",
         "colocated": "dict[str, File]: the colocated `.pyc` of this target's own sources and of its direct deps' own sources, by the runfiles path of the source each replaces; where a sourceless launcher finds its main.",
@@ -233,12 +234,14 @@ def compile_pyc(ctx, srcs, deps, extra_sources = []):
         colocated_own = colocated_own,
     )
 
-def make_pyc_info(compiled, precompile = None):
+def make_pyc_info(compiled, precompile = None, runfiles_without_pyc = None):
     """The `PycInfo` of a target whose sources `compile_pyc` compiled.
 
     Args:
         compiled: the struct `compile_pyc` returned.
         precompile: the target's mode, if it is an executable.
+        runfiles_without_pyc: the executable's runfiles files without its
+            bytecode, if it is one.
 
     Returns:
         PycInfo
@@ -250,6 +253,7 @@ def make_pyc_info(compiled, precompile = None):
         sourceless_own = compiled.sourceless_own,
         colocated = compiled.colocated,
         colocated_own = compiled.colocated_own,
+        runfiles_without_pyc = runfiles_without_pyc,
     )
 
 def _compile(ctx, exec_runtime, src, out, mode, version):
