@@ -150,7 +150,8 @@ def _py_venv_exec_impl(ctx):
         pyc_of([venv]),
         pyc_of([target for target in ctx.attr.data if has_py_info(target)]),
     ])
-    if precompile_mode(ctx) == "pycache":
+    precompile = precompile_mode(ctx)
+    if precompile == "pycache":
         runfiles = runfiles.merge(ctx.runfiles(transitive_files = pyc))
 
     instrumented_files_info = coverage_common.instrumented_files_info(
@@ -185,7 +186,7 @@ def _py_venv_exec_impl(ctx):
             inherited_environment = inherited_env,
         ),
         OutputGroupInfo(**{PYC_OUTPUT_GROUP: pyc}),
-        PycInfo(transitive = pyc),
+        PycInfo(transitive = pyc, own = depset(), precompile = precompile),
     ]
 
     if ctx.attr._emit_rules_python_providers[BuildSettingInfo].value:

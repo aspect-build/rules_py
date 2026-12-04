@@ -17,10 +17,14 @@ PYC_OUTPUT_GROUP = "pyc"
 PycInfo = provider(
     doc = """Bytecode of a target, for rules that consume it from their deps.
 
-The `pyc` output group holds the same depset, for users who request it with
-`--output_groups` or `filegroup(output_group = "pyc")`.""",
+`transitive` is what the `pyc` output group holds, for users who request it
+with `--output_groups` or `filegroup(output_group = "pyc")`. `own` is the part
+the target's own sources compiled to, so a consumer walking the graph (the image
+layer aspect) can put each `.pyc` wherever it puts the source beside it.""",
     fields = {
         "transitive": "depset[File]: bytecode of this target's sources and of its deps.",
+        "own": "depset[File]: bytecode of this target's own first-party sources.",
+        "precompile": "The precompile mode of an executable, `\"off\"` or `\"pycache\"`; None for a library.",
     },
 )
 
@@ -148,15 +152,31 @@ def pyc_output_group(ctx, srcs, deps):
         depset of the bytecode files, without the target's own when no Python
         toolchain or exec-tools toolchain resolved or their versions differ.
     """
+    return compile_pyc(ctx, srcs, deps).all
+
+def compile_pyc(ctx, srcs, deps):
+    """Declares the bytecode of `srcs` and merges it with that of `deps`.
+
+    Args:
+        ctx: rule context of a rule carrying `PYC_ATTRS` and `PYC_TOOLCHAINS`.
+        srcs: the target's source files.
+        deps: targets whose `pyc` output group is carried transitively.
+
+    Returns:
+        struct with `own`, the depset of the bytecode `srcs` compiled to, and
+        `all`, that merged with the `pyc` output groups of `deps`. Both are
+        empty of this target's files when no Python toolchain or exec-tools
+        toolchain resolved or their versions differ.
+    """
     transitive = _transitive_pyc(deps)
     py_toolchain = ctx.toolchains[PY_TOOLCHAIN]
     exec_toolchain = ctx.toolchains[EXEC_TOOLS_TOOLCHAIN]
     runtime = getattr(py_toolchain, "py3_runtime", None) if py_toolchain else None
     exec_runtime = getattr(exec_toolchain, "exec_runtime", None) if exec_toolchain else None
     if runtime == None or exec_runtime == None or not getattr(runtime, "pyc_tag", None):
-        return depset(transitive = transitive)
+        return struct(own = depset(), all = depset(transitive = transitive))
     if not pyc_compatible(runtime.interpreter_version_info, getattr(exec_runtime, "interpreter_version_info", None)):
-        return depset(transitive = transitive)
+        return struct(own = depset(), all = depset(transitive = transitive))
 
     version = _expected_version(runtime.interpreter_version_info)
     mode = ctx.attr._pyc_invalidation_mode[BuildSettingInfo].value
@@ -189,4 +209,4 @@ def pyc_output_group(ctx, srcs, deps):
             toolchain = EXEC_TOOLS_TOOLCHAIN,
         )
         direct.append(pyc)
-    return depset(direct, transitive = transitive)
+    return struct(own = depset(direct), all = depset(direct, transitive = transitive))
