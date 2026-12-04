@@ -36,6 +36,9 @@ class PycOutputGroupTest(unittest.TestCase):
     def test_transitive_dependency(self) -> None:
         self.assertEqual(self.assert_bytecode("py/tests/pyc/dep.py", UNCHECKED_HASH), "dep")
 
+    def test_dependency_read_through_pyc_info(self) -> None:
+        self.assertEqual(self.assert_bytecode("py/tests/pyc/info_only.py", UNCHECKED_HASH), "info_only")
+
     def test_source_shared_by_two_targets(self) -> None:
         self.assertEqual(self.assert_bytecode("py/tests/pyc/shared.py", UNCHECKED_HASH), "shared")
 
