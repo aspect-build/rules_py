@@ -1145,7 +1145,7 @@ def _image_precompile_mode(binaries):
     """
     modes = {}
     for binary in binaries:
-        mode = binary[PycInfo].precompile if PycInfo in binary else "off"
+        mode = (binary[PycInfo].precompile if PycInfo in binary else None) or "off"
         modes.setdefault(mode, []).append(str(binary.label))
     if len(modes) > 1:
         fail("py_image_layer binaries must share a precompile mode, got {}".format(

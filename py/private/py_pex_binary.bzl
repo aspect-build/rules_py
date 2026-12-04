@@ -340,6 +340,12 @@ def _py_python_pex_impl(ctx):
 
     def _map_source(f):
         sp = f.short_path
+
+        # Bytecode a `precompile = "pycache"` binary carries in its runfiles
+        # is built for the binary's own interpreter; a PEX runs under the
+        # ambient one, which compiles on import, so it never ships.
+        if f.extension == "pyc" and "/__pycache__/" in "/" + sp:
+            return []
         for prefix in interpreter_prefixes:
             if sp.startswith(prefix):
                 return []
