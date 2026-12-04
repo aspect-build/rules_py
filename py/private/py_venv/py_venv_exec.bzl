@@ -187,7 +187,7 @@ def _py_venv_exec_impl(ctx):
             inherited_environment = inherited_env,
         ),
         OutputGroupInfo(**{PYC_OUTPUT_GROUP: pyc}),
-        PycInfo(own = depset(), precompile = precompile, runfiles_without_pyc = runfiles_without_pyc),
+        PycInfo(transitive = pyc, own = depset(), precompile = precompile, runfiles_without_pyc = runfiles_without_pyc),
     ]
 
     if ctx.attr._emit_rules_python_providers[BuildSettingInfo].value:

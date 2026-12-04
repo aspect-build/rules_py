@@ -4,7 +4,8 @@ Each `.py` source of a target's own package compiles, in its own action, to
 the path CPython looks up on import (`__pycache__/<stem>.<cache tag>.pyc`
 beside the source), so the bytecode lands next to its source in runfiles and
 image layers without any remapping. Targets expose it as the `pyc` output
-group, built only when a consumer requests that group.
+group, built only when a consumer requests that group, and as `PycInfo`, which
+is what rules read from their deps.
 """
 
 load("@bazel_skylib//lib:paths.bzl", "paths")
@@ -14,12 +15,14 @@ load("//py/private/toolchain:types.bzl", "EXEC_TOOLS_TOOLCHAIN", "PY_TOOLCHAIN")
 PYC_OUTPUT_GROUP = "pyc"
 
 PycInfo = provider(
-    doc = """Bytecode a target declared itself, for consumers that place each file.
+    doc = """Bytecode of a target, for rules that consume it from their deps.
 
-The `pyc` output group is transitive; this is the part of it the target's own
-sources compiled to, so a consumer walking the graph (the image layer aspect)
-can put each `.pyc` wherever it puts the source beside it.""",
+`transitive` is what the `pyc` output group holds, for users who request it
+with `--output_groups` or `filegroup(output_group = "pyc")`. `own` is the part
+the target's own sources compiled to, so a consumer walking the graph (the image
+layer aspect) can put each `.pyc` wherever it puts the source beside it.""",
     fields = {
+        "transitive": "depset[File]: bytecode of this target's sources and of its deps.",
         "own": "depset[File]: bytecode of this target's own first-party sources.",
         "precompile": "The precompile mode of an executable, `\"off\"` or `\"pycache\"`; None for a library.",
         "runfiles_without_pyc": "depset[File] | None: an executable's runfiles files without the bytecode it ships in `pycache` mode, for consumers that package sources alone (`py_pex_binary`); None for a library or venv.",
@@ -78,10 +81,10 @@ def precompile_mode(ctx):
     return ctx.attr.precompile or ctx.attr._precompile_flag[BuildSettingInfo].value
 
 def pyc_of(targets):
-    """The `pyc` output groups of `targets`, as one depset.
+    """The `PycInfo` bytecode of `targets`, as one depset.
 
     Args:
-        targets: targets that may carry a `pyc` output group.
+        targets: targets that may carry `PycInfo`.
 
     Returns:
         depset of bytecode files.
@@ -136,11 +139,7 @@ def _package_relative_path(ctx, src):
     return paths.relativize(src.path, prefix)
 
 def _transitive_pyc(targets):
-    return [
-        target[OutputGroupInfo][PYC_OUTPUT_GROUP]
-        for target in targets
-        if OutputGroupInfo in target and PYC_OUTPUT_GROUP in target[OutputGroupInfo]
-    ]
+    return [target[PycInfo].transitive for target in targets if PycInfo in target]
 
 def pyc_output_group(ctx, srcs, deps):
     """Declares the bytecode of `srcs` and merges it with that of `deps`.
@@ -148,7 +147,7 @@ def pyc_output_group(ctx, srcs, deps):
     Args:
         ctx: rule context of a rule carrying `PYC_ATTRS` and `PYC_TOOLCHAINS`.
         srcs: the target's source files.
-        deps: targets whose `pyc` output group is carried transitively.
+        deps: targets whose `PycInfo` bytecode is carried transitively.
 
     Returns:
         depset of the bytecode files, without the target's own when no Python
