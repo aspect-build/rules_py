@@ -158,6 +158,26 @@ def _expected_version(version_info):
         getattr(version_info, "serial", None) or 0,
     )
 
+def pyc_compatible(target_version_info, exec_version_info):
+    """Whether bytecode compiled by the exec interpreter loads on the target runtime.
+
+    Bytecode is version specific, so a target whose runtime differs from the
+    exec-tools interpreter (a `python_version` the exec toolchain does not
+    follow, e.g. one set through rules_python) gets no bytecode, and its
+    sources ship as they are.
+
+    Args:
+        target_version_info: `interpreter_version_info` of the target runtime.
+        exec_version_info: `interpreter_version_info` of the exec runtime, or
+            None when it does not report one.
+
+    Returns:
+        True unless both versions are known and differ.
+    """
+    if exec_version_info == None:
+        return True
+    return _expected_version(exec_version_info) == _expected_version(target_version_info)
+
 def _package_relative_path(ctx, src):
     """Path of `src` below the target's package, or None if it lives elsewhere.
 
@@ -187,8 +207,8 @@ def pyc_output_group(ctx, srcs, deps):
         deps: targets whose `pyc` output group is carried transitively.
 
     Returns:
-        depset of the bytecode files, empty when no Python toolchain or
-        exec-tools toolchain resolved.
+        depset of the bytecode files, without the target's own when no Python
+        toolchain or exec-tools toolchain resolved or their versions differ.
     """
     return compile_pyc(ctx, srcs, deps).all
 
@@ -217,7 +237,8 @@ def compile_pyc(ctx, srcs, deps, extra_sources = [], existing = {}, retain_sourc
         `validations`, the `PycInfo` fields of the same names (without this
         target's own stamp); and `reused`, the files taken from `existing`.
         With no Python toolchain or exec-tools toolchain nothing compiles,
-        and `sourceless` keeps the sources.
+        and `sourceless` keeps the sources; when their versions differ only
+        `existing` bytecode is reused and the other sources stay as they are.
     """
     transitive = _transitive_pyc(deps)
     dep_infos = [(dep, pyc_info(dep)) for dep in deps]
@@ -250,6 +271,7 @@ def compile_pyc(ctx, srcs, deps, extra_sources = [], existing = {}, retain_sourc
             reused = [],
         )
 
+    compiles = pyc_compatible(runtime.interpreter_version_info, getattr(exec_runtime, "interpreter_version_info", None))
     version = _expected_version(runtime.interpreter_version_info)
     mode = ctx.attr._pyc_invalidation_mode[BuildSettingInfo].value
     direct = []
@@ -266,14 +288,20 @@ def compile_pyc(ctx, srcs, deps, extra_sources = [], existing = {}, retain_sourc
         pyc = existing.get(paths.join(paths.dirname(src.short_path), "__pycache__", paths.basename(pycache)))
         if pyc != None:
             reused.append(pyc)
-        else:
+        elif compiles:
             pyc = ctx.actions.declare_file(pycache)
             _compile(ctx, exec_runtime, src, pyc, mode, version)
+        else:
+            replacing.append(src)
+            continue
         direct.append(pyc)
         if retain_sources:
             replacing.extend([src, pyc])
             continue
         legacy = existing.get(paths.join(paths.dirname(src.short_path), stem + ".pyc"))
+        if legacy == None and not compiles:
+            replacing.extend([src, pyc])
+            continue
         if legacy == None:
             legacy = ctx.actions.declare_file(paths.join(paths.dirname(relative), stem + ".pyc"))
             _compile(ctx, exec_runtime, src, legacy, mode, version)
