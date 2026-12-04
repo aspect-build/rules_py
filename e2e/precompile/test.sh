@@ -33,6 +33,7 @@ fi
 checked=(--@rules_py//py:precompile=pycache --@rules_py//py:pyc_invalidation_mode=checked-hash)
 "$BAZEL" build "${FLAGS[@]}" "${checked[@]}" -- //:checked_bin
 log="$(mktemp)"
+trap 'rm -f "${log}"' EXIT
 if "$BAZEL" build "${FLAGS[@]}" "${checked[@]}" -- //:unchecked_bin >"${log}" 2>&1; then
     echo "FAIL: unchecked-hash bytecode from rules_python built under checked-hash" >&2
     exit 1
