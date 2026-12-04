@@ -4,7 +4,8 @@ Each `.py` source of a target's own package compiles, in its own action, to
 the path CPython looks up on import (`__pycache__/<stem>.<cache tag>.pyc`
 beside the source), so the bytecode lands next to its source in runfiles and
 image layers without any remapping. Targets expose it as the `pyc` output
-group, built only when a consumer requests that group.
+group, built only when a consumer requests that group, and as `PycInfo`, which
+is what rules read from their deps.
 """
 
 load("@bazel_skylib//lib:paths.bzl", "paths")
@@ -12,6 +13,16 @@ load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("//py/private/toolchain:types.bzl", "EXEC_TOOLS_TOOLCHAIN", "PY_TOOLCHAIN")
 
 PYC_OUTPUT_GROUP = "pyc"
+
+PycInfo = provider(
+    doc = """Bytecode of a target, for rules that consume it from their deps.
+
+The `pyc` output group holds the same depset, for users who request it with
+`--output_groups` or `filegroup(output_group = "pyc")`.""",
+    fields = {
+        "transitive": "depset[File]: bytecode of this target's sources and of its deps.",
+    },
+)
 
 PYC_MODES = ["checked-hash", "unchecked-hash"]
 
@@ -79,11 +90,7 @@ def _package_relative_path(ctx, src):
     return paths.relativize(src.path, prefix)
 
 def _transitive_pyc(targets):
-    return [
-        target[OutputGroupInfo][PYC_OUTPUT_GROUP]
-        for target in targets
-        if OutputGroupInfo in target and PYC_OUTPUT_GROUP in target[OutputGroupInfo]
-    ]
+    return [target[PycInfo].transitive for target in targets if PycInfo in target]
 
 def pyc_output_group(ctx, srcs, deps):
     """Declares the bytecode of `srcs` and merges it with that of `deps`.
@@ -91,7 +98,7 @@ def pyc_output_group(ctx, srcs, deps):
     Args:
         ctx: rule context of a rule carrying `PYC_ATTRS` and `PYC_TOOLCHAINS`.
         srcs: the target's source files.
-        deps: targets whose `pyc` output group is carried transitively.
+        deps: targets whose `PycInfo` bytecode is carried transitively.
 
     Returns:
         depset of the bytecode files, without the target's own when no Python
