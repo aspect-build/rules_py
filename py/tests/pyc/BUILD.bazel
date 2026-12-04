@@ -1,5 +1,5 @@
 load("//py:defs.bzl", "py_library", "py_test")
-load(":defs.bzl", "pyc_with_mode")
+load(":defs.bzl", "pyc_with_mode", "without_output_group")
 load(":version_test.bzl", "pyc_compatible_test")
 
 package(default_testonly = True)
@@ -40,12 +40,28 @@ py_library(
     srcs = ["shared.py"],
 )
 
+py_library(
+    name = "info_only",
+    srcs = ["info_only.py"],
+)
+
+without_output_group(
+    name = "info_only_without_output_group",
+    dep = ":info_only",
+)
+
+py_library(
+    name = "through_pyc_info",
+    deps = [":info_only_without_output_group"],
+)
+
 filegroup(
     name = "pyc",
     srcs = [
         ":lib",
         ":shared_a",
         ":shared_b",
+        ":through_pyc_info",
     ],
     output_group = "pyc",
 )
@@ -62,6 +78,7 @@ py_test(
     data = [
         "a.py",
         "dep.py",
+        "info_only.py",
         "shared.py",
         "sub/b.py",
         ":checked_pyc",
