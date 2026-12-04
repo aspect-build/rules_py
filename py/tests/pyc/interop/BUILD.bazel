@@ -1,0 +1,244 @@
+load("@bazel_skylib//rules:build_test.bzl", "build_test")
+load("//py:defs.bzl", "py_binary", "py_image_layer", "py_library", "py_test")
+load(":defs.bzl", "fake_forwarder", "fake_rules_python_library", "no_bytecode_test", "reuse_test", "sourceless_keeps_test", "stamps_test", "validation_stamps")
+
+package(default_testonly = True)
+
+# @rules_python-shaped deps: one rules_py compiles, two that precompiled
+# their own bytecode (unchecked and checked hash), and one precompiled at an
+# optimization level that bytecode modes cannot reuse.
+fake_rules_python_library(
+    name = "legacy",
+    srcs = ["legacy.py"],
+)
+
+fake_rules_python_library(
+    name = "precompiled",
+    srcs = ["precompiled.py"],
+    precompile = "unchecked-hash",
+)
+
+fake_rules_python_library(
+    name = "checked",
+    srcs = ["checked.py"],
+    precompile = "checked-hash",
+)
+
+fake_rules_python_library(
+    name = "optimized",
+    srcs = ["optimized.py"],
+    precompile = "unchecked-hash",
+    precompile_optimize_level = 1,
+)
+
+py_library(
+    name = "lib",
+    imports = ["."],
+    deps = [
+        ":checked",
+        ":legacy",
+        ":optimized",
+        ":precompiled",
+    ],
+)
+
+[
+    py_test(
+        name = "interop_{}_test".format(mode),
+        srcs = ["interop_test.py"],
+        env = {"EXPECT": mode},
+        main = "interop_test.py",
+        precompile = mode,
+        deps = [":lib"],
+    )
+    for mode in [
+        "pycache",
+        "sourceless",
+    ]
+]
+
+# Reusing the bytecode a dep already declares is what keeps the aspect from
+# declaring a second action for the same output.
+reuse_test(
+    name = "reuse_test",
+    fake = ":precompiled",
+    target_under_test = ":lib",
+)
+
+no_bytecode_test(
+    name = "optimized_test",
+    stem = "optimized",
+    target_under_test = ":lib",
+)
+
+[
+    py_test(
+        name = "bin_" + mode,
+        srcs = ["interop_test.py"],
+        env = {"EXPECT": mode},
+        main = "interop_test.py",
+        precompile = mode,
+        tags = ["manual"],
+        deps = [":lib"],
+    )
+    for mode in [
+        "off",
+        "pycache",
+    ]
+]
+
+# Under checked-hash each dep that reuses bytecode stamps it, and only a
+# launcher that ships bytecode asks for the stamps.
+validation_stamps(
+    name = "stamps_pycache",
+    tags = ["manual"],
+    deps = [":bin_pycache"],
+)
+
+validation_stamps(
+    name = "stamps_off",
+    tags = ["manual"],
+    deps = [":bin_off"],
+)
+
+stamps_test(
+    name = "stamps_pycache_test",
+    expected = [
+        "checked.pyc_check",
+        "precompiled.pyc_check",
+    ],
+    target_under_test = ":stamps_pycache",
+)
+
+stamps_test(
+    name = "stamps_off_test",
+    expected = [],
+    target_under_test = ":stamps_off",
+)
+
+py_library(
+    name = "checked_lib",
+    imports = ["."],
+    deps = [":checked"],
+)
+
+py_test(
+    name = "bin_checked",
+    srcs = ["interop_test.py"],
+    env = {"EXPECT": "pycache"},
+    main = "interop_test.py",
+    precompile = "pycache",
+    tags = ["manual"],
+    deps = [":checked_lib"],
+)
+
+validation_stamps(
+    name = "stamps_checked",
+    tags = ["manual"],
+    deps = [":bin_checked"],
+)
+
+# Builds the stamp, which runs pyc_check over checked-hash bytecode.
+build_test(
+    name = "checked_bytecode_passes_test",
+    targets = [":stamps_checked"],
+)
+
+py_test(
+    name = "pyc_check_test",
+    srcs = ["pyc_check_test.py"],
+    data = ["//py/private:pyc_check.py"],
+    main = "pyc_check_test.py",
+)
+
+py_binary(
+    name = "app",
+    srcs = ["interop_test.py"],
+    main = "interop_test.py",
+    precompile = "pycache",
+    deps = [":lib"],
+)
+
+py_image_layer(
+    name = "layers",
+    binaries = [":app"],
+    tags = ["manual"],
+)
+
+py_test(
+    name = "layers_test",
+    srcs = ["layers_test.py"],
+    args = ["$(rootpaths :layers)"],
+    data = [":layers"],
+    main = "layers_test.py",
+)
+
+# Sources the aspect leaves uncompiled still ship under sourceless: those of
+# a target precompiled at an optimization level, and those of another package
+# that a forwarder without `srcs` lists.
+fake_forwarder(
+    name = "forwarder",
+    generated = ["//py/tests/pyc/interop/other:gen.py"],
+)
+
+py_library(
+    name = "forwarder_lib",
+    deps = [":forwarder"],
+)
+
+sourceless_keeps_test(
+    name = "optimized_sourceless_test",
+    sources = ["py/tests/pyc/interop/optimized.py"],
+    target_under_test = ":lib",
+)
+
+sourceless_keeps_test(
+    name = "forwarder_sourceless_test",
+    sources = ["py/tests/pyc/interop/other/gen.py"],
+    target_under_test = ":forwarder_lib",
+)
+
+py_binary(
+    name = "app_sourceless",
+    srcs = ["interop_test.py"],
+    main = "interop_test.py",
+    precompile = "sourceless",
+    deps = [":lib"],
+)
+
+py_image_layer(
+    name = "layers_sourceless",
+    binaries = [":app_sourceless"],
+    tags = ["manual"],
+)
+
+py_test(
+    name = "sourceless_layers_test",
+    srcs = ["sourceless_layers_test.py"],
+    args = ["$(rootpaths :layers_sourceless)"],
+    data = [":layers_sourceless"],
+    main = "sourceless_layers_test.py",
+)
+
+# A pip hub wheel's source runs from source: not compiled, still shipped.
+fake_rules_python_library(
+    name = "wheel",
+    srcs = ["wheel/site-packages/wheelmod.py"],
+)
+
+py_library(
+    name = "wheel_lib",
+    deps = [":wheel"],
+)
+
+sourceless_keeps_test(
+    name = "wheel_sourceless_test",
+    sources = ["py/tests/pyc/interop/wheel/site-packages/wheelmod.py"],
+    target_under_test = ":wheel_lib",
+)
+
+no_bytecode_test(
+    name = "wheel_bytecode_test",
+    stem = "wheelmod",
+    target_under_test = ":wheel_lib",
+)
