@@ -220,10 +220,9 @@ def _py_library_impl(ctx):
         instrumented_files_info,
     ]
 
-    if hasattr(ctx.attr, "_pyc_compile"):
-        providers.append(OutputGroupInfo(**{
-            PYC_OUTPUT_GROUP: pyc_output_group(ctx, ctx.files.srcs, ctx.attr.deps),
-        }))
+    providers.append(OutputGroupInfo(**{
+        PYC_OUTPUT_GROUP: pyc_output_group(ctx, ctx.files.srcs, ctx.attr.deps),
+    }))
 
     if getattr(ctx.attr, "_emit_rules_python_providers", None) and ctx.attr._emit_rules_python_providers[BuildSettingInfo].value:
         # Compatibility shim for trees mid-migration: keeps not-yet-converted
