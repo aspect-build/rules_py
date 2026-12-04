@@ -5,8 +5,9 @@ attribute such as `deps` as a `select()` even when it was given a list, so it
 could never derive the `.lazy` node's deps.
 """
 
-load(":lazy_graph.bzl", "HAS_DORMANT_DEPS", "LAZY_NODE_SUFFIX", "lazy_graph_deps", "py_lazy_node")
+load(":lazy_graph.bzl", "HAS_DORMANT_DEPS", "LAZY_NODE_SUFFIX", "declare_lazy_leaf", "lazy_graph_deps", "py_lazy_node")
 load(":py_library.bzl", _py_library_rule = "py_library")
+load(":py_unpacked_wheel.bzl", _py_unpacked_wheel_rule = "py_unpacked_wheel")
 
 def py_library(name, lazy_deps = [], type_deps = [], **kwargs):
     """A Python library: sources, their deps, and the imports they leave out of the build graph.
@@ -84,3 +85,17 @@ def _plus(base, extra):
     if base == None:
         return extra
     return base + extra
+
+def py_unpacked_wheel(name, **kwargs):
+    """A wheel unpacked for use in `deps`.
+
+    It has no lazy imports, so under `--experimental_dormant_deps` it also
+    declares `<name>.lazy` as the empty node, which the `.lazy` node of a
+    library depending on it points at.
+
+    Args:
+        name: the target's name.
+        **kwargs: the attributes of the `py_unpacked_wheel` rule.
+    """
+    _py_unpacked_wheel_rule(name = name, **kwargs)
+    declare_lazy_leaf(name, kwargs.get("visibility"), kwargs.get("testonly"))

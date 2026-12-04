@@ -1,4 +1,4 @@
-load("@rules_py//py:defs.bzl", "py_library", "py_pytest_test", "py_test", "py_unittest_test")
+load("@rules_py//py:defs.bzl", "py_binary", "py_image_layer", "py_library", "py_pex_binary", "py_pytest_test", "py_test", "py_unittest_test")
 load("@rules_py//py/tests:analysis_failure_test.bzl", "analysis_failure_test")
 
 py_library(
@@ -107,4 +107,39 @@ py_test(
     name = "wheel_lazy_test",
     srcs = ["wheel_lazy_test.py"],
     deps = [":wheel_lazy"],
+)
+
+# Depends on runtime:a alone: b, c and c's wheel come from the lazy_deps of a.
+py_binary(
+    name = "app",
+    srcs = ["app.py"],
+    main = "app.py",
+    deps = [":a"],
+)
+
+py_image_layer(
+    name = "layers",
+    binaries = [":app"],
+    tags = ["manual"],
+)
+
+py_pex_binary(
+    name = "pex",
+    binary = ":app",
+    python_interpreter_constraints = [],
+    tags = ["manual"],
+)
+
+py_test(
+    name = "consumers_test",
+    srcs = ["consumers_test.py"],
+    args = [
+        "$(rootpaths :layers)",
+        "$(rootpath :pex)",
+    ],
+    data = [
+        ":layers",
+        ":pex",
+    ],
+    main = "consumers_test.py",
 )
