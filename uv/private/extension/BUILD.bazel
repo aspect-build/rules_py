@@ -23,7 +23,9 @@ bzl_library(
         "//uv/private/whl_install:metadata",
         "//uv/private/whl_install:repository",
         "@bazel_lib//lib:resource_sets",
+        "@bazel_tools//tools/build_defs/repo:cache.bzl",  # keep
         "@bazel_tools//tools/build_defs/repo:http.bzl",
+        "@bazel_tools//tools/build_defs/repo:utils.bzl",  # keep
     ],
 )
 
