@@ -40,7 +40,14 @@ def main() -> int:
     target_name = os.environ.get("BAZEL_TARGET_NAME", "")
     target = os.environ.get("BAZEL_TARGET", "")
     if target:
-        package = target.split(":")[0].lstrip("/")
+        # BAZEL_TARGET is "//pkg:name" in the main repository and
+        # "<canonical repo>//pkg:name" elsewhere. CWD is the main repository's
+        # runfiles directory, so another repository's package lives at
+        # ../<canonical repo>/<pkg>.
+        repo, _, label = target.partition("//")
+        package = label.split(":")[0]
+        if repo:
+            package = os.path.join("..", repo.lstrip("@"), package)
         paths_file = os.path.join(package, target_name + ".pytest_paths")
         if os.path.isfile(paths_file):
             with open(paths_file) as f:
