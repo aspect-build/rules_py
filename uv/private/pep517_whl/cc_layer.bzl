@@ -88,6 +88,8 @@ def extract_cc_layer(ctx, cc_toolchain):
             cflags, cxxflags  — joined compile flags (absolutized),
             ldflags           — joined executable linker flags (absolutized),
             ldshared_flags    — joined shared-lib linker flags (absolutized),
+            action_env        — the toolchain's env for its compile and link actions,
+            execution_requirements — what those actions need of the executor,
             ccshared          — "-fPIC" or "",
             target_os         — "linux" | "darwin" | "windows" | None,
             target_cpu        — "x86_64" | "aarch64" | "arm" | "x86" | None,
@@ -159,6 +161,12 @@ def extract_cc_layer(ctx, cc_toolchain):
     }
 
     flags = {}
+
+    # Xcode toolchains name the Xcode and SDK through env and execution
+    # requirements, from which Bazel sets DEVELOPER_DIR and SDKROOT for
+    # wrapped_clang; without them every compile fails.
+    action_env = {}
+    execution_requirements = {}
     for key, action_name in action_map.items():
         if not cc_common.action_is_enabled(
             feature_configuration = feature_configuration,
@@ -171,6 +179,16 @@ def extract_cc_layer(ctx, cc_toolchain):
             variables = vars_map[key],
         )
         flags[key] = " ".join([_absolutize_flag(f) for f in raw])
+        action_env.update(cc_common.get_environment_variables(
+            feature_configuration = feature_configuration,
+            action_name = action_name,
+            variables = vars_map[key],
+        ))
+        for requirement in cc_common.get_execution_requirements(
+            feature_configuration = feature_configuration,
+            action_name = action_name,
+        ):
+            execution_requirements[requirement] = ""
 
     needs_pic = cc_common.action_is_enabled(
         feature_configuration = feature_configuration,
@@ -208,6 +226,8 @@ def extract_cc_layer(ctx, cc_toolchain):
         cxxflags = flags.get("cxx", ""),
         ldflags = flags.get("ld", ""),
         ldshared_flags = flags.get("ldshared", ""),
+        action_env = action_env,
+        execution_requirements = execution_requirements,
         ccshared = "-fPIC" if needs_pic else "",
         target_os = target_os,
         target_cpu = target_cpu,
