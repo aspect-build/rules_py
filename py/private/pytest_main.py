@@ -63,6 +63,11 @@ def main() -> int:
         # Avoid loading of the plugin "cacheprovider".
         "-p",
         "no:cacheprovider",
+        # Root pytest in the runfiles tree. Otherwise a config file found above
+        # it (e.g. a symlinked repo-root pyproject.toml) can pull the rootdir up
+        # to the execroot, where pytest walks into local-spawn-runner.* temp
+        # files and fails with FileNotFoundError on Windows.
+        f"--rootdir={runfiles_root}",
     ]
 
     # Ignore the legacy external/ symlink tree that Bazel may create
