@@ -9,6 +9,19 @@ py_library(
     imports = ["."],
 )
 
+# `virtual_user` names a virtual dependency that each test resolves to
+# `resolved_impl`, whose bytecode must travel like that of any other dep.
+py_library(
+    name = "virtual_user",
+    virtual_deps = ["resolved"],
+)
+
+py_library(
+    name = "resolved_impl",
+    srcs = ["resolved.py"],
+    imports = ["."],
+)
+
 py_binary(
     name = "tool",
     srcs = ["tool.py"],
@@ -31,7 +44,11 @@ py_binary(
         imports = ["."],
         main = "binary_test.py",
         precompile = precompile,
-        deps = [":lib"],
+        resolutions = {"resolved": ":resolved_impl"},
+        deps = [
+            ":lib",
+            ":virtual_user",
+        ],
     )
     for name, expect, precompile in [
         ("pycache_test", "pycache", "pycache"),

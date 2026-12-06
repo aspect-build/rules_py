@@ -134,7 +134,7 @@ def _venv_providers(ctx, venv, venv_only, executable = None, include_sources = F
     launcher that consumes it decides.
     """
     runfiles = venv.runtime_runfiles.merge(ctx.runfiles(files = venv_only))
-    pyc = compile_pyc(ctx, ctx.files.srcs, ctx.attr.deps)
+    pyc = compile_pyc(ctx, ctx.files.srcs, ctx.attr.deps + _py_library.resolve_virtuals(ctx).targets)
     if include_sources:
         runfiles = runfiles.merge(ctx.runfiles(transitive_files = venv.transitive_sources))
     if precompile == "pycache":
@@ -341,6 +341,7 @@ _py_venv = rule(
     toolchains = _venv_toolchains,
     executable = True,
     cfg = python_transition,
+    provides = [DefaultInfo, VirtualenvInfo, PycInfo],
 )
 
 def _py_venv_lib_rule_impl(ctx):
@@ -361,6 +362,7 @@ _py_venv_lib = rule(
     },
     toolchains = _venv_toolchains,
     cfg = python_transition,
+    provides = [DefaultInfo, VirtualenvInfo, PycInfo],
 )
 
 def _wrap_with_debug(rule):
