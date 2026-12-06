@@ -143,16 +143,14 @@ def _py_venv_exec_impl(ctx):
     if ctx.attr.include_console_scripts:
         runfiles = runfiles.merge(ctx.runfiles(transitive_files = vinfo.console_scripts))
 
-    # The bytecode beside the sources it was compiled from: the venv's own
-    # sources and deps, and those of Python `data` targets, whose sources
-    # the runfiles carry too.
-    pyc = depset(transitive = [
-        pyc_of([venv]),
-        pyc_of([target for target in ctx.attr.data if has_py_info(target)]),
-    ])
+    # The exported bytecode covers what PyInfo.transitive_sources does: the
+    # venv's own sources and deps. Python `data` targets' bytecode goes in
+    # this binary's runfiles only, beside the sources they carry there.
+    pyc = pyc_of([venv])
+    data_pyc = pyc_of([target for target in ctx.attr.data if has_py_info(target)])
     precompile = precompile_mode(ctx)
     if precompile == "pycache":
-        runfiles = runfiles.merge(ctx.runfiles(transitive_files = pyc))
+        runfiles = runfiles.merge(ctx.runfiles(transitive_files = depset(transitive = [pyc, data_pyc])))
 
     instrumented_files_info = coverage_common.instrumented_files_info(
         ctx,
