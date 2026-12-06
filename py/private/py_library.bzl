@@ -10,6 +10,7 @@ load("//py/private:providers.bzl", "PyWheelsInfo")
 load("//py/private:pth.bzl", "make_imports_depset")
 load("//py/private:py_info.bzl", "PyInfo")
 load("//py/private:py_info_interop.bzl", "RulesPythonPyInfo", "get_py_info", "get_pyi_imports", "get_transitive_pyi_files", "get_transitive_sources", "has_py_info")
+load("//py/private:pyc.bzl", "PYC_ATTRS", "PYC_OUTPUT_GROUP", "PYC_TOOLCHAINS", "PycInfo", "compile_pyc")
 load("//py/private:transitions.bzl", "reset_python_flags_transition")
 
 def _is_type_stub(file):
@@ -135,6 +136,7 @@ def _resolve_virtuals(ctx):
         fail("The following dependencies were marked as virtual, but no concrete label providing them was given: {}".format(", ".join(missing)))
 
     return struct(
+        targets = [resolution.target for resolution in resolutions],
         srcs = v_srcs,
         pyi_files = v_pyi_files,
         pyi_imports = v_pyi_imports,
@@ -219,6 +221,10 @@ def _py_library_impl(ctx):
         instrumented_files_info,
     ]
 
+    pyc = compile_pyc(ctx, ctx.files.srcs, ctx.attr.deps)
+    providers.append(OutputGroupInfo(**{PYC_OUTPUT_GROUP: pyc}))
+    providers.append(PycInfo(transitive = pyc))
+
     if getattr(ctx.attr, "_emit_rules_python_providers", None) and ctx.attr._emit_rules_python_providers[BuildSettingInfo].value:
         # Compatibility shim for trees mid-migration: keeps not-yet-converted
         # @rules_python py_* targets able to depend on this library.
@@ -290,6 +296,7 @@ _attrs = dict({
 _providers = [
     DefaultInfo,
     PyInfo,
+    PycInfo,
 ]
 
 py_library_utils = struct(
@@ -311,6 +318,7 @@ py_library = rule(
     attrs = dict({
         "virtual_deps": attr.string_list(allow_empty = True, default = []),
         "_emit_rules_python_providers": attr.label(default = "//py/private:emit_rules_python_providers"),
-    }, **py_library_utils.attrs),
+    }, **dict(py_library_utils.attrs, **PYC_ATTRS)),
     provides = py_library_utils.py_library_providers,
+    toolchains = PYC_TOOLCHAINS,
 )

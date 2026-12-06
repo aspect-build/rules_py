@@ -12,6 +12,7 @@ load("@hermetic_launcher//launcher:lib.bzl", "launcher")
 load("//py/private:py_info.bzl", "PyInfo")
 load("//py/private:py_info_interop.bzl", "RulesPythonPyInfo", "get_transitive_sources", "has_py_info")
 load("//py/private:py_semantics.bzl", _py_semantics = "semantics")
+load("//py/private:pyc.bzl", "PRECOMPILE_ATTRS", "PYC_OUTPUT_GROUP", "PycInfo", "precompile_mode", "pyc_of")
 load("//py/private:transitions.bzl", "reset_python_flags_transition", "venv_python_transition")
 load(":types.bzl", "VirtualenvInfo", "venv_root")
 
@@ -142,6 +143,14 @@ def _py_venv_exec_impl(ctx):
     if ctx.attr.include_console_scripts:
         runfiles = runfiles.merge(ctx.runfiles(transitive_files = vinfo.console_scripts))
 
+    # The exported bytecode covers what PyInfo.transitive_sources does: the
+    # venv's own sources and deps. Python `data` targets' bytecode goes in
+    # this binary's runfiles only, beside the sources they carry there.
+    pyc = pyc_of([venv])
+    data_pyc = pyc_of(ctx.attr.data)
+    if precompile_mode(ctx) == "pycache":
+        runfiles = runfiles.merge(ctx.runfiles(transitive_files = depset(transitive = [pyc, data_pyc])))
+
     instrumented_files_info = coverage_common.instrumented_files_info(
         ctx,
         source_attributes = ["main"],
@@ -173,6 +182,8 @@ def _py_venv_exec_impl(ctx):
             environment = passed_env,
             inherited_environment = inherited_env,
         ),
+        OutputGroupInfo(**{PYC_OUTPUT_GROUP: pyc}),
+        PycInfo(transitive = pyc),
     ]
 
     if ctx.attr._emit_rules_python_providers[BuildSettingInfo].value:
@@ -184,7 +195,7 @@ def _py_venv_exec_impl(ctx):
 
     return providers
 
-_attrs = dict({
+_attrs = PRECOMPILE_ATTRS | dict({
     "env": attr.string_dict(
         doc = "Environment variables to set when running the binary.",
         default = {},
@@ -309,6 +320,7 @@ py_venv_exec = rule(
     attrs = _attrs,
     executable = True,
     toolchains = [launcher.finalizer_toolchain_type, launcher.template_toolchain_type],
+    provides = [DefaultInfo, PyInfo, PycInfo],
 )
 
 py_venv_exec_test = rule(
@@ -317,4 +329,5 @@ py_venv_exec_test = rule(
     attrs = _attrs | _test_attrs,
     test = True,
     toolchains = [launcher.finalizer_toolchain_type, launcher.template_toolchain_type],
+    provides = [DefaultInfo, PyInfo, PycInfo],
 )

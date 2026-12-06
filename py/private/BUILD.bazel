@@ -16,6 +16,7 @@ bool_flag(
 exports_files(
     [
         "pytest_main.py",
+        "pyc_compile.py",
         # Template read by the py_unittest_test rule.
         "unittest_main.py",
         "merge_repo_mappings.awk",
@@ -101,8 +102,19 @@ bzl_library(
         ":py_info_interop",
         ":py_semantics",
         ":py_wheel",
+        ":pyc",
         ":transitions",
         "@bazel_skylib//lib:types",
+        "@bazel_skylib//rules:common_settings",
+    ],
+)
+
+bzl_library(
+    name = "pyc",
+    srcs = ["pyc.bzl"],
+    deps = [
+        "//py/private/toolchain:types",
+        "@bazel_skylib//lib:paths",
         "@bazel_skylib//rules:common_settings",
     ],
 )
