@@ -132,12 +132,8 @@ def py_binary(name, srcs = [], main = None, **kwargs):
             output happens to be `<name>.py`), the macro can't see that
             and you must pass `main =` explicitly.
         **kwargs: additional named parameters forwarded to the
-            underlying rule and the sibling py_venv. Among them,
-            `precompile` (`"off"` or `"pycache"`; unset defers to
-            `--@rules_py//py:precompile`) ships the `pyc` output group
-            of the binary's sources and deps in its runfiles, as
-            `__pycache__/` bytecode beside each first-party source.
-            Three extras are handled by this macro:
+            underlying rule and the sibling py_venv. Three extras are
+            handled by this macro:
 
             * `include_console_scripts` (bool, default `False`) — when
               `True`, the binary's runfiles include the venv's
