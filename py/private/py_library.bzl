@@ -136,6 +136,7 @@ def _resolve_virtuals(ctx):
         fail("The following dependencies were marked as virtual, but no concrete label providing them was given: {}".format(", ".join(missing)))
 
     return struct(
+        targets = [resolution.target for resolution in resolutions],
         srcs = v_srcs,
         pyi_files = v_pyi_files,
         pyi_imports = v_pyi_imports,
