@@ -1,4 +1,4 @@
-"""The `pyc` output group lands where CPython looks for bytecode on import."""
+"""Bytecode lands where CPython looks for it on import."""
 
 import importlib.util
 import marshal
@@ -9,7 +9,7 @@ UNCHECKED_HASH = 0b01
 CHECKED_HASH = 0b11
 
 
-class PycOutputGroupTest(unittest.TestCase):
+class BytecodePlacementTest(unittest.TestCase):
     def assert_bytecode(self, source: str, flags: int) -> object:
         pyc = importlib.util.cache_from_source(source)
         self.assertTrue(os.path.isfile(pyc), "missing " + pyc)
