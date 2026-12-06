@@ -25,6 +25,8 @@ layer aspect) can put each `.pyc` wherever it puts the source beside it.""",
         "transitive": "depset[File]: bytecode of this target's sources and of its deps.",
         "own": "depset[File]: bytecode of this target's own first-party sources.",
         "precompile": "The precompile mode of an executable, `\"off\"` or `\"pycache\"`; None for a library.",
+        "tag": "The cache tag (`cpython-313`) of the interpreter this target's bytecode is for; None without a Python toolchain.",
+        "runfiles_bytecode": "depset[File] | None: the bytecode an executable ships in its runfiles, its `data`'s included; the image ships exactly this. None for a library or venv.",
     },
 )
 
@@ -78,6 +80,25 @@ def precompile_mode(ctx):
         `"off"` or `"pycache"`: the `precompile` attribute, else the flag.
     """
     return ctx.attr.precompile or ctx.attr._precompile_flag[BuildSettingInfo].value
+
+def data_pyc_of(targets, tag):
+    """The `PycInfo` bytecode of `data` targets compiled for the cache tag `tag`.
+
+    `data` is analyzed in the caller's Python configuration; an executable that
+    pins another version would ship bytecode its interpreter never reads.
+
+    Args:
+        targets: targets that may carry `PycInfo`.
+        tag: the cache tag of the executable's interpreter.
+
+    Returns:
+        depset of bytecode files.
+    """
+    return depset(transitive = [
+        target[PycInfo].transitive
+        for target in targets
+        if PycInfo in target and tag and target[PycInfo].tag == tag
+    ])
 
 def pyc_of(targets):
     """The `PycInfo` bytecode of `targets`, as one depset.
@@ -149,8 +170,9 @@ def compile_pyc(ctx, srcs, deps):
         deps: targets whose `PycInfo` bytecode is carried transitively.
 
     Returns:
-        struct with `own`, the depset of the bytecode `srcs` compiled to, and
-        `all`, that merged with the `PycInfo` bytecode of `deps`. Both are
+        struct with `own`, the depset of the bytecode `srcs` compiled to;
+        `all`, that merged with the `PycInfo` bytecode of `deps`; and `tag`,
+        the runtime's cache tag or None. `own` and `all` are
         empty of this target's files when no Python toolchain or exec-tools
         toolchain resolved or their versions differ.
     """
@@ -159,10 +181,11 @@ def compile_pyc(ctx, srcs, deps):
     exec_toolchain = ctx.toolchains[EXEC_TOOLS_TOOLCHAIN]
     runtime = getattr(py_toolchain, "py3_runtime", None) if py_toolchain else None
     exec_runtime = getattr(exec_toolchain, "exec_runtime", None) if exec_toolchain else None
-    if runtime == None or exec_runtime == None or not getattr(runtime, "pyc_tag", None):
-        return struct(own = depset(), all = depset(transitive = transitive))
+    tag = getattr(runtime, "pyc_tag", None) if runtime else None
+    if runtime == None or exec_runtime == None or not tag:
+        return struct(own = depset(), all = depset(transitive = transitive), tag = tag)
     if not pyc_compatible(runtime.interpreter_version_info, getattr(exec_runtime, "interpreter_version_info", None)):
-        return struct(own = depset(), all = depset(transitive = transitive))
+        return struct(own = depset(), all = depset(transitive = transitive), tag = tag)
 
     version = _expected_version(runtime.interpreter_version_info)
     mode = ctx.attr._pyc_invalidation_mode[BuildSettingInfo].value
@@ -195,4 +218,4 @@ def compile_pyc(ctx, srcs, deps):
             toolchain = EXEC_TOOLS_TOOLCHAIN,
         )
         direct.append(pyc)
-    return struct(own = depset(direct), all = depset(direct, transitive = transitive))
+    return struct(own = depset(direct), all = depset(direct, transitive = transitive), tag = tag)
