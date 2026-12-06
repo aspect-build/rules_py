@@ -150,7 +150,14 @@ def _venv_providers(ctx, venv, venv_only, executable = None, include_sources = F
         # The bytecode of the venv's first-party sources and deps; built only
         # when requested, e.g. by a `precompile = "pycache"` consumer.
         OutputGroupInfo(**{PYC_OUTPUT_GROUP: pyc.all}),
-        PycInfo(transitive = pyc.all, own = pyc.own, precompile = precompile, runfiles_without_pyc = None, tag = pyc.tag, runfiles_bytecode = None),
+        PycInfo(
+            transitive = pyc.all,
+            own = pyc.own,
+            precompile = precompile,
+            runfiles_without_pyc = None,
+            tag = pyc.tag,
+            runfiles_bytecode = pyc.all if precompile == "pycache" else None,
+        ),
         # `bazel coverage` finds this by walking the consumer's `venv` attr.
         coverage_common.instrumented_files_info(
             ctx,
