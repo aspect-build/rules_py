@@ -92,7 +92,7 @@ def _package_relative_path(ctx, src):
 def _transitive_pyc(targets):
     return [target[PycInfo].transitive for target in targets if PycInfo in target]
 
-def pyc_output_group(ctx, srcs, deps):
+def compile_pyc(ctx, srcs, deps):
     """Declares the bytecode of `srcs` and merges it with that of `deps`.
 
     Args:
@@ -140,7 +140,7 @@ def pyc_output_group(ctx, srcs, deps):
             executable = exec_runtime.interpreter,
             arguments = [args],
             mnemonic = "PyCompile",
-            progress_message = "Compiling %{input} to bytecode",
+            progress_message = "Compiling {} to bytecode".format(src.short_path),
             execution_requirements = {"supports-path-mapping": "1"},
             toolchain = EXEC_TOOLS_TOOLCHAIN,
         )
