@@ -295,6 +295,7 @@ _attrs = dict({
 _providers = [
     DefaultInfo,
     PyInfo,
+    PycInfo,
 ]
 
 py_library_utils = struct(

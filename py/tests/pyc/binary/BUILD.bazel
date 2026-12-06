@@ -83,3 +83,26 @@ py_test(
     ],
     main = "precedence_test.py",
 )
+
+filegroup(
+    name = "pycache_test_exported_pyc",
+    srcs = [":pycache_test"],
+    output_group = "pyc",
+)
+
+# A filegroup also forwards the runfiles of its srcs, which carry the `data`
+# bytecode, so the test reads the list of the group's files instead.
+genrule(
+    name = "pycache_test_exported_pyc_list",
+    srcs = [":pycache_test_exported_pyc"],
+    outs = ["pycache_test_exported_pyc.txt"],
+    cmd = "for f in $(execpaths :pycache_test_exported_pyc); do basename $$f; done > $@",
+)
+
+py_test(
+    name = "exported_pyc_test",
+    srcs = ["exported_pyc_test.py"],
+    data = [":pycache_test_exported_pyc_list"],
+    env = {"EXPORTED": "$(rootpath :pycache_test_exported_pyc_list)"},
+    main = "exported_pyc_test.py",
+)
