@@ -38,6 +38,9 @@ class BinaryBytecodeTest(unittest.TestCase):
     def test_dependency(self) -> None:
         self.assert_module("libmod")
 
+    def test_resolved_virtual_dependency(self) -> None:
+        self.assert_module("resolved")
+
     def test_python_data_target(self) -> None:
         self.assert_shipped(importlib.util.cache_from_source("py/tests/pyc/binary/tool.py"))
 
