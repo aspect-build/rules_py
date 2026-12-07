@@ -31,4 +31,6 @@ expect_cycle() {
 expect_cycle -- //cycle:a
 expect_cycle --noexperimental_dormant_deps -- //:a
 
+"$BAZEL" query --lockfile_mode=off --noexperimental_dormant_deps 'deps(//...)' >"$log" 2>&1 || { cat "$log" >&2; fail "query without --experimental_dormant_deps"; }
+
 echo "PASS: a lazy cycle analyzes only as dormant dependencies"

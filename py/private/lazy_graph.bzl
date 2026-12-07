@@ -153,7 +153,8 @@ def declare_lazy_node(name, deps, lazy_deps = [], type_deps = [], visibility = N
 def py_lazy_graph_leaf(name, **kwargs):
     """A node with no lazy imports, for targets that are not a `py_library`.
 
-    Declares nothing without `--experimental_dormant_deps`.
+    Without `--experimental_dormant_deps` it is an empty `filegroup`, so an
+    alias that points at it still resolves when the flag is turned off.
 
     Args:
         name: name of the node.
@@ -161,3 +162,5 @@ def py_lazy_graph_leaf(name, **kwargs):
     """
     if HAS_DORMANT_DEPS:
         py_lazy_node(name = name, **kwargs)
+    else:
+        native.filegroup(name = name, tags = ["manual"], **kwargs)
