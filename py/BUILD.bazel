@@ -96,7 +96,7 @@ label_flag(
 
 # The `.lazy` node for a dep that is not a py_library and has no lazy imports:
 # `alias(name = "<dep>.lazy", actual = "@rules_py//py:no_lazy_graph")` beside it.
-# Only declared under --experimental_dormant_deps.
+# An empty filegroup without --experimental_dormant_deps, so those aliases resolve.
 py_lazy_graph_leaf(
     name = "no_lazy_graph",
     visibility = ["//visibility:public"],
