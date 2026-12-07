@@ -222,8 +222,8 @@ def _py_library_impl(ctx):
     ]
 
     pyc = compile_pyc(ctx, ctx.files.srcs, ctx.attr.deps)
-    providers.append(OutputGroupInfo(**{PYC_OUTPUT_GROUP: pyc}))
-    providers.append(PycInfo(transitive = pyc))
+    providers.append(OutputGroupInfo(**{PYC_OUTPUT_GROUP: pyc.all}))
+    providers.append(PycInfo(transitive = pyc.all, own = pyc.own, precompile = None, tag = pyc.tag, runfiles_bytecode = None))
 
     if getattr(ctx.attr, "_emit_rules_python_providers", None) and ctx.attr._emit_rules_python_providers[BuildSettingInfo].value:
         # Compatibility shim for trees mid-migration: keeps not-yet-converted

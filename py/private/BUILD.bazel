@@ -66,6 +66,7 @@ bzl_library(
         ":providers",
         ":py_info",
         ":py_info_interop",
+        ":pyc",
         "//py/private/py_venv:types",
         "//py/private/toolchain:types",
         "@bazel_lib//lib:transitions",
