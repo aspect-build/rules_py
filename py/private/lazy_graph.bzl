@@ -54,6 +54,7 @@ py_lazy_node = rule(
         "type_deps": attr.dormant_label_list(doc = "The library's `type_deps`."),
     },
     dependency_resolution_rule = True,
+    provides = [PyLazyGraphInfo],
 ) if HAS_DORMANT_DEPS else None
 
 def dormant_label(dep):
