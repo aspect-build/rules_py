@@ -2,7 +2,7 @@
 try-import %workspace%/../../.aspect/bazelrc
 import %workspace%/../../bazel/workspace.bazelrc
 
-# The whole point of this workspace: lazy_deps and type_deps become dormant
+# The whole point of this workspace: lazy_deps become dormant
 # dependencies of each library's `.lazy` node. test.sh asserts the lazy cycle
 # fails without it.
 common --experimental_dormant_deps

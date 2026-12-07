@@ -8,18 +8,18 @@ could never derive the `.lazy` node's deps.
 load(":lazy_graph.bzl", "HAS_DORMANT_DEPS", "declare_lazy_node")
 load(":py_library.bzl", _py_library_rule = "py_library")
 
-def py_library(name, lazy_deps = [], type_deps = [], **kwargs):
+def py_library(name, lazy_deps = [], **kwargs):
     """A Python library: sources, their deps, and the imports they leave out of the build graph.
 
-    `deps` are imports run when a module loads; they must be acyclic. Two more
-    attributes name imports Python resolves later, which may form cycles.
+    `deps` are imports run when a module loads; they must be acyclic.
+    `lazy_deps` name imports Python resolves later, inside function bodies,
+    which may form cycles.
 
     With `--experimental_dormant_deps`, they become dormant dependencies of a
     sibling `<name>.lazy` node (tagged `manual`), which records them without an
     edge and summarizes those reachable through `deps`. Without the flag,
-    `lazy_deps` join `deps` and `type_deps` join `pyi_deps`, so a build behaves
-    as if they had been listed there: an acyclic one works, a cyclic one fails
-    as it always has.
+    `lazy_deps` join `deps`, so a build behaves as if they had been listed
+    there: an acyclic one works, a cyclic one fails as it always has.
 
     The node of a library points at `<dep>.lazy` for each dep of the same
     repository. Deps of other repositories (wheels, `rules_python` targets,
@@ -34,15 +34,12 @@ def py_library(name, lazy_deps = [], type_deps = [], **kwargs):
             cycles with this one. Until materialization can follow one lazy edge
             to the next, list the transitive closure: if `:b` lazily imports
             `:c`, a library that lazily imports `:b` lists both.
-        type_deps: Libraries imported only under `if TYPE_CHECKING:`, which may
-            form cycles with this one.
         **kwargs: Attributes of the `py_library` rule: `srcs`, `deps`,
             `pyi_deps`, `data`, `imports`, `resolutions`, `virtual_deps` and the
             common attributes.
     """
     if not HAS_DORMANT_DEPS:
         kwargs["deps"] = _plus(kwargs.get("deps"), lazy_deps)
-        kwargs["pyi_deps"] = _plus(kwargs.get("pyi_deps"), type_deps)
         _py_library_rule(name = name, **kwargs)
         return
 
@@ -51,7 +48,6 @@ def py_library(name, lazy_deps = [], type_deps = [], **kwargs):
         name,
         kwargs.get("deps"),
         lazy_deps = lazy_deps,
-        type_deps = type_deps,
         visibility = kwargs.get("visibility"),
         testonly = kwargs.get("testonly"),
     )

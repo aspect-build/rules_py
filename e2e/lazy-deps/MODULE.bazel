@@ -1,7 +1,7 @@
-"""lazy_deps and type_deps under --experimental_dormant_deps.
+"""lazy_deps under --experimental_dormant_deps.
 
 The flag is module-wide (set in .bazelrc), which the root workspace must not
-carry: there, lazy_deps and type_deps fall back to deps and pyi_deps.
+carry: there, lazy_deps fall back to deps.
 """
 
 module(name = "lazy_deps_e2e")

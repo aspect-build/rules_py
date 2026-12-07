@@ -480,20 +480,20 @@ or pin a tier to a specific rule via the `py_layer_tier` attr below.
 <pre>
 load("@rules_py//py:defs.bzl", "py_library")
 
-py_library(<a href="#py_library-name">name</a>, <a href="#py_library-lazy_deps">lazy_deps</a>, <a href="#py_library-type_deps">type_deps</a>, <a href="#py_library-kwargs">**kwargs</a>)
+py_library(<a href="#py_library-name">name</a>, <a href="#py_library-lazy_deps">lazy_deps</a>, <a href="#py_library-kwargs">**kwargs</a>)
 </pre>
 
 A Python library: sources, their deps, and the imports they leave out of the build graph.
 
-`deps` are imports run when a module loads; they must be acyclic. Two more
-attributes name imports Python resolves later, which may form cycles.
+`deps` are imports run when a module loads; they must be acyclic.
+`lazy_deps` name imports Python resolves later, inside function bodies,
+which may form cycles.
 
 With `--experimental_dormant_deps`, they become dormant dependencies of a
 sibling `<name>.lazy` node (tagged `manual`), which records them without an
 edge and summarizes those reachable through `deps`. Without the flag,
-`lazy_deps` join `deps` and `type_deps` join `pyi_deps`, so a build behaves
-as if they had been listed there: an acyclic one works, a cyclic one fails
-as it always has.
+`lazy_deps` join `deps`, so a build behaves as if they had been listed
+there: an acyclic one works, a cyclic one fails as it always has.
 
 The node of a library points at `<dep>.lazy` for each dep of the same
 repository. Deps of other repositories (wheels, `rules_python` targets,
@@ -510,7 +510,6 @@ the node of the library it stands for, or to `@rules_py//py:no_lazy_graph`.
 | :------------- | :------------- | :------------- |
 | <a id="py_library-name"></a>name |  Name of the library.   |  none |
 | <a id="py_library-lazy_deps"></a>lazy_deps |  Libraries imported inside function bodies, which may form cycles with this one. Until materialization can follow one lazy edge to the next, list the transitive closure: if `:b` lazily imports `:c`, a library that lazily imports `:b` lists both.   |  `[]` |
-| <a id="py_library-type_deps"></a>type_deps |  Libraries imported only under `if TYPE_CHECKING:`, which may form cycles with this one.   |  `[]` |
 | <a id="py_library-kwargs"></a>kwargs |  Attributes of the `py_library` rule: `srcs`, `deps`, `pyi_deps`, `data`, `imports`, `resolutions`, `virtual_deps` and the common attributes.   |  none |
 
 

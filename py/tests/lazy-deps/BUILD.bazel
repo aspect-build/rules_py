@@ -5,9 +5,8 @@ load("//py/tests/pyi-deps:pyi_deps_test.bzl", "type_check_only_test")
 
 package(default_testonly = True)
 
-# This workspace runs without --experimental_dormant_deps, so lazy_deps and
-# type_deps fall back to deps and pyi_deps. The flag's behaviour is covered by
-# e2e/lazy-deps.
+# This workspace runs without --experimental_dormant_deps, so lazy_deps fall
+# back to deps. The flag's behaviour is covered by e2e/lazy-deps.
 py_library(
     name = "b",
     srcs = ["b.py"],
@@ -15,17 +14,10 @@ py_library(
 )
 
 py_library(
-    name = "types_only",
-    srcs = ["types_only/types_only.py"],
-    imports = ["types_only"],
-)
-
-py_library(
     name = "a",
     srcs = ["a.py"],
     imports = ["."],
     lazy_deps = [":b"],
-    type_deps = [":types_only"],
 )
 
 type_check_only_test(
@@ -35,7 +27,7 @@ type_check_only_test(
         "lazy-deps/b.py",
     ],
     target_under_test = ":a",
-    type_check_only = ["types_only"],
+    type_check_only = [],
 )
 
 py_test(

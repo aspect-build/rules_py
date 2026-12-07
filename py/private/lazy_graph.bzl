@@ -1,9 +1,8 @@
 """The lazy-import graph of `py_library`, on Bazel's dormant dependencies.
 
 A `py_library` may name imports that must not become edges of the build
-graph: imports deferred into function bodies (`lazy_deps`) and imports under
-`if TYPE_CHECKING:` (`type_deps`). Python tolerates the cycles they form; Bazel
-does not. With `--experimental_dormant_deps`, each library declares a sibling
+graph: imports deferred into function bodies (`lazy_deps`). Python tolerates
+the cycles they form; Bazel does not. With `--experimental_dormant_deps`, each library declares a sibling
 `<name>.lazy` node that records them as dormant dependencies, which create no
 edge, and summarizes those reachable through the library's eager `deps`.
 Executables turn the summary into real dependencies.
@@ -30,7 +29,6 @@ PyLazyGraphInfo = provider(
     doc = "The lazy imports a `py_library` and its eager deps leave out of the build graph.",
     fields = {
         "lazy": "depset of dormant dependencies needed at run time: `lazy_deps` of the library and of everything reachable through its eager `deps`.",
-        "types": "depset of dormant dependencies needed only for type checking: `type_deps`, gathered the same way.",
     },
 )
 
@@ -38,7 +36,6 @@ def _py_lazy_node_impl(ctx):
     nodes = [dep[PyLazyGraphInfo] for dep in ctx.attr.deps]
     return [PyLazyGraphInfo(
         lazy = depset(ctx.attr.lazy_deps, transitive = [node.lazy for node in nodes]),
-        types = depset(ctx.attr.type_deps, transitive = [node.types for node in nodes]),
     )]
 
 py_lazy_node = rule(
@@ -51,7 +48,6 @@ py_lazy_node = rule(
             providers = [PyLazyGraphInfo],
         ),
         "lazy_deps": attr.dormant_label_list(doc = "The library's `lazy_deps`."),
-        "type_deps": attr.dormant_label_list(doc = "The library's `type_deps`."),
     },
     dependency_resolution_rule = True,
     provides = [PyLazyGraphInfo],
@@ -118,10 +114,10 @@ def _known_without_node(dep):
         return False
     return native.existing_rule(dep.name + LAZY_NODE_SUFFIX) == None
 
-def declare_lazy_node(name, deps, lazy_deps = [], type_deps = [], visibility = None, testonly = None):
+def declare_lazy_node(name, deps, lazy_deps = [], visibility = None, testonly = None):
     """Declares the `<name>.lazy` node of a target that may appear in `deps`.
 
-    A `py_library` records its own `lazy_deps` and `type_deps`; a `py_binary`
+    A `py_library` records its own `lazy_deps`; a `py_binary`
     or `py_test`, which `deps` may name too, records none and only summarizes
     those of its eager deps. Declares nothing without
     `--experimental_dormant_deps`.
@@ -130,7 +126,6 @@ def declare_lazy_node(name, deps, lazy_deps = [], type_deps = [], visibility = N
         name: name of the target the node belongs to.
         deps: the target's `deps`: a list of labels, a `select()`, or None.
         lazy_deps: the target's own `lazy_deps`.
-        type_deps: the target's own `type_deps`.
         visibility: visibility of the target.
         testonly: testonly of the target.
     """
@@ -144,7 +139,6 @@ def declare_lazy_node(name, deps, lazy_deps = [], type_deps = [], visibility = N
             native.package_relative_label(":" + name).repo_name,
         ),
         lazy_deps = lazy_deps,
-        type_deps = type_deps,
         testonly = testonly,
         # Graph only: nothing builds from a node, so `bazel build //...` skips it.
         tags = ["manual"],
