@@ -1,0 +1,70 @@
+"""Compile one Python source into PEP 552 hash-based bytecode.
+
+Usage: pyc_compile.py --invalidation-mode MODE --expect-version VERSION SRC DFILE OUT
+
+MODE is `checked-hash` or `unchecked-hash`. VERSION is the target runtime's
+`MAJOR.MINOR`, or its full version for a prerelease; the compiler refuses to
+emit bytecode the target runtime would reject. DFILE is the source path stored
+in the code objects.
+"""
+
+import argparse
+import importlib.util
+import marshal
+import sys
+import traceback
+
+_PRERELEASE_ABBREVS = {"alpha": "a", "beta": "b", "candidate": "rc"}
+
+_FLAGS = {"unchecked-hash": 0b01, "checked-hash": 0b11}
+
+
+def running_version() -> str:
+    major, minor, micro, level, serial = sys.version_info
+    if level == "final":
+        return "{}.{}".format(major, minor)
+    return "{}.{}.{}{}{}".format(major, minor, micro, _PRERELEASE_ABBREVS.get(level, level), serial)
+
+
+def check_version(expected: str) -> None:
+    actual = running_version()
+    if actual != expected:
+        sys.exit(
+            "pyc compiler is Python {}, the target runtime is {}: its bytecode "
+            "would not load there".format(actual, expected)
+        )
+
+
+def compile_source(src: str, dfile: str, mode: str) -> bytes:
+    with open(src, "rb") as f:
+        source = f.read()
+    try:
+        code = compile(source, dfile, "exec", dont_inherit=True, optimize=0)
+    except SyntaxError as exc:
+        sys.exit("".join(traceback.format_exception_only(type(exc), exc)).rstrip())
+    return b"".join(
+        [
+            importlib.util.MAGIC_NUMBER,
+            _FLAGS[mode].to_bytes(4, "little"),
+            importlib.util.source_hash(source),
+            marshal.dumps(code),
+        ]
+    )
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--invalidation-mode", choices=sorted(_FLAGS), required=True)
+    parser.add_argument("--expect-version", required=True)
+    parser.add_argument("src")
+    parser.add_argument("dfile")
+    parser.add_argument("out")
+    args = parser.parse_args()
+    check_version(args.expect_version)
+    data = compile_source(args.src, args.dfile, args.invalidation_mode)
+    with open(args.out, "wb") as f:
+        f.write(data)
+
+
+if __name__ == "__main__":
+    main()

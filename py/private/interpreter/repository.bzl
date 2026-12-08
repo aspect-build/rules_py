@@ -2,10 +2,10 @@
 
 load(":exclude_feature.bzl", "INTERPRETER_FEATURES")
 
-_PYTHON_VERSION_FLAG = "@aspect_rules_py//py/private/interpreter:python_version"
+_PYTHON_VERSION_FLAG = "@rules_py//py/private/interpreter:python_version"
 _RPY_VERSION_FLAG = "@rules_python//python/config_settings:python_version"
-_FREETHREADING_FLAG = "@aspect_rules_py//py/private/interpreter:freethreaded"
-_EXCLUDE_FEATURE_FLAG = "@aspect_rules_py//py/private/interpreter:exclude_feature"
+_FREETHREADING_FLAG = "@rules_py//py/private/interpreter:freethreaded"
+_EXCLUDE_FEATURE_FLAG = "@rules_py//py/private/interpreter:exclude_feature"
 
 def _python_interpreter_impl(rctx):
     """Downloads and extracts a Python interpreter from PBS."""
@@ -45,6 +45,7 @@ def _python_interpreter_impl(rctx):
 
     rctx.file("BUILD.bazel", content = _build_file_content(
         abi_flags = rctx.attr.abi_flags,
+        symlinks = {} if is_windows else _find_symlinks(rctx.path(".")),
         major = major,
         minor = minor,
         micro = micro,
@@ -53,9 +54,51 @@ def _python_interpreter_impl(rctx):
         is_windows = is_windows,
         releaselevel = releaselevel,
         serial = serial,
+        archive = rctx.attr.archive,
     ))
 
     return rctx.repo_metadata(reproducible = True)
+
+def _relative_link(from_dir, to):
+    """Relative path from directory `from_dir` to `to`, both "/"-separated."""
+    from_parts = [p for p in from_dir.split("/") if p]
+    to_parts = [p for p in to.split("/") if p]
+    common = 0
+    for a, b in zip(from_parts, to_parts):
+        if a != b:
+            break
+        common += 1
+    return "/".join([".."] * (len(from_parts) - common) + to_parts[common:])
+
+def _find_symlinks(root):
+    """Symlinks under `root` that resolve inside it, repo-relative path → target.
+
+    Bazel resolves symlinks in source files before they reach an action's
+    input tree, so remote execution sees `bin/python` as a copy of
+    `bin/python3.11`. Recording the links here lets image layers keep them
+    wherever the action runs. Targets are written relative to the link's
+    directory. Links that dangle or leave the repo, and anything below a
+    linked directory, are left out.
+    """
+    root_real = str(root.realpath)
+    links = {}
+    pending = [(root, "")]
+    for _ in range(1000000):
+        if not pending:
+            break
+        directory, rel_dir = pending.pop()
+        for entry in directory.readdir():
+            rel = rel_dir + entry.basename
+            if not entry.exists:
+                continue
+            real = str(entry.realpath)
+            if real != root_real + "/" + rel:
+                if real.startswith(root_real + "/"):
+                    links[rel] = _relative_link(rel_dir, real[len(root_real) + 1:])
+                continue
+            if entry.is_dir:
+                pending.append((entry, rel + "/"))
+    return links
 
 def _feature_filegroups(stdlib, is_windows):
     """Generate per-feature filegroup targets and config_settings.
@@ -92,8 +135,20 @@ filegroup(
 
     return "\n".join(lines), all_excludes
 
-def _build_file_content(major, minor, micro, python_bin, is_macos, is_windows, abi_flags, releaselevel, serial):
+def _build_file_content(major, minor, micro, python_bin, is_macos, is_windows, abi_flags, releaselevel, serial, symlinks = {}, archive = ""):
     """Generate the full BUILD.bazel content for an interpreter repo."""
+
+    # Its own target, resolved through its own toolchain type only by
+    # py_pex_binary(scie = ...), so that no other build fetches the archive repo.
+    pbs_archive_target = ""
+    if archive:
+        pbs_archive_target = """
+py_pbs_archive_toolchain(
+    name = "pbs_archive",
+    archive = "{archive}",
+    runtime = ":runtime",
+)
+""".format(archive = archive)
 
     # A free-threaded build's standard library is lib/python3.14t, not
     # lib/python3.14.
@@ -195,7 +250,7 @@ filegroup(
 
 """
         venv_dlls_attr = "    venv_dlls = [\":venv_dlls\"],\n"
-        core_include = '["**/*.py", "**/*.pyd", "**/*.dll", "**/*.exe", "include/**", "Lib/**"]'
+        core_include = '["**/*.py", "**/*.pyd", "**/*.dll", "**/*.exe", "include/**", "Lib/**", "libs/**"]'
         core_exclude = '["Lib/**/test/**", "Lib/**/tests/**", "**/__pycache__/*.pyc*"]'
     else:
         core_include = '["bin/**", "lib/**"]'
@@ -223,7 +278,7 @@ filegroup(
     return """\
 load("@rules_cc//cc:cc_import.bzl", "cc_import")
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
-load("@aspect_rules_py//py/private/interpreter:runtime.bzl", "py_runtime_toolchain")
+load("@rules_py//py/private/interpreter:runtime.bzl", "py_pbs_archive_toolchain", "py_runtime_toolchain")
 load("@rules_python//python/cc:py_cc_toolchain.bzl", "py_cc_toolchain")
 
 package(default_visibility = ["//visibility:public"])
@@ -276,6 +331,7 @@ filegroup(
         "releaselevel": "{releaselevel}",
         "serial": "{serial}",
     }},
+    symlinks = {symlinks},
 {venv_dlls_attr})
 
 py_cc_toolchain(
@@ -283,10 +339,11 @@ py_cc_toolchain(
     headers = ":python_headers",
 {headers_abi3_attr}{libs_attr}    python_version = "{major}.{minor}",
 )
-""".format(
+{pbs_archive_target}""".format(
         abi_flags = abi_flags,
         abi3_header_target = abi3_header_target,
         header_defines_attr = header_defines_attr,
+        pbs_archive_target = pbs_archive_target,
         header_interface_deps = repr(header_interface_deps),
         headers_abi3_attr = headers_abi3_attr,
         include_dirs = repr(include_dirs),
@@ -304,12 +361,17 @@ py_cc_toolchain(
         core_exclude = core_exclude,
         venv_dlls_target = venv_dlls_target,
         venv_dlls_attr = venv_dlls_attr,
+        symlinks = repr(dict(sorted(symlinks.items()))),
     )
 
 python_interpreter = repository_rule(
     implementation = _python_interpreter_impl,
     attrs = {
         "abi_flags": attr.string(mandatory = True),
+        "archive": attr.string(
+            default = "",
+            doc = "Label of the PBS archive this interpreter was extracted from, which a scie embeds.",
+        ),
         "platform": attr.string(mandatory = True),
         "python_version": attr.string(default = ""),
         "sha256": attr.string(default = ""),
@@ -338,12 +400,13 @@ def _platform_setting_name(flag, value):
     """Generate a unique config_setting name for a flag/value pair."""
 
     # Extract the last path component of the flag label as a readable prefix,
-    # e.g. "@aspect_rules_py//uv/private/constraints/platform:platform_libc"
+    # e.g. "@rules_py//uv/private/constraints/platform:platform_libc"
     # -> "platform_libc_glibc"
     name = flag.split(":")[-1] if ":" in flag else flag.split("/")[-1]
     return "{}_is_{}".format(name, value)
 
-_EXEC_TOOLS_TOOLCHAIN_TYPE = "@aspect_rules_py//py/private/toolchain:exec_tools_toolchain_type"
+_EXEC_TOOLS_TOOLCHAIN_TYPE = "@rules_py//py/private/toolchain:exec_tools_toolchain_type"
+_PBS_ARCHIVE_TOOLCHAIN_TYPE = "@rules_py//py/private/toolchain:pbs_archive_toolchain_type"
 
 def _exec_toolchain(name, exec_compatible_with, toolchain, toolchain_type, target_settings = None):
     """A toolchain() selected by exec platform, optionally gated on target settings."""
@@ -393,7 +456,7 @@ def _python_toolchains_impl(rctx):
     """Creates toolchain() registrations pointing to interpreter repos."""
     content = [
         'load("@bazel_skylib//lib:selects.bzl", "selects")',
-        'load("@aspect_rules_py//py/private/interpreter:current_py_toolchain.bzl", "current_py_toolchain")',
+        'load("@rules_py//py/private/interpreter:current_py_toolchain.bzl", "current_py_toolchain")',
         'package(default_visibility = ["//visibility:public"])',
     ]
 
@@ -533,8 +596,17 @@ toolchain(
     toolchain = "@{repo}//:py_cc_toolchain",
     toolchain_type = "@rules_python//python/cc:toolchain_type",
 )
+
+toolchain(
+    name = "{name}_pbs_archive",
+    target_compatible_with = {target_compatible_with},
+    target_settings = {target_settings},
+    toolchain = "@{repo}//:pbs_archive",
+    toolchain_type = "{pbs_archive_toolchain_type}",
+)
 """.format(
             name = info["name"],
+            pbs_archive_toolchain_type = _PBS_ARCHIVE_TOOLCHAIN_TYPE,
             repo = info["repo"],
             target_compatible_with = target_compatible_with,
             target_settings = target_settings,
@@ -586,4 +658,6 @@ python_toolchains = repository_rule(
 repository_testlib = struct(
     build_file_content = _build_file_content,
     feature_filegroups = _feature_filegroups,
+    find_symlinks = _find_symlinks,
+    relative_link = _relative_link,
 )
