@@ -192,7 +192,7 @@ def _windows_python_artifacts(runtime):
     libraries in `libs/`: `Python.h` and `pyconfig.h` for cl.exe and
     `python3*.lib` for link.exe.
     """
-    files = runtime.files.to_list() if runtime and hasattr(runtime, "files") else []
+    files = runtime.files.to_list() if runtime and getattr(runtime, "files", None) else []
     include_dir = None
     lib_files = []
     for f in files:
@@ -371,14 +371,17 @@ def _pep517_native_whl(ctx):
         interpreter_lib = _EXECROOT_MARKER + "\\" + artifacts.lib_dir.replace("/", "\\")
 
         # An explicit `env` entry comes first, so the package can shadow the
-        # toolchain's directories without dropping them.
+        # toolchain's directories without dropping them. With neither, the
+        # inherited PATH stays.
         for key, entries in (
             ("PATH", [msvc_layer.path]),
             ("INCLUDE", [msvc_layer.include, interpreter_include]),
             ("LIB", [msvc_layer.lib, interpreter_lib]),
         ):
             package_entries = env[key] if key in ctx.attr.env else ""
-            env[key] = _windows_path_list(package_entries, *entries)
+            merged = _windows_path_list(package_entries, *entries)
+            if merged:
+                env[key] = merged
         cross_args = ["--msvc"]
     elif cross or native_toolchain_flags:
         cc_layer = extract_cc_layer(ctx, cc_toolchain)

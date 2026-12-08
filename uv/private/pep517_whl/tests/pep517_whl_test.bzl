@@ -415,7 +415,7 @@ def _msvc_toolchain_config_impl(ctx):
         abi_version = "local",
         abi_libc_version = "local",
         cxx_builtin_include_directories = [],
-        features = [env_feature("stub_path", ACTION_NAMES.c_compile, "PATH", "msvc_stub\\bin;msvc_stub\\tools")] + ([
+        features = ([env_feature("stub_path", ACTION_NAMES.c_compile, "PATH", "msvc_stub\\bin;msvc_stub\\tools")] if ctx.attr.path else []) + ([
             env_feature("stub_include", ACTION_NAMES.c_compile, "INCLUDE", "msvc_stub\\include;msvc_stub\\sdk\\include"),
             env_feature("stub_lib", ACTION_NAMES.cpp_link_dynamic_library, "LIB", "msvc_stub\\lib;msvc_stub\\sdk\\lib"),
         ] if ctx.attr.include_and_lib else []),
@@ -423,7 +423,10 @@ def _msvc_toolchain_config_impl(ctx):
 
 msvc_toolchain_config = rule(
     implementation = _msvc_toolchain_config_impl,
-    attrs = {"include_and_lib": attr.bool(default = True, doc = "Whether the toolchain sets INCLUDE and LIB.")},
+    attrs = {
+        "include_and_lib": attr.bool(default = True, doc = "Whether the toolchain sets INCLUDE and LIB."),
+        "path": attr.bool(default = True, doc = "Whether the toolchain sets PATH."),
+    },
     provides = [CcToolchainConfigInfo],
 )
 
@@ -518,6 +521,45 @@ pep517_native_whl_msvc_bare_path_lists_test = analysistest.make(
         "//command_line_option:extra_toolchains": [
             Label("//uv/private/pep517_whl/tests:msvc_bare_cc_toolchain"),
             Label("//uv/private/pep517_whl/tests:msvc_python_toolchain"),
+            Label("//uv/private/pep517_whl/tests:msvc_native_build_toolchain"),
+        ],
+    },
+)
+
+def _msvc_inherited_path_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    actions = [a for a in analysistest.target_actions(env) if a.mnemonic == "PySdistNativeBuild"]
+    asserts.equals(env, 1, len(actions), "expected one PySdistNativeBuild action")
+    if actions:
+        asserts.equals(env, "C:\\inherited\\bin", actions[0].env.get("PATH"), "the inherited PATH must stay when the toolchain sets none")
+    return analysistest.end(env)
+
+# A toolchain that sets no PATH keeps the one the action inherits.
+pep517_native_whl_msvc_inherited_path_test = analysistest.make(
+    _msvc_inherited_path_test_impl,
+    config_settings = _MSVC_SETTINGS | _MSVC_NATIVE | {
+        "//command_line_option:action_env": ["PATH=C:\\inherited\\bin"],
+        "//command_line_option:extra_toolchains": [
+            Label("//uv/private/pep517_whl/tests:msvc_pathless_cc_toolchain"),
+            Label("//uv/private/pep517_whl/tests:msvc_python_toolchain"),
+            Label("//uv/private/pep517_whl/tests:msvc_native_build_toolchain"),
+        ],
+    },
+)
+
+def _msvc_system_runtime_fails_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    asserts.expect_failure(env, "the target interpreter has no include/pyconfig.h and libs/python3*.lib to build against")
+    return analysistest.end(env)
+
+# A system interpreter (`interpreter_path`, no `files`) has nothing to build against.
+pep517_native_whl_msvc_system_runtime_test = analysistest.make(
+    _msvc_system_runtime_fails_test_impl,
+    expect_failure = True,
+    config_settings = _MSVC_SETTINGS | _MSVC_NATIVE | {
+        "//command_line_option:extra_toolchains": [
+            Label("//uv/private/pep517_whl/tests:msvc_cc_toolchain"),
+            Label("//uv/private/pep517_whl/tests:msvc_system_python_toolchain"),
             Label("//uv/private/pep517_whl/tests:msvc_native_build_toolchain"),
         ],
     },

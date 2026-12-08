@@ -38,8 +38,10 @@ load(
     "pep517_native_whl_derived_env_test",
     "pep517_native_whl_execroot_collision_test",
     "pep517_native_whl_msvc_bare_path_lists_test",
+    "pep517_native_whl_msvc_inherited_path_test",
     "pep517_native_whl_msvc_linux_exec_test",
     "pep517_native_whl_msvc_path_lists_test",
+    "pep517_native_whl_msvc_system_runtime_test",
     "pep517_native_whl_msvc_test",
     "pep517_native_whl_toolchain_env_test",
     "pep517_native_whl_toolchain_flags_test",
@@ -669,5 +671,65 @@ toolchain(
 pep517_native_whl_msvc_bare_path_lists_test(
     name = "msvc_bare_toolchain_test",
     expect_interpreter_only = True,
+    target_under_test = ":__msvc_fixture",
+)
+
+msvc_toolchain_config(
+    name = "__msvc_pathless_toolchain_config",
+    testonly = False,
+    path = False,
+)
+
+cc_toolchain(
+    name = "__msvc_pathless_cc_toolchain",
+    testonly = False,
+    all_files = ":__msvc_empty",
+    compiler_files = ":__msvc_empty",
+    dwp_files = ":__msvc_empty",
+    linker_files = ":__msvc_empty",
+    objcopy_files = ":__msvc_empty",
+    strip_files = ":__msvc_empty",
+    toolchain_config = ":__msvc_pathless_toolchain_config",
+)
+
+toolchain(
+    name = "msvc_pathless_cc_toolchain",
+    target_compatible_with = [
+        "@platforms//os:windows",
+        "@platforms//cpu:x86_64",
+    ],
+    toolchain = ":__msvc_pathless_cc_toolchain",
+    toolchain_type = "@bazel_tools//tools/cpp:toolchain_type",
+)
+
+pep517_native_whl_msvc_inherited_path_test(
+    name = "msvc_inherited_path_test",
+    target_under_test = ":__msvc_fixture",
+)
+
+py_runtime(
+    name = "__msvc_system_python_runtime",
+    interpreter_path = "C:/Python312/python.exe",
+    interpreter_version_info = {
+        "major": "3",
+        "minor": "12",
+        "micro": "0",
+    },
+    python_version = "PY3",
+)
+
+py_runtime_pair(
+    name = "__msvc_system_python_runtime_pair",
+    py3_runtime = ":__msvc_system_python_runtime",
+)
+
+toolchain(
+    name = "msvc_system_python_toolchain",
+    toolchain = ":__msvc_system_python_runtime_pair",
+    toolchain_type = "@bazel_tools//tools/python:toolchain_type",
+)
+
+pep517_native_whl_msvc_system_runtime_test(
+    name = "msvc_system_runtime_test",
     target_under_test = ":__msvc_fixture",
 )
