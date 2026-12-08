@@ -1,0 +1,114 @@
+load("@bazel_skylib//rules:build_test.bzl", "build_test")
+load("//py:defs.bzl", "py_binary", "py_image_layer", "py_layer_tier", "py_library", "py_test", "py_venv")
+load("//py/tests:analysis_failure_test.bzl", "analysis_failure_test")
+
+py_library(
+    name = "grouped",
+    srcs = ["grouped/__init__.py"],
+    imports = ["."],
+)
+
+py_library(
+    name = "plain",
+    srcs = ["plain/__init__.py"],
+    imports = ["."],
+)
+
+[
+    py_binary(
+        name = "app_" + mode,
+        srcs = ["main.py"],
+        main = "main.py",
+        precompile = mode,
+        tags = ["manual"],
+        deps = [
+            ":grouped",
+            ":plain",
+        ],
+    )
+    for mode in [
+        "off",
+        "pycache",
+    ]
+]
+
+# `grouped` gets a first-party layer of its own; its bytecode must follow it
+# there rather than land in the default layer with `plain`'s.
+py_layer_tier(
+    name = "tier",
+    compression = {
+        "default": ["gzip"],
+        "grouped": ["gzip"],
+        "interpreter": [
+            "gzip",
+            "1",
+        ],
+    },
+    groups = {"//py/tests/pyc/image:grouped": "grouped"},
+    interpreter_group = "interpreter",
+)
+
+[
+    py_image_layer(
+        name = mode + "_layers",
+        binaries = [":app_" + mode],
+        layer_tier = ":tier",
+        tags = ["manual"],
+    )
+    for mode in [
+        "off",
+        "pycache",
+    ]
+]
+
+[
+    py_test(
+        name = mode + "_layers_test",
+        srcs = ["layers_test.py"],
+        args = ["$(rootpaths :%s_layers)" % mode],
+        data = [":%s_layers" % mode],
+        env = {"EXPECT": mode},
+        main = "layers_test.py",
+    )
+    for mode in [
+        "off",
+        "pycache",
+    ]
+]
+
+py_image_layer(
+    name = "mixed_layers",
+    binaries = [
+        ":app_off",
+        ":app_pycache",
+    ],
+    tags = ["manual"],
+)
+
+analysis_failure_test(
+    name = "mixed_modes_test",
+    expected_error = "py_image_layer binaries must share a precompile mode",
+    target_under_test = ":mixed_layers",
+)
+
+# An executable venv reports no precompile mode of its own; in an image it
+# counts as `off`, so it combines with an `off` binary.
+py_venv(
+    name = "venv",
+    srcs = ["main.py"],
+    deps = [":plain"],
+)
+
+py_image_layer(
+    name = "venv_and_binary_layers",
+    binaries = [
+        ":app_off",
+        ":venv",
+    ],
+    tags = ["manual"],
+)
+
+build_test(
+    name = "venv_and_binary_layers_test",
+    targets = [":venv_and_binary_layers"],
+)

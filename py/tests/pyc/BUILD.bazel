@@ -1,0 +1,100 @@
+load("//py:defs.bzl", "py_library", "py_test")
+load(":defs.bzl", "pyc_with_mode", "without_output_group")
+load(":version_test.bzl", "pyc_compatible_test")
+
+package(default_testonly = True)
+
+genrule(
+    name = "generated",
+    outs = ["gen.py"],
+    cmd = "echo 'VALUE = \"gen\"' > $@",
+)
+
+py_library(
+    name = "dep",
+    srcs = ["dep.py"],
+)
+
+# `other.py` belongs to another package, where this target cannot declare
+# outputs, so it gets no bytecode.
+py_library(
+    name = "lib",
+    srcs = [
+        "a.py",
+        "sub/b.py",
+        ":gen.py",
+        "//py/tests/pyc/other:other.py",
+    ],
+    deps = [":dep"],
+)
+
+# Both targets compile `shared.py` to the same path with identical actions,
+# which Bazel shares instead of reporting a conflict.
+py_library(
+    name = "shared_a",
+    srcs = ["shared.py"],
+)
+
+py_library(
+    name = "shared_b",
+    srcs = ["shared.py"],
+)
+
+py_library(
+    name = "info_only",
+    srcs = ["info_only.py"],
+)
+
+without_output_group(
+    name = "info_only_without_output_group",
+    dep = ":info_only",
+)
+
+py_library(
+    name = "through_pyc_info",
+    deps = [":info_only_without_output_group"],
+)
+
+filegroup(
+    name = "pyc",
+    srcs = [
+        ":lib",
+        ":shared_a",
+        ":shared_b",
+        ":through_pyc_info",
+    ],
+    output_group = "pyc",
+)
+
+pyc_with_mode(
+    name = "checked_pyc",
+    invalidation_mode = "checked-hash",
+    deps = ["//py/tests/pyc/checked"],
+)
+
+py_test(
+    name = "pyc_test",
+    srcs = ["pyc_test.py"],
+    data = [
+        "a.py",
+        "dep.py",
+        "info_only.py",
+        "shared.py",
+        "sub/b.py",
+        ":checked_pyc",
+        ":gen.py",
+        ":pyc",
+        "//py/tests/pyc/checked:checked.py",
+        "//py/tests/pyc/other:other.py",
+    ],
+    main = "pyc_test.py",
+)
+
+py_test(
+    name = "compiler_test",
+    srcs = ["compiler_test.py"],
+    data = ["//py/private:pyc_compile.py"],
+    main = "compiler_test.py",
+)
+
+pyc_compatible_test(name = "pyc_compatible_test")
