@@ -341,8 +341,11 @@ def _pep517_native_whl(ctx):
                 continue
             package_flags = env.get(key) if key in ctx.attr.env else None
             env[key] = toolchain_flags + " " + package_flags if package_flags else toolchain_flags
+
+        # The toolchain's env (Xcode's DEVELOPER_DIR, SDKROOT) overrides the
+        # default shell env; only an explicit `env` entry wins over it.
         for key, value in cc_layer.action_env.items():
-            if key not in env:
+            if key not in ctx.attr.env:
                 env[key] = value
         execution_requirements = cc_layer.execution_requirements
         if cc_layer.ccshared:

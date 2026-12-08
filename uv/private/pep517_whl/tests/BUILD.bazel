@@ -1,5 +1,6 @@
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
+load("@rules_cc//cc/toolchains:cc_toolchain.bzl", "cc_toolchain")
 load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 load("@tar.bzl//tar:mtree.bzl", "mtree_mutate", "mtree_spec")
 load("@tar.bzl//tar:tar.bzl", "tar_rule")
@@ -7,6 +8,7 @@ load("//py:defs.bzl", "py_binary", "py_test")
 load("//uv/private/pep517_whl:frontend.bzl", "pep517_frontend")
 load("//uv/private/pep517_whl:pep517_native_whl.bzl", "pep517_native_whl")
 load("//uv/private/pep517_whl:pep517_whl.bzl", "pep517_whl")
+load(":env_cc_toolchain.bzl", "env_cc_toolchain_config")
 load(
     ":exec_platform_steering_test.bzl",
     "exec_platform_prefers_native_match_test",
@@ -23,11 +25,15 @@ load(
 load(
     ":pep517_whl_test.bzl",
     "absolutize_flag_test",
+    "cc_layer_execution_requirements_test",
+    "cc_layer_probe",
     "config_settings_args_test",
     "cross_decision_test",
     "execroot_collision_toolchain",
     "hostile_python_env_target",
     "interpreter_platform_triple_test",
+    "pep517_native_whl_cc_action_env_test",
+    "pep517_native_whl_cross_cc_action_env_test",
     "pep517_native_whl_cross_mode_test",
     "pep517_native_whl_derived_env_test",
     "pep517_native_whl_execroot_collision_test",
@@ -381,6 +387,68 @@ pep517_native_whl_toolchain_flags_test(
     name = "native_toolchain_flags_test",
     expect_flags = True,
     target_under_test = ":__native_toolchain_flags_fixture",
+)
+
+env_cc_toolchain_config(name = "__env_cc_toolchain_config")
+
+filegroup(name = "__empty")
+
+cc_toolchain(
+    name = "__env_cc_toolchain",
+    all_files = ":__empty",
+    ar_files = ":__empty",
+    compiler_files = ":__empty",
+    dwp_files = ":__empty",
+    linker_files = ":__empty",
+    objcopy_files = ":__empty",
+    strip_files = ":__empty",
+    toolchain_config = ":__env_cc_toolchain_config",
+)
+
+toolchain(
+    name = "env_cc_toolchain",
+    toolchain = ":__env_cc_toolchain",
+    toolchain_type = "@bazel_tools//tools/cpp:toolchain_type",
+)
+
+cc_layer_probe(
+    name = "__cc_layer_probe",
+    tags = ["manual"],
+)
+
+cc_layer_execution_requirements_test(
+    name = "cc_layer_execution_requirements_test",
+    target_under_test = ":__cc_layer_probe",
+)
+
+pep517_native_whl_cc_action_env_test(
+    name = "native_cc_action_env_test",
+    target_under_test = ":__native_toolchain_flags_fixture",
+)
+
+pep517_native_whl(
+    name = "__explicit_sdkroot_fixture",
+    src = ":__stub_sdist",
+    env = {"SDKROOT": "/package/MacOSX.sdk"},
+    tags = ["manual"],
+    tool = ":__stub_tool",
+    version = "0.0.1",
+)
+
+pep517_native_whl_cc_action_env_test(
+    name = "explicit_env_beats_cc_action_env_test",
+    expect_env = {"SDKROOT": "/package/MacOSX.sdk"},
+    target_under_test = ":__explicit_sdkroot_fixture",
+)
+
+pep517_native_whl_cross_cc_action_env_test(
+    name = "cross_cc_action_env_test",
+    expect_cross = True,
+    target_compatible_with = select({
+        ":_linux_aarch64_host": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+    target_under_test = ":__cross_fixture",
 )
 
 pep517_native_whl(
