@@ -154,7 +154,7 @@ def start_coverage(runfiles_root: str = os.curdir) -> "Coverage | None":
         return None
 
     with open(os.environ["COVERAGE_MANIFEST"], "r") as mf:
-        manifest_entries = mf.read().splitlines()
+        manifest_entries = [line for line in mf.read().splitlines() if line.strip()]
     # An empty manifest means Bazel asked us to instrument nothing. Do not
     # start coverage then: coverage.py treats an empty `include` as "no
     # filter" and traces every imported module, which can push a test with
