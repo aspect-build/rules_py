@@ -35,8 +35,8 @@ def py_library(name, lazy_deps = [], **kwargs):
             to the next, list the transitive closure: if `:b` lazily imports
             `:c`, a library that lazily imports `:b` lists both.
         **kwargs: Attributes of the `py_library` rule: `srcs`, `deps`,
-            `pyi_deps`, `data`, `imports`, `resolutions`, `virtual_deps` and the
-            common attributes.
+            `pyi_deps`, `pyi_srcs`, `data`, `imports`, `resolutions`,
+            `virtual_deps` and the common attributes.
     """
     if not HAS_DORMANT_DEPS:
         kwargs["deps"] = _plus(kwargs.get("deps"), lazy_deps)
