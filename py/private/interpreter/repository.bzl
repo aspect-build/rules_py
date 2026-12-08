@@ -94,11 +94,13 @@ def _python_interpreter_impl(rctx):
     return rctx.repo_metadata(reproducible = True)
 
 def _platform_markers(platform):
-    """PEP 508 (sys_platform, platform_machine, libc) for a PBS target triple.
+    """py_cc_toolchain's (sys_platform, platform_machine, libc) for a PBS target triple.
 
+    The values use rules_python's vocabulary (`aarch64` on darwin, `x86_32`).
     py_cc_toolchain derives the extension soabi tag from these, so 32-bit x86
     must not fall through to x86_64: on Windows that would give `win_amd64`
-    instead of `win32`.
+    instead of `win32`. Linux always names its libc: an empty one would leave
+    the tag to `--@rules_python//python/config_settings:py_linux_libc`.
     """
     if "windows" in platform:
         sys_platform = "win32"
@@ -112,9 +114,15 @@ def _platform_markers(platform):
     elif arch in ("i386", "i586", "i686"):
         machine = "x86_32"
     else:
-        # x86_64, ppc64le, s390x, riscv64 are already PEP 508 machine values.
+        # x86_64, ppc64le, s390x, riscv64 already match rules_python's names.
         machine = arch
-    return sys_platform, machine, ("musl" if "musl" in platform else "")
+    if sys_platform != "linux":
+        libc = ""
+    elif "musl" in platform:
+        libc = "musl"
+    else:
+        libc = "glibc"
+    return sys_platform, machine, libc
 
 def _relative_link(from_dir, to):
     """Relative path from directory `from_dir` to `to`, both "/"-separated."""
