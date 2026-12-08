@@ -144,7 +144,7 @@ def declare_lazy_node(name, deps, lazy_deps = [], visibility = None, testonly = 
         tags = ["manual"],
     )
 
-def py_lazy_graph_leaf(name, **kwargs):
+def py_lazy_graph_leaf(name, tags = [], **kwargs):
     """A node with no lazy imports, for targets that are not a `py_library`.
 
     Without `--experimental_dormant_deps` it is an empty `filegroup`, so an
@@ -152,9 +152,11 @@ def py_lazy_graph_leaf(name, **kwargs):
 
     Args:
         name: name of the node.
+        tags: tags of the node; `manual` is always added.
         **kwargs: common attributes of the node, such as `visibility`.
     """
+    tags = tags if "manual" in tags else tags + ["manual"]
     if HAS_DORMANT_DEPS:
-        py_lazy_node(name = name, **kwargs)
+        py_lazy_node(name = name, tags = tags, **kwargs)
     else:
-        native.filegroup(name = name, tags = ["manual"], **kwargs)
+        native.filegroup(name = name, tags = tags, **kwargs)
