@@ -223,6 +223,31 @@ def _platform_markers_test_impl(ctx):
 
 platform_markers_test = unittest.make(_platform_markers_test_impl)
 
+def _has_py_cc_platform_attrs_test_impl(ctx):
+    env = unittest.begin(ctx)
+    for version, expected in [
+        ("", True),
+        ("1.9.0", False),
+        ("2.0.0", False),
+        ("2.2.0", False),
+        ("2.2.9", False),
+        ("2", False),
+        ("2.3", True),
+        ("2.3.0", True),
+        ("2.3.0-rc1", True),
+        ("2.3.0+build.5", True),
+        ("2.2.0rc1", False),
+        ("2.5.1", True),
+        ("3.0.0", True),
+        ("10.0.0", True),
+        ("dev", False),
+        ("v2.3.0", False),
+    ]:
+        asserts.equals(env, expected, repository_testlib.has_py_cc_platform_attrs(version), version)
+    return unittest.end(env)
+
+has_py_cc_platform_attrs_test = unittest.make(_has_py_cc_platform_attrs_test_impl)
+
 def repository_test_suite():
     unittest.suite(
         "repository_tests",
@@ -233,4 +258,5 @@ def repository_test_suite():
         build_file_records_symlinks_test,
         py_cc_toolchain_platform_test,
         platform_markers_test,
+        has_py_cc_platform_attrs_test,
     )

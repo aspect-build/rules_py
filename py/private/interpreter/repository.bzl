@@ -1,5 +1,6 @@
 """Repository rules for Python interpreter toolchains."""
 
+load("@rules_python//python:features.bzl", rules_python_features = "features")
 load(":exclude_feature.bzl", "INTERPRETER_FEATURES")
 
 _PYTHON_VERSION_FLAG = "@rules_py//py/private/interpreter:python_version"
@@ -7,10 +8,32 @@ _RPY_VERSION_FLAG = "@rules_python//python/config_settings:python_version"
 _FREETHREADING_FLAG = "@rules_py//py/private/interpreter:freethreaded"
 _EXCLUDE_FEATURE_FLAG = "@rules_py//py/private/interpreter:exclude_feature"
 
-# py_cc_toolchain only accepts sys_platform, platform_machine and libc since
-# rules_python 2.3.0, and rules_python exposes no `features` flag for them.
-# Probe the rule's source so older supported versions (>= 1.9.0) still analyze.
-_PY_CC_TOOLCHAIN_RULE = Label("@rules_python//python/private:py_cc_toolchain_rule.bzl")
+def _leading_int(text):
+    digits = ""
+    for char in text.elems():
+        if not char.isdigit():
+            break
+        digits += char
+    return int(digits) if digits else None
+
+def _has_py_cc_platform_attrs(version):
+    """Whether rules_python `version` lets py_cc_toolchain take sys_platform, platform_machine and libc.
+
+    They arrived in rules_python 2.3.0, and no `features` flag announces them.
+    An unreleased rules_python reports an empty version and is taken as current;
+    a version that does not start with a number is taken as too old, so the
+    generated BUILD file still loads.
+    """
+    if not version:
+        return True
+    parts = version.split("-")[0].split("+")[0].split(".")
+    major = _leading_int(parts[0])
+    if major == None:
+        return False
+    minor = _leading_int(parts[1]) if len(parts) > 1 else 0
+    return (major, minor or 0) >= (2, 3)
+
+_PY_CC_PLATFORM_ATTRS = _has_py_cc_platform_attrs(rules_python_features.version)
 
 def _python_interpreter_impl(rctx):
     """Downloads and extracts a Python interpreter from PBS."""
@@ -56,7 +79,7 @@ def _python_interpreter_impl(rctx):
         sys_platform = sys_platform,
         platform_machine = platform_machine,
         libc = libc,
-        platform_attrs = "platform_machine" in rctx.read(_PY_CC_TOOLCHAIN_RULE),
+        platform_attrs = _PY_CC_PLATFORM_ATTRS,
         major = major,
         minor = minor,
         micro = micro,
@@ -692,6 +715,7 @@ repository_testlib = struct(
     build_file_content = _build_file_content,
     feature_filegroups = _feature_filegroups,
     find_symlinks = _find_symlinks,
+    has_py_cc_platform_attrs = _has_py_cc_platform_attrs,
     platform_markers = _platform_markers,
     relative_link = _relative_link,
 )
