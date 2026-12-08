@@ -32,6 +32,7 @@ load(
     "pep517_native_whl_derived_env_test",
     "pep517_native_whl_execroot_collision_test",
     "pep517_native_whl_toolchain_env_test",
+    "pep517_native_whl_toolchain_flags_test",
     "pep517_whl_console_scripts_test",
     "python_host_platform_test",
     "target_python_artifacts_test",
@@ -143,6 +144,7 @@ py_binary(
     name = "__build_helper",
     srcs = ["//uv/private/pep517_whl/tools:build_helper.py"],
     main = "//uv/private/pep517_whl/tools:build_helper.py",
+    pyi_deps = ["//uv/private/pep517_whl/tools"],
     deps = ["@pypi//build"],
 )
 
@@ -221,8 +223,11 @@ hostile_python_env_target(
 
 # config_settings reach the backend through `build -C key=value`: the in-tree
 # backend compares what it receives against EXPECTED_CONFIG_SETTINGS (a single
-# value stays a str, repeated keys become a list).
+# value stays a str, repeated keys become a list). `--global-option` is the
+# dashed key setuptools reads; its `-`-prefixed setting must not be parsed as
+# an option by the helper or by `build`.
 _CONFIG_SETTINGS = {
+    "--global-option": ["--without-libyaml"],
     "setup-args": [
         "-Dblas=none",
         "-Dlapack=none",
@@ -231,12 +236,10 @@ _CONFIG_SETTINGS = {
 }
 
 _CONFIG_SETTING_FLAGS = [
-    "--config-setting",
-    "setup-args=-Dblas=none",
-    "--config-setting",
-    "setup-args=-Dlapack=none",
-    "--config-setting",
-    "single=one",
+    "--config-setting=--global-option=--without-libyaml",
+    "--config-setting=setup-args=-Dblas=none",
+    "--config-setting=setup-args=-Dlapack=none",
+    "--config-setting=single=one",
 ]
 
 pep517_native_whl(
@@ -244,7 +247,7 @@ pep517_native_whl(
     src = ":__python_env_sdist",
     config_settings = _CONFIG_SETTINGS,
     env = {
-        "EXPECTED_CONFIG_SETTINGS": '{"setup-args": ["-Dblas=none", "-Dlapack=none"], "single": "one"}',
+        "EXPECTED_CONFIG_SETTINGS": '{"--global-option": "--without-libyaml", "setup-args": ["-Dblas=none", "-Dlapack=none"], "single": "one"}',
     },
     tags = ["manual"],
     tool = ":__build_helper_reset",
@@ -365,6 +368,38 @@ pep517_native_whl_derived_env_test(
     derived_keys = ["JAVA"],
     expected_env = {"JAVA_HOME": "/explicit/java_home"},
     target_under_test = ":__derived_env_override_fixture",
+)
+
+pep517_native_whl(
+    name = "__native_toolchain_flags_fixture",
+    src = ":__stub_sdist",
+    tags = ["manual"],
+    tool = ":__stub_tool",
+    version = "0.0.1",
+)
+
+pep517_native_whl_toolchain_flags_test(
+    name = "native_toolchain_flags_test",
+    expect_flags = True,
+    target_under_test = ":__native_toolchain_flags_fixture",
+)
+
+pep517_native_whl(
+    name = "__native_own_compiler_fixture",
+    src = ":__stub_sdist",
+    env = {
+        "CC": "/usr/bin/cc",
+        "CXX": "/usr/bin/c++",
+    },
+    tags = ["manual"],
+    tool = ":__stub_tool",
+    version = "0.0.1",
+)
+
+pep517_native_whl_toolchain_flags_test(
+    name = "native_own_compiler_no_flags_test",
+    expect_flags = False,
+    target_under_test = ":__native_own_compiler_fixture",
 )
 
 execroot_collision_toolchain(name = "__execroot_collision_toolchain")

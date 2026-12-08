@@ -31,16 +31,17 @@ check_coverage() {
         exit 1
     }
 
-    # foo.py must appear; the abs-path -> manifest-path fixup (coveragepy#963)
-    # rewrites coverage.py's symlink-followed path back to the source name.
-    grep -qE '^SF:.*foo\.py$' "${datfile}" || {
-        echo "FAIL: no SF: record for foo.py in ${datfile}" >&2
+    # foo.py must appear under its workspace path; the SF: fixup rewrites
+    # coverage.py's symlink-followed (coveragepy#963) or CWD-relative path back
+    # to the manifest entry.
+    grep -qE '^SF:coverage-drivers/foo\.py$' "${datfile}" || {
+        echo "FAIL: no SF:coverage-drivers/foo.py record in ${datfile}" >&2
         cat "${datfile}" >&2
         exit 1
     }
 
     # At least one line hit inside foo.py's own record — its functions ran.
-    awk '/^SF:.*foo\.py$/ { in_foo = 1; next } /^end_of_record$/ { in_foo = 0 } in_foo && /^DA:[0-9]+,[1-9]/ { hit = 1 } END { exit hit ? 0 : 1 }' "${datfile}" || {
+    awk '/^SF:coverage-drivers\/foo\.py$/ { in_foo = 1; next } /^end_of_record$/ { in_foo = 0 } in_foo && /^DA:[0-9]+,[1-9]/ { hit = 1 } END { exit hit ? 0 : 1 }' "${datfile}" || {
         echo "FAIL: no covered lines (DA:<line>,>=1) in foo.py's record in ${datfile}" >&2
         cat "${datfile}" >&2
         exit 1
@@ -57,9 +58,28 @@ check_coverage() {
     echo "OK: ${target} emitted LCOV with foo.py coverage and the expected fixups."
 }
 
+# Only a config file read by coverage enables branch coverage.
+check_branches() {
+    local datfile="$1"
+
+    grep -q '^BRDA:' "${datfile}" || {
+        echo "FAIL: no BRDA: records in ${datfile}; coverage ignored the branch config" >&2
+        cat "${datfile}" >&2
+        exit 1
+    }
+}
+
 check_coverage //coverage-drivers:coverage_pytest_test bazel-testlogs/coverage-drivers/coverage_pytest_test/coverage.dat
 check_coverage //coverage-drivers:coverage_pytest_codegen_test bazel-testlogs/coverage-drivers/coverage_pytest_codegen_test/coverage.dat
 check_coverage //coverage-drivers:coverage_pytest_chdir_test bazel-testlogs/coverage-drivers/coverage_pytest_chdir_test/coverage.dat
+# chdir_data/pyproject.toml is only found if coverage starts after the chdir.
+check_branches bazel-testlogs/coverage-drivers/coverage_pytest_chdir_test/coverage.dat
+# The runfiles-relative COVERAGE_RCFILE must not be resolved against the chdir.
+check_coverage //coverage-drivers:coverage_pytest_chdir_rcfile_test bazel-testlogs/coverage-drivers/coverage_pytest_chdir_rcfile_test/coverage.dat
+check_branches bazel-testlogs/coverage-drivers/coverage_pytest_chdir_rcfile_test/coverage.dat
+for rc in data_file relative_files source source_dirs source_pkgs; do
+    check_coverage "//coverage-drivers:coverage_pytest_rcfile_${rc}_test" "bazel-testlogs/coverage-drivers/coverage_pytest_rcfile_${rc}_test/coverage.dat"
+done
 check_coverage //coverage-drivers:coverage_unittest_test bazel-testlogs/coverage-drivers/coverage_unittest_test/coverage.dat
 
 echo "All coverage driver checks passed."

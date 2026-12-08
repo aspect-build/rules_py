@@ -239,6 +239,8 @@ write_source_files(
         "snapshots/venv_bin_scripts_423.exposed_bin.bin.txt": "//venv-bin-scripts-423:exposed_bin.bin.txt",
         "snapshots/venv_bin_scripts_423.exposed_bin.venv.bin.txt": "//venv-bin-scripts-423:exposed_bin.venv.bin.txt",
         "snapshots/venv_bin_scripts_423.opt_in_bin.bin.txt": "//venv-bin-scripts-423:opt_in_bin.bin.txt",
+        "snapshots/venv_bin_scripts_423.exposed_bin.venv_link.bin.txt": "//venv-bin-scripts-423:exposed_bin.venv_link.bin.txt",
+        "snapshots/venv_bin_scripts_423.exposed_bin.venv_link_no_scripts.bin.txt": "//venv-bin-scripts-423:exposed_bin.venv_link_no_scripts.bin.txt",
         "snapshots/pth_install_tree_fallback.venv.pth": "//pth-install-tree-fallback:test.venv.pth",
         "snapshots/pth_install_tree_fallback_namespace.venv.pth": "//pth-install-tree-fallback:namespace_test.venv.pth",
 
@@ -250,6 +252,11 @@ write_source_files(
 
         # Pins post-install exclusions and the retained RECORD-derived topology.
         "snapshots/whl_install.exclusions.cowsay.BUILD.bazel": "@whl_install__exclusions__cowsay__6_0//:BUILD.bazel",
+
+        # whl_dist applies an exclude_glob shared by every consumer and drops
+        # record_paths; consumers that disagree keep record_paths instead.
+        "snapshots/uv_exclusions.whl_dist.googleapis_common_protos.BUILD.bazel": "@whl__googleapis_common_protos__702216f78610bb51//:BUILD.bazel",
+        "snapshots/dedup_installs.whl_dist.pyflakes.BUILD.bazel": "@whl__pyflakes__84b5be138a2dfbb4//:BUILD.bazel",
 
         # Gazelle manifest built by //uv-gazelle-778: multi-venv merge over
         # the @pypi_uv_deps_650 hub plus include_stub_packages. Pins the full

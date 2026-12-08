@@ -42,6 +42,15 @@ EXTERNAL_DEPS = [
     "djangorestframework",
 ]
 
+# Import names of the external deps whose distribution names differ.
+IMPORT_NAMES = {
+    "beautifulsoup4": "bs4",
+    "djangorestframework": "rest_framework",
+    "factory_boy": "factory",
+    "ipython": "IPython",
+    "pyyaml": "yaml",
+}
+
 # Extras unique to each PEP 735 group in pyproject.toml (dev/test include the
 # default group, so default-pool deps stay resolvable under every group).
 GROUP_EXTRA_DEPS = {
@@ -49,7 +58,7 @@ GROUP_EXTRA_DEPS = {
     "test": ["pytest_cov", "responses"],
 }
 
-LIBRARY_BUILD_TEMPLATE = '''load("@aspect_rules_py//py:defs.bzl", "py_binary", "py_library")
+LIBRARY_BUILD_TEMPLATE = '''load("@rules_py//py:defs.bzl", "py_binary", "py_library")
 
 py_library(
     name = "{name}",
@@ -71,7 +80,7 @@ py_binary(
 )
 '''
 
-TEST_BUILD_TEMPLATE = '''load("@aspect_rules_py//py:defs.bzl", "py_test")
+TEST_BUILD_TEMPLATE = '''load("@rules_py//py:defs.bzl", "py_test")
 
 py_test(
     name = "{name}_test",
@@ -187,7 +196,8 @@ def generate_package(
 
     # External deps are just imported to create real load-time edges.
     for dep in external_deps:
-        imports.append(f"import {dep.split('//')[-1]}")
+        dist = dep.split("//")[-1]
+        imports.append(f"import {IMPORT_NAMES.get(dist, dist)}")
 
     (pkg_dir / "__init__.py").write_text(INIT_TEMPLATE.format(name=name))
     (pkg_dir / "lib.py").write_text(
@@ -249,7 +259,7 @@ def generate_root_build(
 ) -> None:
     """Generate a root BUILD that groups all binaries."""
     rules = '"py_image_layer", "py_layer_tier"' if image_layer_groups else '"py_image_layer"'
-    lines = [f'load("@aspect_rules_py//py:defs.bzl", {rules})\n']
+    lines = [f'load("@rules_py//py:defs.bzl", {rules})\n']
     lines.append('load("@bazel_skylib//rules:build_test.bzl", "build_test")\n\n')
     lines.append('build_test(\n')
     lines.append('    name = "all_bins",\n')

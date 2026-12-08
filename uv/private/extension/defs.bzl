@@ -17,7 +17,7 @@ The following example shows how to use the `uv` module extension in a `MODULE.ba
 file:
 
 ```starlark
-uv = use_extension("@aspect_rules_py//uv:extensions.bzl", "uv")
+uv = use_extension("@rules_py//uv:extensions.bzl", "uv")
 uv.declare_hub(hub_name = "uv")
 uv.project(
     hub_name = "uv",
@@ -52,7 +52,6 @@ resolved dependencies available in the `@uv` repository.
 """
 
 load("@bazel_lib//lib:resource_sets.bzl", "resource_set_values")
-load("@bazel_skylib//lib:sets.bzl", "sets")
 load("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
 load("//py/private/interpreter:resolve.bzl", "resolve_host_interpreter_label")
 load("//uv/private:normalize_name.bzl", "normalize_name")
@@ -110,7 +109,7 @@ def dedupe_shared_installs(install_cfgs):
     """
     seen = {}
     id_remap = {}
-    for install_id in install_cfgs.keys():
+    for install_id in install_cfgs:
         key = shared_install_key(install_cfgs[install_id])
         if key == None:
             continue
@@ -122,6 +121,34 @@ def dedupe_shared_installs(install_cfgs):
     for dropped in id_remap:
         install_cfgs.pop(dropped)
     return id_remap
+
+def shared_bdist_exclusions(install_cfgs):
+    """Group each consumed wheel's exclude_glob across its consumers.
+
+    Derive filtered layouts once when every consumer agrees on its exclusions.
+    Shared wheels with conflicting exclusions retain their RECORD paths so each
+    install can derive its own layout. Exclusions are compared as sets, since
+    glob order and duplicates do not change which files are removed.
+
+    Returns:
+      A struct with `exclusions`, `{bdist_name: sorted exclude_glob}` for
+      wheels whose consumers agree, and `conflicting`, the set (as
+      `{bdist_name: True}`) of wheels whose consumers disagree.
+    """
+    exclusions = {}
+    conflicting = {}
+    for install_cfg in install_cfgs.values():
+        globs = sorted({pattern: None for pattern in install_cfg.exclude_glob}.keys())
+        for whl_label in install_cfg.whls.values():
+            if not whl_label:
+                continue
+            bdist_name = whl_label.split("//", 1)[0].lstrip("@")
+            if bdist_name in conflicting:
+                continue
+            if exclusions.setdefault(bdist_name, globs) != globs:
+                exclusions.pop(bdist_name)
+                conflicting[bdist_name] = True
+    return struct(exclusions = exclusions, conflicting = conflicting)
 
 def map_scc_installs(scc_graph, install_table):
     """Map SCC members to install labels, merging markers for shared targets.
@@ -194,13 +221,13 @@ def _parse_hubs(module_ctx):
         module_ctx: The Bazel module context.
 
     Returns:
-        A dict whose keys are declared hub names (values are unused).
+        The set of declared hub names.
     """
-    hub_specs = {}
+    hub_specs = set()
 
     for mod in module_ctx.modules:
         for hub in mod.tags.declare_hub:
-            hub_specs[hub.hub_name] = True
+            hub_specs.add(hub.hub_name)
 
     return hub_specs
 
@@ -249,7 +276,7 @@ def _parse_projects(module_ctx, hub_specs):
 
     # FIXME: Collect build deps files/annotations
     for mod in module_ctx.modules:
-        project_locks = {project.lock: True for project in mod.tags.project}
+        project_locks = set([project.lock for project in mod.tags.project])
         for override in mod.tags.override_package:
             if override.lock == None and override.target != None:
                 fail("uv.override_package() for '{}': `target` requires `lock`.".format(override.name))
@@ -592,7 +619,7 @@ def _parse_projects(module_ctx, hub_specs):
                             for it in extract_requirement_marker_pairs(project.lock, project_id, req, default_versions, package_versions, fail_if_missing = sbuild_required)
                         ]
 
-                    build_deps = sets.to_list(sets.make(build_deps + lock_build_deps))
+                    build_deps = list(set(build_deps + lock_build_deps))
 
                     pre_build_patches = []
                     pre_build_patch_strip = 1
@@ -733,18 +760,18 @@ def _parse_projects(module_ctx, hub_specs):
             ))
             hub_cfg.testonly_packages.update(testonly_packages)
 
-            for cfg in configuration_names.keys():
+            for cfg in configuration_names:
                 if cfg in hub_cfg.configurations:
                     fail("Conflict on configuration name {} in hub {}".format(cfg, project.hub_name))
 
             hub_cfg.configurations.update({
                 name: project_id
-                for name in configuration_names.keys()
+                for name in configuration_names
             })
 
             # Build a {requirement: {cfg: target mapping}}
             for package, cfgs in version_activations.items():
-                for cfg in cfgs.keys():
+                for cfg in cfgs:
                     hub_cfg.packages.setdefault(package, {})[cfg] = "@{}//:{}".format(project_id, package)
 
         for i, override in enumerate(mod.tags.override_package):
@@ -831,7 +858,7 @@ def _uv_impl(module_ctx):
     cfg = _parse_projects(module_ctx, hub_specs)
 
     configurations_hub(
-        name = "aspect_rules_py_pip_configurations",
+        name = "rules_py_pip_configurations",
         configurations = cfg.whl_cfgs,
     )
 
@@ -857,15 +884,7 @@ def _uv_impl(module_ctx):
         else:
             fail("Unsupported archive! {}".format(repr(sdist_cfg)))
 
-    # Wheel repos whose consuming package applies exclude_glob must carry their
-    # RECORD paths so whl_install can re-derive the layout after exclusion. All
-    # other wheels stay lean. Labels look like `@whl__pkg__hash//:whl`.
-    bdists_with_exclusions = {}
-    for install_cfg in cfg.install_cfgs.values():
-        if install_cfg.exclude_glob:
-            for whl_label in install_cfg.whls.values():
-                if whl_label:
-                    bdists_with_exclusions[whl_label.split("//", 1)[0].lstrip("@")] = True
+    bdist_exclusions = shared_bdist_exclusions(cfg.install_cfgs)
 
     for bdist_name, bdist_cfg in cfg.bdist_cfgs.items():
         # A per-wheel repo that downloads the wheel AND peeks its RECORD for the
@@ -875,7 +894,8 @@ def _uv_impl(module_ctx):
             url = bdist_cfg["url"],
             sha256 = _dist_sha256(bdist_cfg) or "",
             downloaded_file_path = url_basename(bdist_cfg["url"]),
-            carry_record_paths = bdist_name in bdists_with_exclusions,
+            exclude_glob = bdist_exclusions.exclusions.get(bdist_name, []),
+            carry_record_paths = bdist_name in bdist_exclusions.conflicting,
         )
 
     # Resolve the sdist configure tool. The default is our bundled
@@ -1056,7 +1076,7 @@ _override_package_tag = tag_class(
         ),
         "env": attr.string_dict(
             default = {},
-            doc = "Extra environment variables merged into the build action's `env` dict. Values may reference $(VAR) make-variables sourced from extra `toolchains` listed above. Prefix an execroot-relative path with `$(EXECROOT)/` so it remains valid after the backend changes into the unpacked source tree. Omit CC/CXX/AR/LD/STRIP to use the configured C++ action tools.",
+            doc = "Extra environment variables merged into the build action's `env` dict. Values may reference $(VAR) make-variables sourced from extra `toolchains` listed above. Prefix an execroot-relative path with `$(EXECROOT)/` so it remains valid after the backend changes into the unpacked source tree. Omit CC/CXX/AR/LD/STRIP to use the configured C++ action tools; while CC and CXX are omitted, the toolchain's compile and link flags are passed too.",
         ),
         "config_settings": attr.string_list_dict(
             default = {},

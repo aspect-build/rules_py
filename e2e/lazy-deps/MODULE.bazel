@@ -1,0 +1,20 @@
+module(name = "lazy_deps_e2e")
+
+bazel_dep(name = "rules_py")
+bazel_dep(name = "bazel_skylib", version = "1.4.2")
+bazel_dep(name = "rules_python", version = "1.9.0")
+bazel_dep(name = "other_repo")
+
+local_path_override(
+    module_name = "rules_py",
+    path = "../..",
+)
+
+# A module of its own, so its library is a dep of another repository.
+local_path_override(
+    module_name = "other_repo",
+    path = "other",
+)
+
+python = use_extension("@rules_python//python/extensions:python.bzl", "python")
+python.toolchain(python_version = "3.12")

@@ -197,7 +197,7 @@ def collect_configurations(lock):
     # files but only a few dozen distinct triples, so parse and expand one
     # representative wheel per triple.
     tag_triples = {}
-    for wheel_name in wheel_files.keys():
+    for wheel_name in wheel_files:
         parts = wheel_name.rsplit("-", 3)
         tag_triples["-".join(parts[1:]) if len(parts) == 4 else wheel_name] = wheel_name
 
@@ -228,9 +228,9 @@ def collect_configurations(lock):
                         configuration = "{}-{}-{}".format(cfg_python_tag, platform_tag, abi_tag)
 
                         configurations[configuration] = [
-                            "@aspect_rules_py//uv/private/constraints/platform:{}".format(platform_tag),
-                            "@aspect_rules_py//uv/private/constraints/abi:{}".format(abi_tag),
-                            "@aspect_rules_py//uv/private/constraints/python:{}".format(cfg_python_tag),
+                            "@rules_py//uv/private/constraints/platform:{}".format(platform_tag),
+                            "@rules_py//uv/private/constraints/abi:{}".format(abi_tag),
+                            "@rules_py//uv/private/constraints/python:{}".format(cfg_python_tag),
                         ]
 
     return configurations

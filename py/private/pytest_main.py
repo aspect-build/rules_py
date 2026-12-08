@@ -16,7 +16,7 @@
 import sys
 import os
 
-import aspect_rules_py_launcher_env as launcher_env
+import rules_py_launcher_env as launcher_env
 
 launcher_env.set_test_tmpdir()
 
@@ -25,8 +25,6 @@ try:
 except ModuleNotFoundError as e:
     print("ERROR: pytest must be included in the deps of the py_pytest_main or py_test target")
     raise e
-
-cov = launcher_env.start_coverage()
 
 from pytest_shard import ShardPlugin
 
@@ -37,11 +35,19 @@ def main() -> int:
     # (not their directory) scopes collection to this target's own srcs — a
     # workspace-root source would otherwise leave pytest to recurse the whole
     # runfiles tree.
+    runfiles_root = os.getcwd()
     test_paths: list[str] = []
     target_name = os.environ.get("BAZEL_TARGET_NAME", "")
     target = os.environ.get("BAZEL_TARGET", "")
     if target:
-        package = target.split(":")[0].lstrip("/")
+        # BAZEL_TARGET is "//pkg:name" in the main repository and
+        # "<canonical repo>//pkg:name" elsewhere. CWD is the main repository's
+        # runfiles directory, so another repository's package lives at
+        # ../<canonical repo>/<pkg>.
+        repo, _, label = target.partition("//")
+        package = label.split(":")[0]
+        if repo:
+            package = os.path.join("..", repo.lstrip("@"), package)
         paths_file = os.path.join(package, target_name + ".pytest_paths")
         if os.path.isfile(paths_file):
             with open(paths_file) as f:
@@ -53,6 +59,9 @@ def main() -> int:
     # This statement will be replaced if the user provides a chdir path
     _ = 0  # no-op
 
+    # After the chdir so coverage discovers its config from the chdir target.
+    cov = launcher_env.start_coverage(runfiles_root)
+
     os.environ["ENV"] = "testing"
 
     plugins: list[ShardPlugin] = []
@@ -61,6 +70,11 @@ def main() -> int:
         # Avoid loading of the plugin "cacheprovider".
         "-p",
         "no:cacheprovider",
+        # Root pytest in the runfiles tree. Otherwise a config file found above
+        # it (e.g. a symlinked repo-root pyproject.toml) can pull the rootdir up
+        # to the execroot, where pytest walks into local-spawn-runner.* temp
+        # files and fails with FileNotFoundError on Windows.
+        f"--rootdir={runfiles_root}",
     ]
 
     # Ignore the legacy external/ symlink tree that Bazel may create
