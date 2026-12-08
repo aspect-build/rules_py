@@ -58,12 +58,22 @@ def main() -> int:
     os.environ["ENV"] = "testing"
 
     plugins: list[ShardPlugin] = []
-    args: list[str] = [
-        "--verbose",
-        # Avoid loading of the plugin "cacheprovider".
-        "-p",
-        "no:cacheprovider",
-    ]
+    args: list[str] = []
+
+    # The default flags are only applied when the caller passes no pytest
+    # flags of its own (neither baked `pytest_args` nor command line args), so
+    # that a call site can fully override them, e.g. to drop `--verbose` or to
+    # keep the "cacheprovider" plugin for `--lf`/`--ff` (#469).
+    # This list will be replaced if the user provides args to bake in
+    user_args: list[str] = []
+    cli_args = sys.argv[1:]
+    if not user_args and not cli_args:
+        args.extend([
+            "--verbose",
+            # Avoid loading of the plugin "cacheprovider".
+            "-p",
+            "no:cacheprovider",
+        ])
 
     # Ignore the legacy external/ symlink tree that Bazel may create
     # in WORKSPACE mode or as a compat shim under bzlmod.
@@ -92,12 +102,9 @@ def main() -> int:
     if test_filter is not None:
         args.append(f"-k={test_filter}")
 
-    # This list will be replaced if the user provides args to bake in
-    user_args: list[str] = []
     if len(user_args) > 0:
         args.extend(user_args)
 
-    cli_args = sys.argv[1:]
     if len(cli_args) > 0:
         args.extend(cli_args)
 

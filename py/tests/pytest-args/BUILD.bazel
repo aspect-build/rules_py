@@ -1,0 +1,27 @@
+load("//py:defs.bzl", "py_pytest_test")
+
+package(default_testonly = True)
+
+# No pytest flags: the launcher's defaults (--verbose, no cacheprovider) apply.
+py_pytest_test(
+    name = "default_args_test",
+    srcs = ["default_args_test.py"],
+    deps = ["@pypi//pytest"],
+)
+
+# Flags baked in with `pytest_args` replace the defaults.
+py_pytest_test(
+    name = "baked_args_test",
+    srcs = ["override_args_test.py"],
+    pytest_args = ["-q"],
+    deps = ["@pypi//pytest"],
+)
+
+# Flags from the command line (`bazel test --test_arg`, or `args`) replace the
+# defaults as well, using the shared prebuilt entrypoint.
+py_pytest_test(
+    name = "cli_args_test",
+    srcs = ["override_args_test.py"],
+    args = ["-q"],
+    deps = ["@pypi//pytest"],
+)

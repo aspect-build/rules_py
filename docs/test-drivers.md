@@ -33,7 +33,9 @@ py_pytest_test(
 Include the `pytest` package (and `coverage`, for coverage) in `deps`. Baked
 pytest args or a working directory go on the `pytest_args` / `chdir`
 attributes; runtime args (forwarded to `sys.argv`) go on the standard `args`
-attribute.
+attribute. By default pytest runs with `--verbose` and without the
+`cacheprovider` plugin; passing any pytest args, baked or at runtime, drops
+those two defaults so you can set your own (e.g. `-q`, or `--lf`/`--ff`).
 
 Every file in `srcs` is a test module that pytest collects — collection is
 scoped to the target's own `srcs`, not the whole runfiles tree. Put importable
