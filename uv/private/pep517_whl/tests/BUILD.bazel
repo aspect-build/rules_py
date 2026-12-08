@@ -427,9 +427,9 @@ pep517_native_whl_cc_action_env_test(
 )
 
 pep517_native_whl(
-    name = "__explicit_sdkroot_fixture",
+    name = "__explicit_zero_ar_date_fixture",
     src = ":__stub_sdist",
-    env = {"SDKROOT": "/package/MacOSX.sdk"},
+    env = {"ZERO_AR_DATE": "0"},
     tags = ["manual"],
     tool = ":__stub_tool",
     version = "0.0.1",
@@ -437,8 +437,8 @@ pep517_native_whl(
 
 pep517_native_whl_cc_action_env_test(
     name = "explicit_env_beats_cc_action_env_test",
-    expect_env = {"SDKROOT": "/package/MacOSX.sdk"},
-    target_under_test = ":__explicit_sdkroot_fixture",
+    expect_env = {"ZERO_AR_DATE": "0"},
+    target_under_test = ":__explicit_zero_ar_date_fixture",
 )
 
 pep517_native_whl_cross_cc_action_env_test(

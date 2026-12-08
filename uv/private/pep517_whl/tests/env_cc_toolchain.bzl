@@ -1,4 +1,4 @@
-"""A C++ toolchain whose actions carry env and execution requirements, like Xcode's."""
+"""A C++ toolchain whose actions carry the env and execution requirements apple_support's Xcode toolchain sets."""
 
 load("@rules_cc//cc:action_names.bzl", "ACTION_NAMES")
 load(
@@ -13,11 +13,12 @@ load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
 load("@rules_cc//cc/toolchains:cc_toolchain_config_info.bzl", "CcToolchainConfigInfo")
 
 ENV_CC_TOOLCHAIN_ENV = {
-    "DEVELOPER_DIR": "/stub/Xcode.app/Contents/Developer",
-    "SDKROOT": "/stub/MacOSX.sdk",
+    "APPLE_SDK_VERSION_OVERRIDE": "26.1",
+    "XCODE_VERSION_OVERRIDE": "26.1.1.17B100",
+    "ZERO_AR_DATE": "1",
 }
 
-ENV_CC_TOOLCHAIN_EXECUTION_REQUIREMENT = "requires-xcode:16.0"
+ENV_CC_TOOLCHAIN_EXECUTION_REQUIREMENTS = ["requires-darwin", "supports-xcode-requirements-set"]
 
 _ACTIONS = [
     ACTION_NAMES.c_compile,
@@ -44,7 +45,7 @@ def _env_cc_toolchain_config_impl(ctx):
                 enabled = True,
                 tools = [tool(
                     path = "/stub/wrapped_clang",
-                    execution_requirements = [ENV_CC_TOOLCHAIN_EXECUTION_REQUIREMENT],
+                    execution_requirements = ENV_CC_TOOLCHAIN_EXECUTION_REQUIREMENTS,
                 )],
             )
             for action_name in _ACTIONS
@@ -52,7 +53,7 @@ def _env_cc_toolchain_config_impl(ctx):
         features = [
             feature(name = "no_legacy_features", enabled = True),
             feature(
-                name = "xcode_env",
+                name = "apple_env",
                 enabled = True,
                 env_sets = [env_set(
                     actions = _ACTIONS,

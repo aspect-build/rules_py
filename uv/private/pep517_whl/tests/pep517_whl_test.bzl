@@ -9,7 +9,7 @@ load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("//uv/private:source_built_wheel.bzl", "SourceBuiltWheelInfo")
 load("//uv/private/pep517_whl:cc_layer.bzl", "CC_LAYER_ATTRS", "cc_layer_test_util", "extract_cc_layer")
 load("//uv/private/pep517_whl:pep517_native_whl.bzl", "cross_detection_test_util", "cross_identity_test_util")
-load(":env_cc_toolchain.bzl", "ENV_CC_TOOLCHAIN_ENV", "ENV_CC_TOOLCHAIN_EXECUTION_REQUIREMENT")
+load(":env_cc_toolchain.bzl", "ENV_CC_TOOLCHAIN_ENV", "ENV_CC_TOOLCHAIN_EXECUTION_REQUIREMENTS")
 
 _ACTION_ENV = "//command_line_option:action_env"
 _HOST_ENV = [
@@ -460,7 +460,7 @@ def _cc_layer_execution_requirements_test_impl(ctx):
     env = analysistest.begin(ctx)
     probe = analysistest.target_under_test(env)[_CcLayerProbeInfo]
     asserts.equals(env, ENV_CC_TOOLCHAIN_ENV, probe.action_env)
-    asserts.equals(env, {ENV_CC_TOOLCHAIN_EXECUTION_REQUIREMENT: ""}, probe.execution_requirements)
+    asserts.equals(env, {requirement: "" for requirement in ENV_CC_TOOLCHAIN_EXECUTION_REQUIREMENTS}, probe.execution_requirements)
     return analysistest.end(env)
 
 cc_layer_execution_requirements_test = analysistest.make(
