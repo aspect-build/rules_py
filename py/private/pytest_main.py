@@ -63,11 +63,12 @@ def main() -> int:
     # The default flags are only applied when the caller passes no pytest
     # flags of its own (neither baked `pytest_args` nor command line args), so
     # that a call site can fully override them, e.g. to drop `--verbose` or to
-    # keep the "cacheprovider" plugin for `--lf`/`--ff` (#469).
+    # keep the "cacheprovider" plugin for `--lf`/`--ff` (#469). Positional
+    # args (test paths, node ids) are not flags and keep the defaults.
     # This list will be replaced if the user provides args to bake in
     user_args: list[str] = []
     cli_args = sys.argv[1:]
-    if not user_args and not cli_args:
+    if not any(arg.startswith("-") for arg in user_args + cli_args):
         args.extend([
             "--verbose",
             # Avoid loading of the plugin "cacheprovider".

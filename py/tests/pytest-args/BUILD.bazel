@@ -9,11 +9,26 @@ py_pytest_test(
     deps = ["@pypi//pytest"],
 )
 
-# Flags baked in with `pytest_args` replace the defaults.
+# A positional arg (here the test's own path, which pytest dedups) is not a
+# flag, so the defaults still apply.
+py_pytest_test(
+    name = "positional_args_test",
+    srcs = ["default_args_test.py"],
+    args = ["py/tests/pytest-args/default_args_test.py"],
+    deps = ["@pypi//pytest"],
+)
+
+# Flags baked in with `pytest_args` replace the defaults. The cacheprovider is
+# on again, so its cache dir is pointed at the test's own tmpdir (pytest
+# expands the variable) rather than left in the runfiles tree.
 py_pytest_test(
     name = "baked_args_test",
     srcs = ["override_args_test.py"],
-    pytest_args = ["-q"],
+    pytest_args = [
+        "-q",
+        "-o",
+        "cache_dir=$TEST_TMPDIR/pytest_cache",
+    ],
     deps = ["@pypi//pytest"],
 )
 
@@ -22,6 +37,10 @@ py_pytest_test(
 py_pytest_test(
     name = "cli_args_test",
     srcs = ["override_args_test.py"],
-    args = ["-q"],
+    args = [
+        "-q",
+        "-o",
+        "cache_dir=$$TEST_TMPDIR/pytest_cache",
+    ],
     deps = ["@pypi//pytest"],
 )
