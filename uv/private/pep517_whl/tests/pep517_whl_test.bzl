@@ -415,15 +415,15 @@ def _msvc_toolchain_config_impl(ctx):
         abi_version = "local",
         abi_libc_version = "local",
         cxx_builtin_include_directories = [],
-        features = [
-            env_feature("stub_path", ACTION_NAMES.c_compile, "PATH", "msvc_stub\\bin;msvc_stub\\tools"),
+        features = [env_feature("stub_path", ACTION_NAMES.c_compile, "PATH", "msvc_stub\\bin;msvc_stub\\tools")] + ([
             env_feature("stub_include", ACTION_NAMES.c_compile, "INCLUDE", "msvc_stub\\include;msvc_stub\\sdk\\include"),
             env_feature("stub_lib", ACTION_NAMES.cpp_link_dynamic_library, "LIB", "msvc_stub\\lib;msvc_stub\\sdk\\lib"),
-        ],
+        ] if ctx.attr.include_and_lib else []),
     )
 
 msvc_toolchain_config = rule(
     implementation = _msvc_toolchain_config_impl,
+    attrs = {"include_and_lib": attr.bool(default = True, doc = "Whether the toolchain sets INCLUDE and LIB.")},
     provides = [CcToolchainConfigInfo],
 )
 
@@ -440,6 +440,7 @@ def _msvc_runs_cl_test_impl(ctx):
         action = actions[0]
         asserts.true(env, "--msvc" in action.argv, "missing --msvc: %s" % action.argv)
         asserts.false(env, "--cross" in action.argv, "native build ran in cross mode")
+        asserts.false(env, "--toolchain-flags" in action.argv, "cl.exe got GNU-style toolchain flags")
         for name in ["CC", "CXX", "AR", "LD", "STRIP", "CFLAGS", "LDSHAREDFLAGS"]:
             asserts.false(env, name in action.env, name + " is set for cl.exe")
         for name in ["PATH", "INCLUDE", "LIB"]:
@@ -474,6 +475,52 @@ _MSVC_SETTINGS = {
 pep517_native_whl_msvc_test = analysistest.make(
     _msvc_runs_cl_test_impl,
     config_settings = _MSVC_SETTINGS | {"//command_line_option:extra_execution_platforms": _MSVC_WINDOWS_X64},
+)
+
+def _msvc_path_lists_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    actions = [a for a in analysistest.target_actions(env) if a.mnemonic == "PySdistNativeBuild"]
+    asserts.equals(env, 1, len(actions), "expected one PySdistNativeBuild action")
+    if actions:
+        action = actions[0]
+        for name in ["PATH", "INCLUDE", "LIB"]:
+            entries = _msvc_entries(action, name)
+            asserts.false(env, "" in entries, "%s has an empty entry: %s" % (name, action.env.get(name)))
+            expected = ctx.attr.expect_first.get(name)
+            if expected:
+                asserts.equals(env, expected, entries[0], name + " must start with the package's entry")
+                asserts.true(env, any(["msvc_stub\\" in e for e in entries]), name + " lost the toolchain entries")
+        for name, suffix in [("INCLUDE", "\\include"), ("LIB", "\\libs")]:
+            entries = _msvc_entries(action, name)
+            asserts.true(env, entries[-1].endswith(suffix), "%s lacks the interpreter dir: %s" % (name, action.env.get(name)))
+            if ctx.attr.expect_interpreter_only:
+                asserts.equals(env, 1, len(entries), "%s must hold only the interpreter dir: %s" % (name, action.env.get(name)))
+    return analysistest.end(env)
+
+_MSVC_PATH_LISTS_ATTRS = {
+    "expect_first": attr.string_dict(doc = "First entry each of PATH, INCLUDE and LIB must have."),
+    "expect_interpreter_only": attr.bool(doc = "INCLUDE and LIB hold only the interpreter's directory."),
+}
+
+_MSVC_NATIVE = {"//command_line_option:extra_execution_platforms": _MSVC_WINDOWS_X64}
+
+pep517_native_whl_msvc_path_lists_test = analysistest.make(
+    _msvc_path_lists_test_impl,
+    attrs = _MSVC_PATH_LISTS_ATTRS,
+    config_settings = _MSVC_SETTINGS | _MSVC_NATIVE,
+)
+
+# The same, with a toolchain that sets PATH but neither INCLUDE nor LIB.
+pep517_native_whl_msvc_bare_path_lists_test = analysistest.make(
+    _msvc_path_lists_test_impl,
+    attrs = _MSVC_PATH_LISTS_ATTRS,
+    config_settings = _MSVC_SETTINGS | _MSVC_NATIVE | {
+        "//command_line_option:extra_toolchains": [
+            Label("//uv/private/pep517_whl/tests:msvc_bare_cc_toolchain"),
+            Label("//uv/private/pep517_whl/tests:msvc_python_toolchain"),
+            Label("//uv/private/pep517_whl/tests:msvc_native_build_toolchain"),
+        ],
+    },
 )
 
 # With only the Linux executor the same target is a cross build, which MSVC

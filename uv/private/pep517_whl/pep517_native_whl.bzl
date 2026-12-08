@@ -208,6 +208,10 @@ def _windows_python_artifacts(runtime):
         lib_dir = lib_files[0].dirname if lib_files else None,
     )
 
+def _windows_path_list(*values):
+    """Join `;` separated Windows path lists, dropping empty entries."""
+    return ";".join([entry for value in values for entry in value.split(";") if entry])
+
 def _derive_python_host_platform(target_os, target_cpu):
     """Derive _PYTHON_HOST_PLATFORM from target platform constraints.
 
@@ -340,14 +344,14 @@ def _pep517_native_whl(ctx):
         env[_INFER_CXX_COMPANION] = "1"
 
     cross_args = []
+
     # A hermetic C++ toolchain reaches its libc headers, crt objects and
     # runtime only through its action flags, so native builds need them too.
     # Native builds keep the backend's self-discovery when `env` replaces the
     # toolchain's compiler (its flags may not suit another driver) or the
     # provider has no feature configuration to derive flags from. cl.exe
-    # takes no GNU-style flags: MSVC builds get PATH, INCLUDE and LIB instead.
+    # takes no GNU-style flags: the MSVC branch below runs instead.
     native_toolchain_flags = (
-        not msvc and
         hasattr(cc_toolchain, "ar_executable") and
         "CC" not in ctx.attr.env and
         "CXX" not in ctx.attr.env
@@ -362,9 +366,19 @@ def _pep517_native_whl(ctx):
         if not artifacts.include_dir or not artifacts.lib_dir:
             fail("{}: the target interpreter has no include/pyconfig.h and libs/python3*.lib to build against".format(ctx.label))
         extra_inputs.append(depset(artifacts.include_files + artifacts.lib_files))
-        env["PATH"] = msvc_layer.path
-        env["INCLUDE"] = ";".join([msvc_layer.include, _EXECROOT_MARKER + "\\" + artifacts.include_dir.replace("/", "\\")])
-        env["LIB"] = ";".join([msvc_layer.lib, _EXECROOT_MARKER + "\\" + artifacts.lib_dir.replace("/", "\\")])
+
+        interpreter_include = _EXECROOT_MARKER + "\\" + artifacts.include_dir.replace("/", "\\")
+        interpreter_lib = _EXECROOT_MARKER + "\\" + artifacts.lib_dir.replace("/", "\\")
+
+        # An explicit `env` entry comes first, so the package can shadow the
+        # toolchain's directories without dropping them.
+        for key, entries in (
+            ("PATH", [msvc_layer.path]),
+            ("INCLUDE", [msvc_layer.include, interpreter_include]),
+            ("LIB", [msvc_layer.lib, interpreter_lib]),
+        ):
+            package_entries = env[key] if key in ctx.attr.env else ""
+            env[key] = _windows_path_list(package_entries, *entries)
         cross_args = ["--msvc"]
     elif cross or native_toolchain_flags:
         cc_layer = extract_cc_layer(ctx, cc_toolchain)

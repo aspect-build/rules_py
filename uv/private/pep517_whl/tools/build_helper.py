@@ -659,16 +659,6 @@ def _compiler_env(
         _add_cargo_and_ant(env, tmpdir)
         return env
 
-    if msvc:
-        # setuptools finds cl.exe through PATH, INCLUDE and LIB from the
-        # toolchain, and only when it is told no Visual Studio is needed.
-        for key in ("CC", "CXX", "CPP", "AR", "LDSHARED", "LDCXXSHARED"):
-            env.pop(key, None)
-        env["DISTUTILS_USE_SDK"] = "1"
-        env["MSSdk"] = "1"
-        _add_cargo_and_ant(env, tmpdir)
-        return env
-
     cc_path = _resolve_compiler_path(env, "CC", "cc")
     cxx_path = _resolve_compiler_path(env, "CXX", "c++")
     if env.pop("RULES_PY_INFER_CXX_COMPANION", None) == "1":

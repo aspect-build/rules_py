@@ -37,7 +37,9 @@ load(
     "pep517_native_whl_cross_mode_test",
     "pep517_native_whl_derived_env_test",
     "pep517_native_whl_execroot_collision_test",
+    "pep517_native_whl_msvc_bare_path_lists_test",
     "pep517_native_whl_msvc_linux_exec_test",
+    "pep517_native_whl_msvc_path_lists_test",
     "pep517_native_whl_msvc_test",
     "pep517_native_whl_toolchain_env_test",
     "pep517_native_whl_toolchain_flags_test",
@@ -610,5 +612,62 @@ pep517_native_whl_msvc_test(
 
 pep517_native_whl_msvc_linux_exec_test(
     name = "msvc_linux_exec_test",
+    target_under_test = ":__msvc_fixture",
+)
+
+pep517_native_whl(
+    name = "__msvc_env_fixture",
+    src = ":__stub_sdist",
+    env = {
+        "INCLUDE": "C:\\pkg\\include",
+        "LIB": "C:\\pkg\\lib",
+        "PATH": "C:\\pkg\\bin",
+    },
+    tags = ["manual"],
+    tool = ":__stub_tool",
+    version = "0.0.1",
+)
+
+pep517_native_whl_msvc_path_lists_test(
+    name = "msvc_explicit_env_test",
+    expect_first = {
+        "INCLUDE": "C:\\pkg\\include",
+        "LIB": "C:\\pkg\\lib",
+        "PATH": "C:\\pkg\\bin",
+    },
+    target_under_test = ":__msvc_env_fixture",
+)
+
+msvc_toolchain_config(
+    name = "__msvc_bare_toolchain_config",
+    testonly = False,
+    include_and_lib = False,
+)
+
+cc_toolchain(
+    name = "__msvc_bare_cc_toolchain",
+    testonly = False,
+    all_files = ":__msvc_empty",
+    compiler_files = ":__msvc_empty",
+    dwp_files = ":__msvc_empty",
+    linker_files = ":__msvc_empty",
+    objcopy_files = ":__msvc_empty",
+    strip_files = ":__msvc_empty",
+    toolchain_config = ":__msvc_bare_toolchain_config",
+)
+
+toolchain(
+    name = "msvc_bare_cc_toolchain",
+    target_compatible_with = [
+        "@platforms//os:windows",
+        "@platforms//cpu:x86_64",
+    ],
+    toolchain = ":__msvc_bare_cc_toolchain",
+    toolchain_type = "@bazel_tools//tools/cpp:toolchain_type",
+)
+
+pep517_native_whl_msvc_bare_path_lists_test(
+    name = "msvc_bare_toolchain_test",
+    expect_interpreter_only = True,
     target_under_test = ":__msvc_fixture",
 )
