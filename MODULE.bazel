@@ -26,17 +26,7 @@ tools = use_extension("//py:extensions.bzl", "py_tools")
 tools.rules_py_tools()
 use_repo(tools, "rules_py_tools")
 use_repo(tools, "rules_py_pex_2_104_1")
-use_repo(
-    tools,
-    "rules_py_scie_jump_linux_aarch64",
-    "rules_py_scie_jump_linux_x86_64",
-    "rules_py_scie_jump_macos_aarch64",
-    "rules_py_scie_jump_macos_x86_64",
-    "rules_py_science_linux_aarch64",
-    "rules_py_science_linux_x86_64",
-    "rules_py_science_macos_aarch64",
-    "rules_py_science_macos_x86_64",
-)
+use_repo(tools, "rules_py_scie_tools")
 
 register_toolchains(
     "@rules_py_tools//:all",
@@ -84,6 +74,7 @@ use_repo(
     # Individual platform repos — must be visible so the uv extension can
     # reference the host interpreter for sdist configure tooling.
     "python_3_13_aarch64_apple_darwin",
+    "python_3_13_aarch64_pc_windows_msvc",
     "python_3_13_aarch64_unknown_linux_gnu",
     "python_3_13_aarch64_unknown_linux_musl",
     "python_3_13_i686_pc_windows_msvc",
