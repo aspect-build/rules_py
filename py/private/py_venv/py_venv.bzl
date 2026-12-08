@@ -27,6 +27,7 @@ layout details.
 
 load("@bazel_lib//lib:expand_make_vars.bzl", "expand_locations", "expand_variables")
 load("@bazel_lib//lib:paths.bzl", "BASH_RLOCATION_FUNCTION", "to_rlocation_path")
+load("//py/private:lazy_graph.bzl", "declare_lazy_node")
 load("//py/private:py_library.bzl", _py_library = "py_library_utils")
 load("//py/private:py_semantics.bzl", _py_semantics = "semantics")
 load("//py/private:pyc.bzl", "PYC_ATTRS", "PYC_OUTPUT_GROUP", "PycInfo", "compile_pyc")
@@ -486,6 +487,10 @@ def py_binary_with_venv(py_rule, name, main, srcs = [], pyi_srcs = [], deps = []
             testonly = testonly,
             visibility = visibility,
         )
+
+    # `deps` may name a binary or test, so it summarizes the lazy graph of
+    # its own deps the way a library does.
+    declare_lazy_node(name, deps, visibility = visibility, testonly = testonly)
 
     py_rule(
         name = name,
