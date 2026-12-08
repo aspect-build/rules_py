@@ -130,9 +130,9 @@ def _assemble_venv_target(ctx, executable, console_scripts):
 def _venv_providers(ctx, venv, venv_only, executable = None, include_sources = False):
     """Providers emitted by both the executable and lib variants."""
     runfiles = venv.runtime_runfiles.merge(ctx.runfiles(files = venv_only))
+    pyc = compile_pyc(ctx, ctx.files.srcs, ctx.attr.deps + _py_library.resolve_virtuals(ctx).targets)
     if include_sources:
         runfiles = runfiles.merge(ctx.runfiles(transitive_files = venv.transitive_sources))
-    pyc = compile_pyc(ctx, ctx.files.srcs, ctx.attr.deps + _py_library.resolve_virtuals(ctx).targets)
     return [
         DefaultInfo(
             files = depset([executable]) if executable != None else None,
@@ -143,8 +143,8 @@ def _venv_providers(ctx, venv, venv_only, executable = None, include_sources = F
         venv,
         # The bytecode of the venv's first-party sources and deps; built only
         # when requested, e.g. by a `precompile = "pycache"` consumer.
-        OutputGroupInfo(**{PYC_OUTPUT_GROUP: pyc}),
-        PycInfo(transitive = pyc),
+        OutputGroupInfo(**{PYC_OUTPUT_GROUP: pyc.all}),
+        PycInfo(transitive = pyc.all, own = pyc.own, precompile = None, tag = pyc.tag, runfiles_bytecode = None),
         # `bazel coverage` finds this by walking the consumer's `venv` attr.
         coverage_common.instrumented_files_info(
             ctx,

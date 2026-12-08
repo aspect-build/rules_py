@@ -450,6 +450,11 @@ or pin a tier to a specific rule via the `py_layer_tier` attr below.
   5. Ungrouped pip packages → one squashed rule-created tar.
   6. Remaining first-party Python source files → the "default" layer.
 
+Binaries built with `precompile = "pycache"` (or `--@rules_py//py:precompile=pycache`)
+ship each first-party source's `__pycache__/` bytecode in the same layer as the
+source: a first-party group's layer or the "default" layer. All binaries of one
+`py_image_layer` must share a precompile mode.
+
 
 **PARAMETERS**
 
