@@ -40,7 +40,14 @@ def main() -> int:
     target_name = os.environ.get("BAZEL_TARGET_NAME", "")
     target = os.environ.get("BAZEL_TARGET", "")
     if target:
-        package = target.split(":")[0].lstrip("/")
+        # BAZEL_TARGET is "//pkg:name" in the main repository and
+        # "<canonical repo>//pkg:name" elsewhere. CWD is the main repository's
+        # runfiles directory, so another repository's package lives at
+        # ../<canonical repo>/<pkg>.
+        repo, _, label = target.partition("//")
+        package = label.split(":")[0]
+        if repo:
+            package = os.path.join("..", repo.lstrip("@"), package)
         paths_file = os.path.join(package, target_name + ".pytest_paths")
         if os.path.isfile(paths_file):
             with open(paths_file) as f:
@@ -63,6 +70,11 @@ def main() -> int:
         # Avoid loading of the plugin "cacheprovider".
         "-p",
         "no:cacheprovider",
+        # Root pytest in the runfiles tree. Otherwise a config file found above
+        # it (e.g. a symlinked repo-root pyproject.toml) can pull the rootdir up
+        # to the execroot, where pytest walks into local-spawn-runner.* temp
+        # files and fails with FileNotFoundError on Windows.
+        f"--rootdir={runfiles_root}",
     ]
 
     # Ignore the legacy external/ symlink tree that Bazel may create
