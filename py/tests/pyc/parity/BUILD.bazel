@@ -1,0 +1,104 @@
+load("//py:defs.bzl", "py_binary", "py_image_layer", "py_library", "py_test")
+load("//py/tests/pyc/binary:defs.bzl", "runfiles_manifest")
+
+package(default_testonly = True)
+
+# A binary that reaches first-party code through every edge the image aspect
+# walks: deps, a library's data, its own data, an alias and a resolved
+# virtual dependency. Its image must ship exactly the bytecode its runfiles do.
+py_library(
+    name = "lib",
+    srcs = ["lib.py"],
+    data = [":libdata"],
+    imports = ["."],
+)
+
+py_library(
+    name = "libdata",
+    srcs = ["libdata.py"],
+    imports = ["."],
+)
+
+py_library(
+    name = "bindata",
+    srcs = ["bindata.py"],
+    imports = ["."],
+)
+
+py_library(
+    name = "aliased_impl",
+    srcs = ["aliased.py"],
+    imports = ["."],
+)
+
+alias(
+    name = "aliased",
+    actual = ":aliased_impl",
+)
+
+py_library(
+    name = "virtual_user",
+    virtual_deps = ["resolvedp"],
+)
+
+py_library(
+    name = "resolvedp_impl",
+    srcs = ["resolvedp.py"],
+    imports = ["."],
+)
+
+[
+    py_binary(
+        name = name,
+        srcs = ["main.py"],
+        data = [":bindata"],
+        main = "main.py",
+        precompile = "pycache",
+        python_version = version,
+        resolutions = {"resolvedp": ":resolvedp_impl"},
+        tags = ["manual"],
+        deps = [
+            ":aliased",
+            ":lib",
+            ":virtual_user",
+        ],
+    )
+    for name, version in [
+        ("app", None),
+        ("app_312", "3.12"),
+    ]
+]
+
+[
+    runfiles_manifest(
+        name = name + "_runfiles",
+        binary = ":" + name,
+        precompile_flag = "off",
+    )
+    for name in [
+        "app",
+        "app_312",
+    ]
+]
+
+py_image_layer(
+    name = "app_layers",
+    binaries = [":app"],
+    tags = ["manual"],
+)
+
+py_test(
+    name = "parity_test",
+    srcs = ["parity_test.py"],
+    args = [
+        "$(rootpath :app_runfiles)",
+        "$(rootpath :app_312_runfiles)",
+        "$(rootpaths :app_layers)",
+    ],
+    data = [
+        ":app_312_runfiles",
+        ":app_layers",
+        ":app_runfiles",
+    ],
+    main = "parity_test.py",
+)

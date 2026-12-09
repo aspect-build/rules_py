@@ -1,0 +1,57 @@
+load("@bazel_lib//lib:diff_test.bzl", "diff_test")
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
+load("//py:defs.bzl", "py_library", "py_test")
+load("//py/tests/pyi-deps:pyi_deps_test.bzl", "type_check_only_test")
+
+package(default_testonly = True)
+
+# This workspace runs without --experimental_dormant_deps, so lazy_deps fall
+# back to deps. The flag's behaviour is covered by e2e/lazy-deps.
+py_library(
+    name = "b",
+    srcs = ["b.py"],
+    imports = ["."],
+)
+
+py_library(
+    name = "a",
+    srcs = ["a.py"],
+    imports = ["."],
+    lazy_deps = [":b"],
+)
+
+type_check_only_test(
+    name = "fallback_test",
+    runtime = [
+        "lazy-deps/a.py",
+        "lazy-deps/b.py",
+    ],
+    target_under_test = ":a",
+    type_check_only = [],
+)
+
+py_test(
+    name = "runtime_test",
+    srcs = ["main.py"],
+    main = "main.py",
+    deps = [":a"],
+)
+
+# No `.lazy` node without the flag.
+genquery(
+    name = "lazy_nodes",
+    expression = "attr(name, '\\.lazy$', siblings(//py/tests/lazy-deps:a))",
+    scope = [":a"],
+)
+
+write_file(
+    name = "no_lazy_nodes",
+    out = "no_lazy_nodes.txt",
+    content = [""],
+)
+
+diff_test(
+    name = "no_lazy_node_test",
+    file1 = ":lazy_nodes",
+    file2 = ":no_lazy_nodes",
+)
