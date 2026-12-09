@@ -494,19 +494,22 @@ A Python library: sources, their deps, and the imports they leave out of the bui
 `lazy_deps` name imports Python resolves later, inside function bodies,
 which may form cycles.
 
-With `--experimental_dormant_deps`, they become dormant dependencies of a
-sibling `<name>.lazy` node (tagged `manual`), which records them without an
-edge and summarizes those reachable through `deps`. Without the flag,
-`lazy_deps` join `deps`, so a build behaves as if they had been listed
-there: an acyclic one works, a cyclic one fails as it always has.
+With `--experimental_dormant_deps` and `--@rules_py//py:enable_lazy_deps`,
+they become dormant dependencies of a sibling `<name>.lazy` node (tagged
+`manual`), which records them without an edge and summarizes those
+reachable through `deps`. Without both flags, `lazy_deps` join `deps`, so a
+build behaves as if they had been listed there: an acyclic one works, a
+cyclic one fails as it always has.
 
 A `py_binary`, `py_test` or `py_venv` that depends on the library
 materializes the `lazy_deps` its `deps` reach: they join its runfiles,
 `sys.path` and venv like any other dependency, so a deferred import
-resolves hermetically. Since
-materialization follows one lazy edge, an executable fails analysis when a
-library it reaches lists a lazy dependency that nothing else in its closure
-brings, and names what to add.
+resolves hermetically. Since materialization follows one lazy edge, an
+executable fails analysis when a library its lazy graph reaches lists a
+lazy dependency that nothing else in its closure brings, and names what to
+add. The graph reaches the deps of the executable's repository that are
+not behind a `select()`; the `lazy_deps` of any other library are not
+materialized, and its deferred imports fail at run time.
 
 The node of a library points at `<dep>.lazy` for each dep of the same
 repository. Deps of other repositories (wheels, `rules_python` targets,

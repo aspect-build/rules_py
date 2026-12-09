@@ -4,6 +4,7 @@ bazel_dep(name = "rules_py")
 bazel_dep(name = "bazel_skylib", version = "1.4.2")
 bazel_dep(name = "rules_python", version = "1.9.0")
 bazel_dep(name = "other_repo")
+bazel_dep(name = "other_lazy")
 
 local_path_override(
     module_name = "rules_py",
@@ -14,6 +15,12 @@ local_path_override(
 local_path_override(
     module_name = "other_repo",
     path = "other",
+)
+
+# A rules_py module whose public library has private lazy_deps.
+local_path_override(
+    module_name = "other_lazy",
+    path = "other_lazy",
 )
 
 # rules_python's toolchain serves its own py_library; rules_py's hub, registered

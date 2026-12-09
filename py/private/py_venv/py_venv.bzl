@@ -27,7 +27,7 @@ layout details.
 
 load("@bazel_lib//lib:expand_make_vars.bzl", "expand_locations", "expand_variables")
 load("@bazel_lib//lib:paths.bzl", "BASH_RLOCATION_FUNCTION", "to_rlocation_path")
-load("//py/private:lazy_graph.bzl", "HAS_DORMANT_DEPS", "LAZY_EXECUTABLE_ATTRS", "PyLazyClosureInfo", "check_lazy_closure", "declare_lazy_node", "is_select", "lazy_closure_info", "lazy_deps_of", "lazy_graph_of")
+load("//py/private:lazy_graph.bzl", "HAS_DORMANT_DEPS", "LAZY_EXECUTABLE_ATTRS", "PyLazyClosureInfo", "check_lazy_closure", "declare_lazy_node", "lazy_closure_info", "lazy_deps_of", "lazy_executable_kwargs")
 load("//py/private:py_library.bzl", _py_library = "py_library_utils")
 load("//py/private:py_semantics.bzl", _py_semantics = "semantics")
 load("//py/private:pyc.bzl", "PYC_ATTRS", "PYC_OUTPUT_GROUP", "PycInfo", "compile_pyc")
@@ -137,7 +137,7 @@ def _venv_providers(ctx, venv, venv_only, executable = None, include_sources = F
 
     # A binary or test may be a dep of another target, whose closure check
     # must see what this venv carries: its deps and what it materialized.
-    closure = [lazy_closure_info(ctx.label, [], ctx.attr.deps + lazy_deps_of(ctx))] if HAS_DORMANT_DEPS else []
+    closure = [lazy_closure_info(ctx, [], ctx.attr.deps + lazy_deps_of(ctx))] if HAS_DORMANT_DEPS else []
     return closure + [
         DefaultInfo(
             files = depset([executable]) if executable != None else None,
@@ -370,12 +370,14 @@ def _wrap_with_debug(rule):
             Label(":debug_venv_setting"): True,
             "//conditions:default": False,
         })
-        if "lazy_graph" not in kwargs:
-            lazy_graph = lazy_graph_of(kwargs["name"], kwargs.get("deps"))
-            if lazy_graph:
-                kwargs["lazy_graph"] = lazy_graph
-            if HAS_DORMANT_DEPS and is_select(kwargs.get("deps")):
-                kwargs["lazy_untraced"] = True
+        if "lazy_graph" not in kwargs and "lazy_untraced" not in kwargs:
+            kwargs.update(lazy_executable_kwargs(
+                kwargs["name"],
+                kwargs.get("deps"),
+                visibility = kwargs.get("visibility"),
+                testonly = kwargs.get("testonly"),
+                declare_node = True,
+            ))
         return rule(**kwargs)
 
     return helper
@@ -466,11 +468,7 @@ def py_binary_with_venv(py_rule, name, main, srcs = [], pyi_srcs = [], deps = []
     venv_kwargs["srcs"] = srcs
     venv_kwargs["pyi_srcs"] = pyi_srcs
     venv_kwargs["deps"] = deps
-    lazy_graph = lazy_graph_of(name, deps)
-    if lazy_graph:
-        venv_kwargs["lazy_graph"] = lazy_graph
-    if HAS_DORMANT_DEPS and is_select(deps):
-        venv_kwargs["lazy_untraced"] = True
+    venv_kwargs.update(lazy_executable_kwargs(name, deps, testonly = testonly))
     venv_kwargs["imports"] = imports
     venv_kwargs["data"] = data
 

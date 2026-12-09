@@ -53,6 +53,12 @@ _py_test_rule(
     main = "py_image_layer_validator_test.py",
 )
 
+config_setting(
+    name = "lazy_deps_enabled",
+    flag_values = {"//py:enable_lazy_deps": "true"},
+    visibility = ["//visibility:public"],
+)
+
 py_layer_tier(
     name = "default_layer_tier",
     visibility = ["//visibility:public"],
@@ -222,6 +228,7 @@ bzl_library(
 bzl_library(
     name = "lazy_graph",
     srcs = ["lazy_graph.bzl"],
+    deps = ["@bazel_skylib//rules:common_settings"],
 )
 
 bzl_library(
