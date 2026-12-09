@@ -2,7 +2,6 @@
 
 load("@rules_python//python:features.bzl", rules_python_features = "features")
 load(":exclude_feature.bzl", "INTERPRETER_FEATURES")
-load(":resolve.bzl", "host_platform_triple")
 
 _PYTHON_VERSION_FLAG = "@rules_py//py/private/interpreter:python_version"
 _RPY_VERSION_FLAG = "@rules_python//python/config_settings:python_version"
@@ -74,18 +73,8 @@ def _python_interpreter_impl(rctx):
     if "linux" in platform:
         rctx.delete("share/terminfo")
 
-    # Every Python process imports the standard library, and bytecode written
-    # at runtime never persists in a sandbox or on a remote executor, so
-    # without precompiled bytecode every action compiles the standard library
-    # from source. Only a host that can run this interpreter can compile it.
-    precompiled = host_platform_triple(rctx) == platform
-    if precompiled:
-        stdlib = "Lib" if is_windows else "lib/python{}.{}{}".format(major, minor, "t" if "t" in rctx.attr.abi_flags else "")
-        _precompile_stdlib(rctx, python_bin, stdlib)
-
     rctx.file("BUILD.bazel", content = _build_file_content(
         abi_flags = rctx.attr.abi_flags,
-        precompiled = precompiled,
         symlinks = {} if is_windows else _find_symlinks(rctx.path(".")),
         sys_platform = sys_platform,
         platform_machine = platform_machine,
@@ -103,60 +92,6 @@ def _python_interpreter_impl(rctx):
     ))
 
     return rctx.repo_metadata(reproducible = True)
-
-def _precompile_stdlib(rctx, python_bin, stdlib):
-    """Compiles the standard library to bytecode that is never rewritten."""
-    result = rctx.execute([
-        rctx.path(python_bin),
-        # Otherwise the interpreter writes timestamp-based bytecode for the
-        # modules compileall imports, and compileall keeps it.
-        "-B",
-        "-I",
-        "-m",
-        "compileall",
-        # The archives ship timestamp-based bytecode, which compileall would
-        # otherwise keep.
-        "-f",
-        "-q",
-        # Remote inputs do not keep file times, and the toolchain's files must
-        # not change at runtime. No -j: bytecode compiled by parallel workers
-        # depends on which worker compiled which file.
-        "--invalidation-mode",
-        "unchecked-hash",
-        # Some test files are deliberately invalid Python. The test suites'
-        # bytecode is left out of the toolchain's files to match.
-        "-x",
-        r"[/\\]tests?[/\\]",
-        stdlib,
-    ])
-    if result.return_code != 0:
-        fail("Precompiling the Python standard library failed:\n" + result.stdout + result.stderr)
-
-# Bytecode written after the fetch would change the toolchain's files, so only
-# the precompiled bytecode is kept: optimized bytecode and the test suites are
-# never precompiled.
-_PYCACHE_EXCLUDES = ["**/__pycache__/*.pyc*"]
-_PRECOMPILED_PYCACHE_EXCLUDES = [
-    "**/__pycache__/*.opt-*.pyc*",
-    "**/test/**/__pycache__/**",
-    "**/tests/**/__pycache__/**",
-]
-
-_PRECOMPILE_SETTING = "@rules_py//uv/private/pyc:is_precompile"
-
-def _files_glob(include, exclude, precompiled, allow_empty = False):
-    """A glob of interpreter files that keeps precompiled bytecode when the precompile flag is set."""
-    template = "glob({}, exclude = {{}}{})".format(repr(include), ", allow_empty = True" if allow_empty else "")
-    if not precompiled:
-        return template.format(repr(exclude + _PYCACHE_EXCLUDES))
-    return """select({{
-        "{setting}": {precompiled},
-        "//conditions:default": {plain},
-    }})""".format(
-        setting = _PRECOMPILE_SETTING,
-        precompiled = template.format(repr(exclude + _PRECOMPILED_PYCACHE_EXCLUDES)),
-        plain = template.format(repr(exclude + _PYCACHE_EXCLUDES)),
-    )
 
 def _platform_markers(platform):
     """py_cc_toolchain's (sys_platform, platform_machine, libc) for a PBS target triple.
@@ -230,22 +165,20 @@ def _find_symlinks(root):
                 pending.append((entry, rel + "/"))
     return links
 
-def _feature_filegroups(stdlib, is_windows, precompiled):
+def _feature_filegroups(stdlib, is_windows):
     """Generate per-feature filegroup targets and config_settings.
 
     Returns a tuple of (feature_targets_str, all_feature_exclude_patterns).
     The exclude patterns are used to carve out feature files from the core filegroup.
     """
-    if is_windows:
-        return "", []
-
     lines = []
     all_excludes = []
+    layout_include = "include_windows" if is_windows else "include_posix"
 
     for feature_name, feature_info in INTERPRETER_FEATURES.items():
         patterns = [
             p.format(stdlib = stdlib)
-            for p in feature_info["include"]
+            for p in feature_info["include"] + feature_info.get(layout_include, [])
         ]
         all_excludes.extend(patterns)
 
@@ -259,13 +192,13 @@ config_setting(
         lines.append("""\
 filegroup(
     name = "_feature_{feature}",
-    srcs = {srcs},
+    srcs = glob({patterns}, exclude = ["**/__pycache__/*.pyc*"], allow_empty = True),
 )
-""".format(feature = feature_name, srcs = _files_glob(patterns, [], precompiled, allow_empty = True)))
+""".format(feature = feature_name, patterns = repr(patterns)))
 
     return "\n".join(lines), all_excludes
 
-def _build_file_content(major, minor, micro, python_bin, is_macos, is_windows, abi_flags, releaselevel, serial, symlinks = {}, archive = "", sys_platform = "linux", platform_machine = "x86_64", libc = "", platform_attrs = True, precompiled = False):
+def _build_file_content(major, minor, micro, python_bin, is_macos, is_windows, abi_flags, releaselevel, serial, symlinks = {}, archive = "", sys_platform = "linux", platform_machine = "x86_64", libc = "", platform_attrs = True):
     """Generate the full BUILD.bazel content for an interpreter repo."""
 
     # Its own target, resolved through its own toolchain type only by
@@ -280,10 +213,13 @@ py_pbs_archive_toolchain(
 )
 """.format(archive = archive)
 
-    # A free-threaded build's standard library is lib/python3.14t, not
-    # lib/python3.14.
-    stdlib = "lib/python{}.{}{}".format(major, minor, "t" if "t" in abi_flags else "")
-    feature_targets, feature_excludes = _feature_filegroups(stdlib, is_windows, precompiled)
+    if is_windows:
+        stdlib = "Lib"
+    else:
+        # A free-threaded build's standard library is lib/python3.14t, not
+        # lib/python3.14.
+        stdlib = "lib/python{}.{}{}".format(major, minor, "t" if "t" in abi_flags else "")
+    feature_targets, feature_excludes = _feature_filegroups(stdlib, is_windows)
 
     include_dirs = ["include"]
     if not is_windows:
@@ -385,21 +321,24 @@ filegroup(
 
 """
         venv_dlls_attr = "    venv_dlls = [\":venv_dlls\"],\n"
-        core_include = ["**/*.py", "**/*.pyd", "**/*.dll", "**/*.exe", "include/**", "Lib/**", "libs/**"]
-        core_exclude = ["Lib/**/test/**", "Lib/**/tests/**"]
+        core_include = repr(["**/*.py", "**/*.pyd", "**/*.dll", "**/*.exe", "include/**", stdlib + "/**", "libs/**"])
+        core_exclude = repr([stdlib + "/**/test/**", stdlib + "/**/tests/**", "**/__pycache__/*.pyc*"] + feature_excludes)
     else:
-        core_include = ["bin/**", "lib/**"]
-        core_exclude = [
-            "lib/**/*.a",
-            stdlib + "/**/test/**",
-            stdlib + "/**/tests/**",
-        ] + feature_excludes
+        core_include = '["bin/**", "lib/**"]'
+        core_exclude = repr(
+            [
+                "lib/**/*.a",
+                stdlib + "/**/test/**",
+                stdlib + "/**/tests/**",
+                "**/__pycache__/*.pyc*",
+            ] +
+            feature_excludes,
+        )
 
     # Build the select() expressions for optional features
     feature_selects = ""
-    if not is_windows:
-        for feature_name in INTERPRETER_FEATURES.keys():
-            feature_selects += """\
+    for feature_name in INTERPRETER_FEATURES.keys():
+        feature_selects += """\
     + select({{
         ":_exclude_{feature}": [],
         "//conditions:default": [":_feature_{feature}"],
@@ -422,7 +361,10 @@ package(default_visibility = ["//visibility:public"])
 
 filegroup(
     name = "_core",
-    srcs = {core_srcs},
+    srcs = glob(
+        include = {core_include},
+        exclude = {core_exclude},
+    ),
 )
 
 filegroup(
@@ -486,7 +428,8 @@ py_cc_toolchain(
         serial = serial,
         feature_targets = feature_targets,
         feature_selects = feature_selects,
-        core_srcs = _files_glob(core_include, core_exclude, precompiled),
+        core_include = core_include,
+        core_exclude = core_exclude,
         venv_dlls_target = venv_dlls_target,
         venv_dlls_attr = venv_dlls_attr,
         symlinks = repr(dict(sorted(symlinks.items()))),
