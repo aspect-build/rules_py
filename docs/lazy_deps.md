@@ -28,16 +28,20 @@ or `py_test` over the library, not against the library alone.
 ## Requirements
 
 This builds on Bazel's dormant dependencies, available in Bazel 8 and 9 behind
-an experimental flag:
+an experimental flag, and is opt-in with a flag of rules_py:
 
 ```
 common --experimental_dormant_deps
+common --@rules_py//py:enable_lazy_deps
 ```
 
-The flag and its API are experimental and may change. Without it, nothing is
-dormant: `lazy_deps` join `deps` and `type_deps` join `pyi_deps`, so a graph
-without cycles behaves exactly as before and a cyclic one fails as it always
-did. Users who never set the flag see no new targets.
+Bazel's flag and its API are experimental and may change. Without both flags,
+nothing is dormant: `lazy_deps` join `deps` and `type_deps` join `pyi_deps`,
+so a graph without cycles behaves exactly as before and a cyclic one fails as
+it always did. With `--experimental_dormant_deps` alone, libraries declare
+their nodes but no executable reads them, so no target needs a `.lazy` node
+next to it. Users who never set `--experimental_dormant_deps` see no new
+targets.
 
 ## Usage
 
@@ -97,12 +101,12 @@ Labels in the message are printed in canonical form (`@@//pkg:name`).
 
 ## How it works
 
-With the flag, the `py_library` macro also declares `<name>.lazy`, a node that
+With `--experimental_dormant_deps`, the `py_library` macro also declares `<name>.lazy`, a node that
 holds `lazy_deps` and `type_deps` as dormant dependencies and points at the
 `.lazy` nodes of the library's `deps`, so each node summarizes everything
 reachable through top-level imports. The node is tagged `manual` and builds
-nothing. Executables read the nodes of their `deps` and materialize the
-libraries they name.
+nothing. With `--@rules_py//py:enable_lazy_deps`, executables read the nodes
+of their `deps` and materialize the libraries they name.
 
 A node can only point at other nodes, never at a real library, so it finds the
 node of a dependency by name: `<dep>.lazy`.
@@ -114,7 +118,8 @@ node of a dependency by name: `<dep>.lazy`.
   other modules) are skipped.
 - A dependency of the same package that is already declared without a node
   (a `genrule`, a proto or rules_python target) is skipped too.
-- Any other dependency in your repository, such as an `alias` or a
+- With `--@rules_py//py:enable_lazy_deps`, any other dependency in your
+  repository, such as an `alias` or a
   rules_python or proto target of another package, or one declared further
   down the same file, needs a node next to it. Declare one as an alias,
   either to the node of what it wraps or to the empty node:
@@ -131,11 +136,11 @@ node of a dependency by name: `<dep>.lazy`.
 
 - `deps` given as a `select()` contribute no node: the attribute that holds the
   nodes cannot be configurable. Executables with a `select()` in `deps`
-  materialize nothing through it. When the closure check fails, its error
-  names every target whose `select()` the lazy graph could not follow
-  (`PyLazyGraphInfo.untraced_selects`).
-- Libraries from other repositories do not propagate their own `lazy_deps`;
-  the closure check reports what they would have needed.
+  materialize nothing through it, and the closure check does not look behind
+  it either: what the libraries there import lazily fails at run time.
+- Libraries from other repositories do not propagate their own `lazy_deps`,
+  and the closure check skips them for the same reason: their deferred imports
+  fail at run time.
 - Materialization is one edge deep, hence the closure requirement above.
 - `type_deps` are not closure-checked: a gap only hides types and never breaks
   a run.

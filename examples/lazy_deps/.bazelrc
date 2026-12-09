@@ -3,5 +3,7 @@ try-import %workspace%/../../.aspect/bazelrc
 import %workspace%/../../bazel/workspace.bazelrc
 
 # lazy_deps and type_deps stay out of the build graph only with dormant
-# dependencies; without the flag they join deps and the cycle below fails.
+# dependencies and rules_py's opt-in; without both they join deps and the
+# cycle below fails.
 common --experimental_dormant_deps
+common --@rules_py//py:enable_lazy_deps

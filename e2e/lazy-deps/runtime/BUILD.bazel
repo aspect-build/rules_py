@@ -8,7 +8,9 @@ py_library(
 )
 
 # a and b import each other inside functions, and b imports c the same way:
-# lazy_deps hold that closure, flattened.
+# lazy_deps hold that closure, flattened, only because materialization follows
+# one lazy edge (https://github.com/bazelbuild/bazel/issues/33229). Once a
+# materializer can read what another one materialized, a can drop :c.
 py_library(
     name = "a",
     srcs = ["a.py"],
@@ -76,24 +78,27 @@ analysis_failure_test(
     target_under_test = ":_shallow_bin.venv",
 )
 
+# a behind a select(): the lazy graph cannot follow it, so a's lazy_deps are
+# neither materialized nor required, and the deferred imports fail at run time.
 py_library(
     name = "shallow_selected",
-    lazy_deps = [":b"],
-    deps = select({"//conditions:default": [":init"]}),
+    deps = select({"//conditions:default": [":a"]}),
 )
 
 py_test(
-    name = "shallow_selected_bin",
-    srcs = ["runtime_test.py"],
-    main = "runtime_test.py",
-    tags = ["manual"],
+    name = "untraced_select_test",
+    srcs = ["untraced_select_test.py"],
+    main = "untraced_select_test.py",
     deps = [":shallow_selected"],
 )
 
-analysis_failure_test(
-    name = "untraced_select_test",
-    expected_error = "cannot follow a select() in deps",
-    target_under_test = ":_shallow_selected_bin.venv",
+# lib lazily imports a private library of its own module: the graph does not
+# follow deps of another repository, so the check does not require it.
+py_test(
+    name = "other_lazy_test",
+    srcs = ["other_lazy_test.py"],
+    main = "other_lazy_test.py",
+    deps = ["@other_lazy//:lib"],
 )
 
 py_unittest_test(

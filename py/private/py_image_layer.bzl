@@ -303,7 +303,7 @@ def _collect_from_deps(ctx, provider):
     """Walk deps/data/actual/venv and return a list of provider values from each matching dep.
 
     `_lazy` holds the libraries a venv materialized from `lazy_deps`
-    (`--experimental_dormant_deps`); they ship like any other dep.
+    (`--@rules_py//py:enable_lazy_deps`); they ship like any other dep.
     """
     results = []
     for attr_name in ["deps", "data", "_lazy"]:

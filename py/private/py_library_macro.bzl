@@ -5,7 +5,7 @@ attribute such as `deps` as a `select()` even when it was given a list, so it
 could never derive the `.lazy` node's deps.
 """
 
-load(":lazy_graph.bzl", "HAS_DORMANT_DEPS", "declare_lazy_leaf", "declare_lazy_node")
+load(":lazy_graph.bzl", "HAS_DORMANT_DEPS", "LAZY_DEPS_ENABLED", "declare_lazy_leaf", "declare_lazy_node", "is_select")
 load(":py_library.bzl", _py_library_rule = "py_library")
 load(":py_unpacked_wheel.bzl", _py_unpacked_wheel_rule = "py_unpacked_wheel")
 
@@ -15,21 +15,23 @@ def py_library(name, lazy_deps = [], type_deps = [], **kwargs):
     `deps` are imports run when a module loads; they must be acyclic. Two more
     attributes name imports Python resolves later, which may form cycles.
 
-    With `--experimental_dormant_deps`, they become dormant dependencies of a
-    sibling `<name>.lazy` node (tagged `manual`), which records them without an
-    edge and summarizes those reachable through `deps`. Without the flag,
-    `lazy_deps` join `deps` and `type_deps` join `pyi_deps`, so a build behaves
-    as if they had been listed there: an acyclic one works, a cyclic one fails
-    as it always has.
+    With `--experimental_dormant_deps` and `--@rules_py//py:enable_lazy_deps`,
+    they become dormant dependencies of a sibling `<name>.lazy` node (tagged
+    `manual`), which records them without an edge and summarizes those
+    reachable through `deps`. Without both flags, `lazy_deps` join `deps` and
+    `type_deps` join `pyi_deps`, so a build behaves as if they had been listed
+    there: an acyclic one works, a cyclic one fails as it always has.
 
     A `py_binary`, `py_test` or `py_venv` that depends on the library
     materializes the `lazy_deps` its `deps` reach: they join its runfiles,
     `sys.path` and venv like any other dependency, so a deferred import
     resolves hermetically. Their `type_deps` reach only its type-checking
-    fields, never its runfiles. Since
-    materialization follows one lazy edge, an executable fails analysis when a
-    library it reaches lists a lazy dependency that nothing else in its closure
-    brings, and names what to add.
+    fields, never its runfiles. Since materialization follows one lazy edge, an
+    executable fails analysis when a library its lazy graph reaches lists a
+    lazy dependency that nothing else in its closure brings, and names what to
+    add. The graph reaches the deps of the executable's repository that are
+    not behind a `select()`; the `lazy_deps` of any other library are not
+    materialized, and its deferred imports fail at run time.
 
     The node of a library points at `<dep>.lazy` for each dep of the same
     repository. Deps of other repositories (wheels, `rules_python` targets,
@@ -67,14 +69,33 @@ def py_library(name, lazy_deps = [], type_deps = [], **kwargs):
         _py_library_rule(name = name, **kwargs)
         return
 
+    lazy_deps = lazy_deps or []
+    eager_deps = kwargs.pop("deps", None)
+    deps = eager_deps
+    if lazy_deps:
+        deps = _plus(deps, select({
+            LAZY_DEPS_ENABLED: [],
+            "//conditions:default": lazy_deps,
+        }))
+    type_deps = type_deps or []
+    pyi_deps = kwargs.pop("pyi_deps", None)
+    if type_deps:
+        pyi_deps = _plus(pyi_deps, select({
+            LAZY_DEPS_ENABLED: [],
+            "//conditions:default": type_deps,
+        }))
+    if pyi_deps != None:
+        kwargs["pyi_deps"] = pyi_deps
     _py_library_rule(
         name = name,
-        lazy_dep_labels = [str(native.package_relative_label(dep)) for dep in (lazy_deps or [])],
+        deps = deps,
+        lazy_dep_labels = [str(native.package_relative_label(dep)) for dep in lazy_deps],
+        lazy_untraced = is_select(eager_deps),
         **kwargs
     )
     declare_lazy_node(
         name,
-        kwargs.get("deps"),
+        eager_deps,
         lazy_deps = lazy_deps,
         type_deps = type_deps,
         visibility = kwargs.get("visibility"),
