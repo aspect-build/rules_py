@@ -369,15 +369,22 @@ def _resolve_directory_collision(
         tl,
         distinct_claimants,
         state,
+        complain,
         duplicate_metadata_loser_sps):
     """Resolve a collision where all claimants are directories.
 
     Without native roots, a physical merge (``PySiteMerge`` action)
     overlays every wheel's subtree — the layout a flat ``pip install``
-    produces.  With native roots, the last regular claimant wins as a
-    direct projection; losers stay on ``.pth`` unless their metadata is
-    duplicated (unsuppressible from another sys.path entry).
+    produces — and reports under ``package_collisions`` each path the
+    wheels ship differently (contents, executable bit, or file versus
+    directory).  Wheels that agree on every file they both ship, such as
+    two copies of one ``pkgutil`` namespace stub, do not collide.  With
+    native roots, the last regular claimant wins as a direct projection
+    and the shared name is reported here; losers stay on ``.pth`` unless
+    their metadata is duplicated (unsuppressible from another sys.path
+    entry).
     """
+    sps = [c.site_packages for c in distinct_claimants]
     all_covered = True
     for c in distinct_claimants:
         if c.is_native:
@@ -385,6 +392,7 @@ def _resolve_directory_collision(
             break
 
     if not all_covered:
+        _complain_chain(complain, "top-level", tl, sps)
         winner = [c for c in distinct_claimants if not c.is_ns][-1]
         state.top_level_to_site_pkgs[tl] = winner.site_packages
         for c in distinct_claimants:
@@ -392,9 +400,14 @@ def _resolve_directory_collision(
                 c.site_packages not in duplicate_metadata_loser_sps):
                 _skip(state, c.site_packages, tl)
     else:
+        # A claimant not known to be a directory may be a file, which the
+        # merge skips, so only a merge of known directories leaves the
+        # report to the merge action.
+        if not all([c.is_dir for c in distinct_claimants]):
+            _complain_chain(complain, "top-level", tl, sps)
         state.merge_groups.append(struct(
             root = tl,
-            site_packages_list = [c.site_packages for c in distinct_claimants],
+            site_packages_list = sps,
         ))
 
 def _resolve_top_level(
@@ -440,7 +453,6 @@ def _resolve_top_level(
         return
 
     any_namespace = any([c.is_ns for c in claimants])
-    _complain_chain(complain, "top-level", tl, distinct_sp.keys())
     distinct_claimants = distinct_sp.values()
     all_directories = any_namespace or all([c.is_dir for c in distinct_claimants])
 
@@ -449,9 +461,12 @@ def _resolve_top_level(
             tl,
             distinct_claimants,
             state,
+            complain,
             duplicate_metadata_loser_sps,
         )
         return
+
+    _complain_chain(complain, "top-level", tl, distinct_sp.keys())
 
     # A loser stays on the `.pth` fallback even though the winner's entry is
     # projected ahead of it: if the winner is a package whose `__init__.py`
