@@ -16,9 +16,12 @@ distutils, etc.) treat it as a real venv:
         python                                  symlink -> py_toolchain.python
         python3                                 symlink -> python
         python3.<MAJ>.<MIN>                     symlink -> python
+        python.exe                              Windows only: symlink -> python
+        python*.dll, vcruntime*.dll             Windows only: symlinks to the
+                                                interpreter's DLLs
         activate                                bash/zsh activation script
         <console_script>                        one per wheel-declared entry point
-      lib/python<MAJ>.<MIN>/site-packages/
+      lib/python<MAJ>.<MIN>/site-packages/      Lib/site-packages/ on Windows
         <name>.pth                              first-party + fallback .pth
         <top_level>                             symlink to a wheel's subdir
         <ns_pkg>/<entry>                        merged PEP 420 namespace: real
@@ -64,6 +67,8 @@ _ADDSITEDIR_LINE = (
     "vars().get(\"known_paths\"))"
 )
 
+_WINDOWS_LONG_PATHS_MODULE = "_rules_py_windows_long_paths"
+
 def _dict_to_exports(env):
     return ["export %s=\"%s\"" % (k, v) for (k, v) in env.items()]
 
@@ -81,6 +86,7 @@ def assemble_venv(
         venv_activate_tmpl,
         site_merge_script_py,
         console_script_tmpl,
+        windows_long_paths_py,
         venv_name):
     """Declare every file + symlink that makes up a venv for a target.
 
@@ -110,6 +116,9 @@ def assemble_venv(
         EXEC_TOOLS_TOOLCHAIN for an exec-configuration interpreter.
       console_script_tmpl: File or None — the console-script wrapper template
         (usually `ctx.file._console_script_tmpl`); `None` skips wrappers.
+      windows_long_paths_py: File — the module that lets Windows load
+        extension modules from paths longer than MAX_PATH (usually
+        `ctx.file._windows_long_paths`). Only installed when `is_windows`.
       venv_name: str — the venv dir basename (e.g. "." + venv_stem).
 
     Returns:
@@ -285,20 +294,44 @@ def assemble_venv(
     # `site.addsitedir` so their site-packages joins sys.path and root `.pth`
     # shims run at all; the path is sys.prefix-relative to survive RBE sandbox
     # layouts.
+    #
+    # Static analyzers (pyright, ty) read `.pth` files without executing
+    # `import` lines, so each `addsitedir` line is preceded by the same
+    # directory as a plain path line. At runtime the plain line appends the
+    # directory and records it in `known_paths`, so the `addsitedir` line that
+    # follows only scans it for `.pth` files.
     def _format_imp(imp):
         if imp in fully_covered_site_pkgs:
             return None
         if imp.endswith("site-packages") and imp not in known_layout_site_pkgs:
-            return _ADDSITEDIR_LINE.format(
-                venv_escape = venv_to_runfiles_escape,
-                imp = imp,
-            )
+            return [
+                "{}/{}".format(escape, imp),
+                _ADDSITEDIR_LINE.format(
+                    venv_escape = venv_to_runfiles_escape,
+                    imp = imp,
+                ),
+            ]
         return "{}/{}".format(escape, imp)
 
     pth_lines = ctx.actions.args()
     pth_lines.use_param_file("%s", use_always = True)
     pth_lines.set_param_file_format("multiline")
     pth_lines.add(escape)
+
+    # Windows can't load an extension module whose path exceeds MAX_PATH, as
+    # a venv's long runfiles paths often do, unless the loader gets an
+    # extended-length path.
+    if is_windows:
+        windows_long_paths_module = ctx.actions.declare_file(
+            "{}/{}.py".format(site_packages_rel, _WINDOWS_LONG_PATHS_MODULE),
+        )
+        ctx.actions.expand_template(
+            template = windows_long_paths_py,
+            output = windows_long_paths_module,
+            substitutions = {},
+        )
+        declared.append(windows_long_paths_module)
+        pth_lines.add("import {name}; {name}.install()".format(name = _WINDOWS_LONG_PATHS_MODULE))
 
     # Make wheel-declared console scripts reachable via `subprocess.run("name", ...)`
     # without loading the distutils shim on every interpreter startup.
@@ -347,30 +380,50 @@ def assemble_venv(
     # absolute target bakes in the build-host execroot path that does not
     # exist inside an OCI container, leaving a dangling symlink. The
     # target path itself is computed by resolve_venv_toolchain.
-    bin_python = ctx.actions.declare_symlink("{}/bin/python".format(venv_name))
-    ctx.actions.symlink(
-        output = bin_python,
-        target_path = tc.bin_python_target_path,
-    )
-    declared.append(bin_python)
-
-    # Versioned python symlinks (python3, python3.<MAJ>.<MIN>, and
-    # python3.<MAJ>.<MIN>t for freethreaded) all point at the sibling
-    # `python`; names resolved by resolve_venv_toolchain.
-    for versioned_name in tc.versioned_python_names:
-        sym = ctx.actions.declare_symlink("{}/bin/{}".format(venv_name, versioned_name))
+    #
+    # On Windows Bazel builds the runfiles tree's symlink from where the
+    # output lives, not from the runfiles tree, so a relative target through
+    # the runfiles root dangles. There the `bin/` links are file symlinks to
+    # the interpreter and its DLLs instead.
+    if is_windows:
+        bin_python = ctx.actions.declare_file("{}/bin/python".format(venv_name))
         ctx.actions.symlink(
-            output = sym,
-            target_path = "python",
+            output = bin_python,
+            target_file = py_toolchain.python,
         )
-        declared.append(sym)
+        declared.append(bin_python)
+        windows_links = dict(tc.windows_bin_links)
+        for versioned_name in tc.versioned_python_names:
+            windows_links[versioned_name] = py_toolchain.python
+        for name, target in windows_links.items():
+            sym = ctx.actions.declare_file("{}/bin/{}".format(venv_name, name))
+            ctx.actions.symlink(
+                output = sym,
+                target_file = target,
+            )
+            declared.append(sym)
+    else:
+        bin_python = ctx.actions.declare_symlink("{}/bin/python".format(venv_name))
+        ctx.actions.symlink(
+            output = bin_python,
+            target_path = tc.bin_python_target_path,
+        )
+        declared.append(bin_python)
+
+        for versioned_name in tc.versioned_python_names:
+            sym = ctx.actions.declare_symlink("{}/bin/{}".format(venv_name, versioned_name))
+            ctx.actions.symlink(
+                output = sym,
+                target_path = "python",
+            )
+            declared.append(sym)
 
     bin_activate = None
     if venv_activate_tmpl != None:
         bin_activate = ctx.actions.declare_file("{}/bin/activate".format(venv_name))
         envvar_exports = "\n".join(_dict_to_exports(default_env)).strip()
         envvar_unsets = "\n".join(
-            ["    unset {}".format(k) for k in default_env.keys()],
+            ["    unset {}".format(k) for k in default_env],
         )
         ctx.actions.expand_template(
             template = venv_activate_tmpl,

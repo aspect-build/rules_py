@@ -1,0 +1,125 @@
+load("//py:defs.bzl", "py_binary", "py_library", "py_test")
+load(":defs.bzl", "runfiles_manifest")
+
+package(default_testonly = True)
+
+py_library(
+    name = "lib",
+    srcs = ["libmod.py"],
+    imports = ["."],
+)
+
+# `virtual_user` names a virtual dependency that each test resolves to
+# `resolved_impl`, whose bytecode must travel like that of any other dep.
+py_library(
+    name = "virtual_user",
+    virtual_deps = ["resolved"],
+)
+
+py_library(
+    name = "resolved_impl",
+    srcs = ["resolved.py"],
+    imports = ["."],
+)
+
+py_binary(
+    name = "tool",
+    srcs = ["tool.py"],
+    imports = ["."],
+    main = "tool.py",
+)
+
+# Each test imports its own `mod.py`, the `libmod.py` of a library it
+# depends on, and carries the `tool` binary as data; EXPECT says whether
+# their bytecode must be in the runfiles.
+[
+    py_test(
+        name = name,
+        srcs = [
+            "binary_test.py",
+            "mod.py",
+        ],
+        data = [":tool"],
+        env = {"EXPECT": expect},
+        imports = ["."],
+        main = "binary_test.py",
+        precompile = precompile,
+        resolutions = {"resolved": ":resolved_impl"},
+        deps = [
+            ":lib",
+            ":virtual_user",
+        ],
+    )
+    for name, expect, precompile in [
+        ("pycache_test", "pycache", "pycache"),
+        ("off_test", "off", "off"),
+        ("default_test", "off", ""),
+    ]
+]
+
+[
+    py_binary(
+        name = "bin_" + mode,
+        srcs = [
+            "main.py",
+            "mod.py",
+        ],
+        imports = ["."],
+        main = "main.py",
+        precompile = mode,
+    )
+    for mode in [
+        "",
+        "off",
+        "pycache",
+    ]
+]
+
+[
+    runfiles_manifest(
+        name = "{}_under_{}".format(binary, flag),
+        binary = ":" + binary,
+        precompile_flag = flag,
+    )
+    for binary, flag in [
+        ("bin_", "pycache"),
+        ("bin_off", "pycache"),
+        ("bin_pycache", "off"),
+        ("bin_", "off"),
+    ]
+]
+
+py_test(
+    name = "precedence_test",
+    srcs = ["precedence_test.py"],
+    data = [
+        ":bin__under_off",
+        ":bin__under_pycache",
+        ":bin_off_under_pycache",
+        ":bin_pycache_under_off",
+    ],
+    main = "precedence_test.py",
+)
+
+filegroup(
+    name = "pycache_test_exported_pyc",
+    srcs = [":pycache_test"],
+    output_group = "pyc",
+)
+
+# A filegroup also forwards the runfiles of its srcs, which carry the `data`
+# bytecode, so the test reads the list of the group's files instead.
+genrule(
+    name = "pycache_test_exported_pyc_list",
+    srcs = [":pycache_test_exported_pyc"],
+    outs = ["pycache_test_exported_pyc.txt"],
+    cmd = "for f in $(execpaths :pycache_test_exported_pyc); do basename $$f; done > $@",
+)
+
+py_test(
+    name = "exported_pyc_test",
+    srcs = ["exported_pyc_test.py"],
+    data = [":pycache_test_exported_pyc_list"],
+    env = {"EXPORTED": "$(rootpath :pycache_test_exported_pyc_list)"},
+    main = "exported_pyc_test.py",
+)

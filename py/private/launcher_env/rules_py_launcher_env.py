@@ -16,8 +16,9 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from coverage import Coverage
 
-# coveragepy resolves manifest entries through symlinks; Bazel wants the
-# original spelling back in the LCOV (coveragepy#963).
+# Maps resolved source paths back to manifest entries: coveragepy follows
+# symlinks (coveragepy#963) and writes paths under its start directory
+# relative to it, while Bazel wants the manifest spelling in the LCOV.
 _absfile_mapping: dict[str, str] = {}
 
 
@@ -129,13 +130,16 @@ def advertise_sharding() -> None:
         Path(status).touch()
 
 
-def start_coverage() -> "Coverage | None":
+def start_coverage(runfiles_root: str = os.curdir) -> "Coverage | None":
     """Start a coverage session over the files Bazel asked to instrument.
 
     Bazel sets COVERAGE_MANIFEST for a target carrying InstrumentedFilesInfo
     (https://bazel.build/rules/lib/providers/InstrumentedFilesInfo); its lines
-    are the files that matched --instrumentation_filter. Returns None when
-    coverage is not enabled or the `coverage` package is not a dependency.
+    are the files that matched --instrumentation_filter, relative to
+    `runfiles_root`, as is a relative COVERAGE_RCFILE. Otherwise coverage
+    config is discovered from the CWD. Returns None when coverage is not
+    enabled, the manifest is empty, or the `coverage` package is not a
+    dependency.
     """
     global _absfile_mapping
 
@@ -143,18 +147,39 @@ def start_coverage() -> "Coverage | None":
         return None
     try:
         import coverage
+        import coverage.exceptions
         import coverage.files
     except ModuleNotFoundError as e:
         print("WARNING: python coverage setup failed. Do you need to include the 'coverage' package as a dependency of the test target?", e)
         return None
 
     with open(os.environ["COVERAGE_MANIFEST"], "r") as mf:
-        manifest_entries = mf.read().splitlines()
-    _absfile_mapping = {coverage.files.abs_file(mfe): mfe for mfe in manifest_entries}
+        manifest_entries = [line for line in mf.read().splitlines() if line.strip()]
+    # An empty manifest means Bazel asked us to instrument nothing. Do not
+    # start coverage then: coverage.py treats an empty `include` as "no
+    # filter" and traces every imported module, which can push a test with
+    # a heavy import graph past its timeout for no coverage data at all.
+    if not manifest_entries:
+        return None
+    _absfile_mapping = {
+        coverage.files.abs_file(os.path.join(runfiles_root, mfe)): mfe
+        for mfe in manifest_entries
+    }
 
     # Include patterns must be absolute: coveragepy matches relative patterns
     # against the CWD, so a test with `chdir` set would match nothing.
-    cov = coverage.Coverage(include=list(_absfile_mapping.keys()))
+    # Empty source options keep user config from overriding `include`.
+    rcfile = os.environ.get("COVERAGE_RCFILE")
+    cov = coverage.Coverage(
+        config_file=os.path.join(runfiles_root, rcfile) if rcfile else True,
+        include=list(_absfile_mapping.keys()),
+        source=[],
+        source_pkgs=[],
+    )
+    try:
+        cov.set_option("run:source_dirs", [])
+    except coverage.exceptions.ConfigError:
+        pass  # coverage < 7.8 has no source_dirs
     cov.start()
     return cov
 
@@ -165,6 +190,7 @@ def write_lcov(cov: "Coverage") -> None:
     https://bazel.build/configure/coverage
     """
     import coverage.exceptions
+    import coverage.files
 
     cov.stop()
     output_file = os.getenv("COVERAGE_OUTPUT_FILE")
@@ -182,12 +208,13 @@ def write_lcov(cov: "Coverage") -> None:
 
     with open(unfixed, "r") as src, open(output_file, "w") as dst:
         for line in src:
-            # Undo coveragepy's symlink-following of source paths
-            # (coveragepy#963).
+            # Relative SF: paths are relative to the directory coverage started
+            # in, not the current one, which a test may have changed since.
             if line.startswith("SF:"):
-                sourcefile = line[3:].rstrip()
-                if sourcefile in _absfile_mapping:
-                    dst.write("SF:%s\n" % _absfile_mapping[sourcefile])
+                sourcefile = os.path.join(coverage.files.relative_directory(), line[3:].rstrip())
+                mapped = _absfile_mapping.get(coverage.files.abs_file(sourcefile))
+                if mapped is not None:
+                    dst.write("SF:%s\n" % mapped)
                     continue
             # Drop the 'end line number' field Bazel rejects (bazel#25118).
             if line.startswith("FN:"):

@@ -1,13 +1,14 @@
-load("@aspect_rules_py//py:defs.bzl", "py_binary", "py_image_layer", "py_layer_tier", "py_library", "py_test")
-load("@aspect_rules_py//py/private/py_venv:defs.bzl", "py_venv", "py_venv_exec")
 load("@bazel_lib//lib:transitions.bzl", "platform_transition_filegroup")
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@container_structure_test//:defs.bzl", "container_structure_test")
 load("@rules_oci//oci:defs.bzl", "oci_image", "oci_load")
+load("@rules_py//py:defs.bzl", "py_binary", "py_image_layer", "py_layer_tier", "py_library", "py_test")
+load("@rules_py//py/private/py_venv:defs.bzl", "py_venv", "py_venv_exec")
 load("//tools:asserts.bzl", "assert_tar_listing", "assert_tar_ownership")
 load(":image_layer_analysis_tests.bzl", "image_layer_analysis_test_suite")
 load(":runtime_wrapper.bzl", "runtime_wrapper")
-load(":tree_artifact.bzl", "dir_and_symlink", "relative_symlink", "symlink_target", "symlink_to_target", "tree_artifact")
+load(":toolchain_symlinks.bzl", "toolchain_symlinks")
+load(":tree_artifact.bzl", "dir_and_symlink", "hardlinked_files", "relative_symlink", "symlink_target", "symlink_to_target", "tree_artifact")
 
 exports_files(
     ["assert_tar_paths.py"],
@@ -20,12 +21,12 @@ platform(
         "@platforms//os:linux",
         "@platforms//cpu:aarch64",
     ],
-    # aspect_rules_py's interpreter toolchains are gated on the
+    # rules_py's interpreter toolchains are gated on the
     # `platform_libc` flag; pin glibc here so cross-builds from a darwin host
-    # select aspect_rules_py's interpreter instead of falling back to
+    # select rules_py's interpreter instead of falling back to
     # rules_python's auto-registered toolchain.
     flags = [
-        "--@aspect_rules_py//uv/private/constraints/platform:platform_libc=glibc",
+        "--@rules_py//uv/private/constraints/platform:platform_libc=glibc",
     ],
 )
 
@@ -36,7 +37,7 @@ platform(
         "@platforms//cpu:x86_64",
     ],
     flags = [
-        "--@aspect_rules_py//uv/private/constraints/platform:platform_libc=glibc",
+        "--@rules_py//uv/private/constraints/platform:platform_libc=glibc",
     ],
 )
 
@@ -47,8 +48,8 @@ py_binary(
     deps = [
         "//oci/py_image_layer/branding",
         "//tools/verify_venv",
-        "@aspect_rules_py//py/tests/internal-deps/adder",
         "@pypi_oci_py_image_layer//colorama",
+        "@rules_py//py/tests/internal-deps/adder",
     ],
 )
 
@@ -96,8 +97,8 @@ py_test(
     deps = [
         "//oci/py_image_layer/branding",
         "//tools/verify_venv",
-        "@aspect_rules_py//py/tests/internal-deps/adder",
         "@pypi_oci_py_image_layer//colorama",
+        "@rules_py//py/tests/internal-deps/adder",
     ],
 )
 
@@ -128,6 +129,27 @@ py_test(
     ],
     data = [":dir_symlink_layers"],
     main = "assert_layer_symlink.py",
+)
+
+hardlinked_files(name = "hardlinked_data")
+
+py_binary(
+    name = "hardlinked_bin",
+    srcs = ["server.py"],
+    data = [":hardlinked_data"],
+)
+
+py_image_layer(
+    name = "hardlinked_layers",
+    binary = ":hardlinked_bin",
+)
+
+py_test(
+    name = "hardlinked_layers_test",
+    srcs = ["assert_hardlinked_files.py"],
+    args = ["$(rootpaths :hardlinked_layers)"],
+    data = [":hardlinked_layers"],
+    main = "assert_hardlinked_files.py",
 )
 
 # A source-layer directory symlink whose target tree ships in a grouped
@@ -254,6 +276,33 @@ py_test(
     ],
     data = [":source_symlink_layers"],
     main = "assert_tar_paths.py",
+)
+
+# Same link with the interpreter in its own layer, which lets the source layer
+# skip the readlink pass for its own files.
+py_layer_tier(
+    name = "source_symlink_interpreter_tier",
+    interpreter_group = "interpreter",
+)
+
+py_image_layer(
+    name = "source_symlink_interpreter_layers",
+    binary = ":source_symlink_bin",
+    groups = {":peeled_symlink_target": "peeled_target"},
+    layer_tier = ":source_symlink_interpreter_tier",
+)
+
+py_test(
+    name = "source_symlink_interpreter_layers_test",
+    srcs = ["assert_layer_symlink.py"],
+    args = [
+        "--link-tar=_default.tar.gz",
+        "--link-suffix=source_layer_symlink",
+        "--target-tar=_peeled_target.tar.gz",
+        "$(rootpaths :source_symlink_interpreter_layers)",
+    ],
+    data = [":source_symlink_interpreter_layers"],
+    main = "assert_layer_symlink.py",
 )
 
 # Launcher-local `data` on py_venv_exec consumers sharing one venv. The
@@ -490,6 +539,32 @@ py_test(
     main = "assert_shared_layers.py",
 )
 
+# A tier key may name the hub instead of the documented `@pip//` spelling:
+# `@pypi_oci_py_image_layer//colorama` promotes colorama exactly like
+# `@pip//colorama` does, instead of silently matching nothing.
+py_layer_tier(
+    name = "hub_qualified_tier",
+    groups = {"@pypi_oci_py_image_layer//colorama": "colorama"},
+)
+
+py_image_layer(
+    name = "hub_qualified_layers",
+    binary = ":sharing_probe_bin",
+    layer_tier = ":hub_qualified_tier",
+)
+
+py_test(
+    name = "hub_qualified_tier_test",
+    srcs = ["assert_tar_paths.py"],
+    args = [
+        "--count=/colorama/ansi.py=1",
+        "--tar-contains=_pip_layer_tar.tar.gz=/colorama/ansi.py",
+        "$(rootpaths :hub_qualified_layers)",
+    ],
+    data = [":hub_qualified_layers"],
+    main = "assert_tar_paths.py",
+)
+
 # Ownership coverage. Every layer kind has its own mtree emitter, so the binary
 # and tier below are shaped to produce one of each: pip whole-group (colorama
 # rest), pip subpath split (colorama_code), first-party group (branding),
@@ -502,9 +577,9 @@ py_binary(
     deps = [
         "//oci/py_image_layer/branding",
         "//tools/verify_venv",
-        "@aspect_rules_py//py/tests/internal-deps/adder",
         "@pypi_oci_py_image_layer//colorama",
         "@pypi_oci_py_image_layer//pyproject_hooks",
+        "@rules_py//py/tests/internal-deps/adder",
     ],
 )
 
@@ -530,6 +605,36 @@ py_image_layer(
     binary = ":my_app_owner_bin",
     groups = {":my_app_owner_assets": "assets"},
     layer_tier = ":my_app_owner_tier",
+)
+
+# The interpreter repository records its symlinks, so the interpreter layer
+# keeps them even where remote execution hands the action resolved copies.
+toolchain_symlinks(
+    name = "toolchain_symlinks",
+)
+
+py_test(
+    name = "toolchain_symlinks_test",
+    srcs = ["assert_file_contains.py"],
+    args = [
+        "'--expect=\"bin/python3\":\"python3.'",
+        "$(rootpath :toolchain_symlinks)",
+    ],
+    data = [":toolchain_symlinks"],
+    main = "assert_file_contains.py",
+)
+
+py_test(
+    name = "interpreter_layer_symlink_test",
+    srcs = ["assert_layer_symlink.py"],
+    args = [
+        "--link-tar=_interpreter_layer_interpreter.tar.gz",
+        "--link-suffix=/bin/python3",
+        "--target-tar=_interpreter_layer_interpreter.tar.gz",
+        "$(rootpaths :my_app_owner_layers)",
+    ],
+    data = [":my_app_owner_layers"],
+    main = "assert_layer_symlink.py",
 )
 
 # A grouped generated directory must be excluded from the default source tar
@@ -680,7 +785,7 @@ py_test(
     name = "validator_wiring_test",
     srcs = ["assert_file_contains.py"],
     args = [
-        "'--expect=WARNING: image has 2 layers (warn threshold: 1, hard limit: 127).'",
+        "'--expect=WARNING: image has 3 layers (warn threshold: 1, hard limit: 127).'",
         "$(rootpaths :validator_warn_report)",
     ],
     data = [":validator_warn_report"],
@@ -972,6 +1077,14 @@ genrule(
     toolchains = ["@bsd_tar_toolchains//:resolved_toolchain"],
 )
 
+genrule(
+    name = "my_app_shared_deps_listing",
+    srcs = [":my_app_shared_layers_no_src"],
+    outs = ["_my_app_shared_deps.listing"],
+    cmd = "for f in $(SRCS); do $(BSDTAR_BIN) -tf $$f; done | sort -u > $@",
+    toolchains = ["@bsd_tar_toolchains//:resolved_toolchain"],
+)
+
 py_image_layer(
     name = "my_app_binaries_layers",
     binaries = select({
@@ -1231,7 +1344,7 @@ assert_tar_listing(
     actual = [":platform_nested_external_layers"],
     # The interpreter tree is beside the point here; keep the snapshot to the
     # venv and the payloads.
-    exclude = ["aspect_rules_py++python_interpreters+"],
+    exclude = ["rules_py++python_interpreters+"],
     expected = "nested_external_layers_listing.yaml",
 )
 
@@ -1289,7 +1402,7 @@ container_structure_test(
     ],
 )
 
-# `platform` must resolve relative to the calling repo, not aspect_rules_py.
+# `platform` must resolve relative to the calling repo, not rules_py.
 py_image_layer(
     name = "server_platform_layers",
     binary = ":server",

@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from os import makedirs, path
+from unittest import mock
 
 from uv.private.pep517_whl.tools import build_helper
 
@@ -364,49 +365,49 @@ class WheelPlatformErrorTest(unittest.TestCase):
         error = build_helper._wheel_platform_error(
             "pkg-1.0-cp313-cp313-macosx_11_0_arm64.whl", "linux", "aarch64", host_os="darwin"
         )
-        self.assertIsNotNone(error)
+        assert error is not None
         self.assertIn("exec host OS 'macosx'", error)
 
     def test_linux_tag_for_darwin_target_on_linux_host_is_a_leak(self) -> None:
         error = build_helper._wheel_platform_error(
             "pkg-1.0-cp313-cp313-manylinux_2_17_aarch64.whl", "darwin", "aarch64", host_os="linux"
         )
-        self.assertIsNotNone(error)
+        assert error is not None
         self.assertIn("exec host OS 'linux'", error)
 
     def test_wrong_os_without_leak_reports_missing_target_os(self) -> None:
         error = build_helper._wheel_platform_error(
             "pkg-1.0-cp313-cp313-macosx_10_9_x86_64.whl", "windows", "x86_64", host_os="linux"
         )
-        self.assertIsNotNone(error)
+        assert error is not None
         self.assertIn("does not contain target OS 'win'", error)
 
     def test_wrong_cpu_reports_missing_target_cpu(self) -> None:
         error = build_helper._wheel_platform_error(
             "pkg-1.0-cp313-cp313-manylinux_2_17_x86_64.whl", "linux", "aarch64", host_os="linux"
         )
-        self.assertIsNotNone(error)
+        assert error is not None
         self.assertIn("does not contain target CPU 'aarch64'", error)
 
     def test_darwin_tag_spelled_aarch64_fails_cpu_check(self) -> None:
         error = build_helper._wheel_platform_error(
             "pkg-1.0-cp313-cp313-macosx_11_0_aarch64.whl", "darwin", "aarch64", host_os="darwin"
         )
-        self.assertIsNotNone(error)
+        assert error is not None
         self.assertIn("target CPU 'arm64'", error)
 
     def test_universal2_does_not_bypass_non_darwin_targets(self) -> None:
         error = build_helper._wheel_platform_error(
             "pkg-1.0-cp313-cp313-macosx_11_0_universal2.whl", "linux", "aarch64", host_os="linux"
         )
-        self.assertIsNotNone(error)
+        assert error is not None
         self.assertIn("does not contain target OS 'linux'", error)
 
     def test_bare_linux_arm_tag_fails_armv7l_check(self) -> None:
         error = build_helper._wheel_platform_error(
             "pkg-1.0-cp313-cp313-linux_arm.whl", "linux", "arm", host_os="linux"
         )
-        self.assertIsNotNone(error)
+        assert error is not None
         self.assertIn("target CPU 'armv7l'", error)
 
 
@@ -526,6 +527,15 @@ class CrossCompilerWrapperTest(unittest.TestCase):
             wrapper = self._wrapper(tmp, exe_link_flags=["-B/sys/lib"])
             argv = _run_wrapper(wrapper, ["main.o", "-lgcc_s", "-o", "probe"])
             self.assertEqual(["main.o", "-lunwind", "-o", "probe", "-B/sys/lib"], argv)
+
+    def test_lgcc_s_kept_when_toolchain_links_it(self) -> None:
+        # A libstdc++ toolchain links libgcc_s itself and ships no libunwind.
+        with tempfile.TemporaryDirectory() as tmp:
+            link_flags = ["-nostdlib++", "-lstdc++", "-lgcc_s", "--unwindlib=none"]
+            wrapper = self._wrapper(tmp, exe_link_flags=link_flags)
+            argv = _run_wrapper(wrapper, ["a.o", "-shared", "-lgcc_s", "-o", "ext.so"])
+            self.assertNotIn("-lunwind", argv)
+            self.assertEqual(["a.o", "-shared", "-lgcc_s", "-o", "ext.so"] + link_flags, argv)
 
     def test_shared_link_lists_static_runtime_once(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -793,6 +803,39 @@ class StaticRuntimeArchivesTest(unittest.TestCase):
             wrapper = self._wrapper(tmp, [])
             self.assertEqual(["-shared", "a.o"], _run_wrapper(wrapper, ["-shared", "a.o"]))
 
+
+
+class MsvcCompilerEnvTest(unittest.TestCase):
+    def test_cl_exe_is_driven_by_the_environment(self) -> None:
+        ambient = {
+            "CC": "gcc",
+            "CXX": "g++",
+            "CPP": "cpp",
+            "AR": "ar",
+            "LDSHARED": "gcc -shared",
+            "LDCXXSHARED": "g++ -shared",
+            "INCLUDE": "__EXECROOT__/sdk/include",
+        }
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, ambient):
+            env = build_helper._compiler_env(tmp, "__EXECROOT__", msvc=True)
+        for key in ambient:
+            if key != "INCLUDE":
+                self.assertNotIn(key, env)
+        self.assertEqual("1", env["DISTUTILS_USE_SDK"])
+        self.assertEqual("1", env["MSSdk"])
+        self.assertEqual(os.getcwd() + "/sdk/include", env["INCLUDE"])
+
+    def test_cargo_still_reaches_path(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"CARGO": "/rust/bin/cargo"}):
+            env = build_helper._compiler_env(tmp, msvc=True)
+        self.assertTrue(env["PATH"].startswith("/rust/bin" + os.pathsep))
+        self.assertEqual(path.join(tmp, ".cargo_home"), env["CARGO_HOME"])
+
+    def test_default_keeps_gnu_variables(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"CC": "/usr/bin/cc"}):
+            env = build_helper._compiler_env(tmp)
+        self.assertNotIn("DISTUTILS_USE_SDK", env)
+        self.assertIn("CC", env)
 
 
 if __name__ == "__main__":
