@@ -120,6 +120,9 @@ interpreters.configure(
 
 The extension reads the file instead of downloading
 `{base_url}/{date}/SHA256SUMS`. Archives are still downloaded from `base_url`.
+Each key must be a resolved release date present in `releases`: when `releases`
+contains `"latest"`, the key must be the resolved date (using `"latest"` as a
+key fails with `not in releases`).
 
 ## Module scoping
 

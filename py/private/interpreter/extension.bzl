@@ -553,8 +553,10 @@ Map of release date to a SHA256SUMS file in the workspace, e.g.
 {"20260303": "//third_party/pbs:SHA256SUMS.20260303"}. For these releases the
 extension reads the file instead of downloading
 {base_url}/{date}/SHA256SUMS, so the interpreter index needs no network
-access. The file has the format of the upstream SHA256SUMS. Each key must also
-be listed in `releases`.
+access. The file has the format of the upstream SHA256SUMS. Each key must be a
+resolved release date listed in `releases`; when `releases` contains `"latest"`,
+the key must be the resolved date (using `"latest"` as a key fails with
+`not in releases`).
 
 Only honored from the root module.
 """,
