@@ -1,7 +1,7 @@
 load("@rules_cc//cc:action_names.bzl", "ACTION_NAMES")
 load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
 
-_EXECROOT_MARKER = "__ASPECT_RULES_PY_EXECROOT__"
+_EXECROOT_MARKER = "__RULES_PY_EXECROOT__"
 
 _CC_DISABLED_FEATURES = [
     "thin_lto",
@@ -83,8 +83,9 @@ def get_target_platform(ctx):
 def extract_cc_layer(ctx, cc_toolchain):
     """Extract CC toolchain tools, flags, and target platform info.
 
-    Called only in cross-compilation mode. The native path relies on the
-    existing _cc_toolchain_inputs_and_tools + backend self-discovery.
+    Called for cross builds and for native builds whose toolchain carries a
+    feature configuration: a hermetic toolchain supplies its libc headers,
+    crt objects and runtime only through these flags.
 
     Args:
         ctx: The rule context. Must include CC_LAYER_ATTRS and
