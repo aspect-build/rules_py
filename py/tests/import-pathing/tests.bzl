@@ -1,6 +1,21 @@
 # buildifier: disable=module-docstring
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
+load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
+load("//py/private:py_info_interop.bzl", "RulesPythonPyInfo")
 load("//py/private:py_library.bzl", _py_library = "py_library", py_library = "py_library_utils")
+
+def _rules_python_stub_impl(_ctx):
+    return [RulesPythonPyInfo(
+        imports = depset(),
+        transitive_sources = depset(),
+    )]
+
+_rules_python_stub = rule(implementation = _rules_python_stub_impl)
+
+def _cc_stub_impl(_ctx):
+    return [CcInfo()]
+
+_cc_stub = rule(implementation = _cc_stub_impl)
 
 def _ctx_with_imports(imports, deps = []):
     return struct(
@@ -88,6 +103,58 @@ _can_resolve_path_in_workspace_test = unittest.make(
     },
 )
 
+def _external_repo_root_requires_files_test_impl(ctx):
+    env = unittest.begin(ctx)
+
+    def external_ctx(srcs = [], data = [], deps = []):
+        return struct(
+            attr = struct(deps = deps, imports = [], srcs = srcs, data = data),
+            workspace_name = "_main",
+            label = Label("@@other_repo//foo:bar"),
+        )
+
+    # A library without srcs or data puts no files at its repo root, and
+    # Python 3.15 reports every `.pth` path that does not exist.
+    imports = py_library.make_imports_depset(external_ctx()).to_list()
+    asserts.equals(env, ["_main"], imports)
+
+    imports = py_library.make_imports_depset(external_ctx(srcs = ["bar.py"])).to_list()
+    asserts.equals(env, ["_main", "other_repo"], imports)
+
+    # Data can hold an importable file, such as a prebuilt extension module.
+    imports = py_library.make_imports_depset(external_ctx(data = ["_bar.so"])).to_list()
+    asserts.equals(env, ["_main", "other_repo"], imports)
+
+    # A rules_py dep carries its own repo root in PyInfo.imports, so an empty
+    # wrapper over rules_py deps still drops its own repo root.
+    imports = py_library.make_imports_depset(external_ctx(deps = [ctx.attr.rules_py_dep])).to_list()
+    asserts.equals(env, ["_main"], imports)
+
+    # Deps without rules_py's PyInfo (@rules_python or CcInfo targets) do not
+    # add their repo root to `imports`, so a wrapper over them must keep it.
+    imports = py_library.make_imports_depset(external_ctx(deps = [ctx.attr.rules_python_dep])).to_list()
+    asserts.equals(env, ["_main", "other_repo"], imports)
+
+    imports = py_library.make_imports_depset(external_ctx(deps = [ctx.attr.cc_dep])).to_list()
+    asserts.equals(env, ["_main", "other_repo"], imports)
+
+    return unittest.end(env)
+
+_external_repo_root_requires_files_test = unittest.make(
+    _external_repo_root_requires_files_test_impl,
+    attrs = {
+        "cc_dep": attr.label(
+            default = "@//py/tests/import-pathing:__cc_dep_for_test",
+        ),
+        "rules_py_dep": attr.label(
+            default = "@//py/tests/import-pathing:__empty_rules_py_dep_for_test",
+        ),
+        "rules_python_dep": attr.label(
+            default = "@//py/tests/import-pathing:__rules_python_dep_for_test",
+        ),
+    },
+)
+
 def _fails_on_imp_path_that_breaks_workspace_root_imp(ctx):
     env = analysistest.begin(ctx)
     asserts.expect_failure(env, "Import paths must not escape the workspace root")
@@ -111,9 +178,25 @@ _fails_on_absolute_imp_test = analysistest.make(
 # buildifier: disable=function-docstring
 # buildifier: disable=unnamed-macro
 def py_library_import_pathing_test_suite():
+    _py_library(
+        name = "__empty_rules_py_dep_for_test",
+        tags = ["manual"],
+    )
+
+    _rules_python_stub(
+        name = "__rules_python_dep_for_test",
+        tags = ["manual"],
+    )
+
+    _cc_stub(
+        name = "__cc_dep_for_test",
+        tags = ["manual"],
+    )
+
     unittest.suite(
         "py_library_import_pathing_test_suite",
         _can_resolve_path_in_workspace_test,
+        _external_repo_root_requires_files_test,
     )
 
     _py_library(
