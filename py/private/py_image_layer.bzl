@@ -169,6 +169,7 @@ def py_image_layer(
             mtree = name + ".manifest.preprocessed",
             owner = owner,
             group = group,
+            **kwargs
         )
     else:
         mtree_spec(

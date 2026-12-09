@@ -1,0 +1,37 @@
+# Regression test for https://github.com/aspect-build/rules_py/issues/1701:
+# every target py_image_layer expands into must carry the caller's kwargs,
+# including the <name>.manifest mtree_mutate created when `owner` is set.
+load("@bazel_skylib//rules:diff_test.bzl", "diff_test")
+load("//py:defs.bzl", "py_binary", "py_image_layer")
+
+py_binary(
+    name = "bin",
+    srcs = ["__main__.py"],
+    tags = ["manual"],
+)
+
+py_image_layer(
+    name = "layers",
+    binary = ":bin",
+    group = "65532",
+    owner = "65532",
+    tags = ["manual"],
+)
+
+genquery(
+    name = "generated_targets",
+    expression = "attr(generator_name, '^layers$', deps(//py/tests/py_image_layer_kwargs:layers))",
+    scope = [":layers"],
+)
+
+genquery(
+    name = "generated_manual_targets",
+    expression = "attr(tags, '\\bmanual\\b', attr(generator_name, '^layers$', deps(//py/tests/py_image_layer_kwargs:layers)))",
+    scope = [":layers"],
+)
+
+diff_test(
+    name = "kwargs_forwarded_test",
+    file1 = ":generated_targets",
+    file2 = ":generated_manual_targets",
+)
