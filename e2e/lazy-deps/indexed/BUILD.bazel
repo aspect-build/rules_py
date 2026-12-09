@@ -1,0 +1,34 @@
+load("@rules_py//py:defs.bzl", "py_library", "py_test")
+load(":defs.bzl", "indexed_imports_test")
+
+# An import root of its own: the index claims it instead of keeping it on
+# sys.path, which it does for the workspace root that //runtime uses.
+py_library(
+    name = "x",
+    srcs = [
+        "src/lzy/__init__.py",
+        "src/lzy/x.py",
+    ],
+    imports = ["src"],
+    lazy_deps = [":y"],
+)
+
+py_library(
+    name = "y",
+    srcs = ["src/lzy/y.py"],
+    imports = ["src"],
+    deps = ["@pypi//iniconfig"],
+)
+
+py_test(
+    name = "indexed_lazy_test_bin",
+    srcs = ["indexed_lazy_test.py"],
+    main = "indexed_lazy_test.py",
+    tags = ["manual"],
+    deps = [":x"],
+)
+
+indexed_imports_test(
+    name = "indexed_lazy_test",
+    binary = ":indexed_lazy_test_bin",
+)
