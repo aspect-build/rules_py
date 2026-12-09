@@ -54,6 +54,7 @@ jobs:
                   py/private/py_image_layer_validator.py
                   py/private/py_venv/templates/link.py
                   py/private/py_venv/templates/windows_long_paths.py
+                  py/private/pyc_compile.py
                   py/private/pytest_main.py
                   py/private/pytest_shard/pytest_shard.py
                   py/private/unittest_main.py
@@ -91,6 +92,7 @@ jobs:
                 - { path: "e2e/rules-python-provider-compat", slug: "e2e-rules-python-provider-compat" }
                 - { path: "e2e/rules-python-protobuf", slug: "e2e-rules-python-protobuf" }
                 - { path: "e2e/rules-lint-ty", slug: "e2e-rules-lint-ty" }
+                - { path: "e2e/lazy-deps", slug: "e2e-lazy-deps" }
                 - { path: "examples/debugger", slug: "examples-debugger" }
                 - { path: "examples/dev_deps", slug: "examples-dev_deps" }
                 - { path: "examples/django", slug: "examples-django" }

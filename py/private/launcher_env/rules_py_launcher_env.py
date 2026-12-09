@@ -137,8 +137,9 @@ def start_coverage(runfiles_root: str = os.curdir) -> "Coverage | None":
     (https://bazel.build/rules/lib/providers/InstrumentedFilesInfo); its lines
     are the files that matched --instrumentation_filter, relative to
     `runfiles_root`, as is a relative COVERAGE_RCFILE. Otherwise coverage
-    config is discovered from the CWD. Returns None
-    when coverage is not enabled or the `coverage` package is not a dependency.
+    config is discovered from the CWD. Returns None when coverage is not
+    enabled, the manifest is empty, or the `coverage` package is not a
+    dependency.
     """
     global _absfile_mapping
 
@@ -153,7 +154,13 @@ def start_coverage(runfiles_root: str = os.curdir) -> "Coverage | None":
         return None
 
     with open(os.environ["COVERAGE_MANIFEST"], "r") as mf:
-        manifest_entries = mf.read().splitlines()
+        manifest_entries = [line for line in mf.read().splitlines() if line.strip()]
+    # An empty manifest means Bazel asked us to instrument nothing. Do not
+    # start coverage then: coverage.py treats an empty `include` as "no
+    # filter" and traces every imported module, which can push a test with
+    # a heavy import graph past its timeout for no coverage data at all.
+    if not manifest_entries:
+        return None
     _absfile_mapping = {
         coverage.files.abs_file(os.path.join(runfiles_root, mfe)): mfe
         for mfe in manifest_entries
