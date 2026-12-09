@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Checks this test's runfiles: each argument is present:<path> or
-# absent:<path>, with <path> relative to the Windows interpreter repository.
-ROOT="${TEST_SRCDIR}/rules_py++python_interpreters+python_3_13_x86_64_pc_windows_msvc"
+# Checks this test's runfiles: first argument is the Windows interpreter
+# repository directory under TEST_SRCDIR, and each remaining argument is
+# present:<path> or absent:<path> relative to it.
+ROOT="${TEST_SRCDIR}/$1"
+shift
 
 errors=0
 

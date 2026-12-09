@@ -61,9 +61,11 @@ INTERPRETER_FEATURES = {
             "DLLs/_tkinter*.pyd",
             "DLLs/tcl*.dll",
             "DLLs/tk*.dll",
-            # Tcl's zlib. CPython compiles its own zlib into the interpreter DLL:
+            # Tcl's zlib and libtommath (Tcl 9 in Python 3.14). CPython compiles
+            # its own zlib into the interpreter DLL:
             # https://github.com/python/cpython/blob/v3.13.5/PCbuild/pythoncore.vcxproj
             "DLLs/zlib1.dll",
+            "DLLs/libtommath.dll",
             "tcl/**/*.dll",
             "tcl/**/*.py",
         ],

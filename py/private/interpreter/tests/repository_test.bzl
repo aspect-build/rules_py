@@ -94,9 +94,19 @@ def _windows_features_test_impl(ctx):
         # and the feature patterns, including tkinter's Windows-only Tcl/Tk
         # DLLs, are carved out of _core.
         core_exclude = _target(content, "_core").split("exclude = ")[1]
-        for pattern in ["Lib/**/test/**", "Lib/idlelib/**", "Lib/tkinter/**", "DLLs/tcl*.dll", "include/**"]:
+        for pattern in [
+            "Lib/**/test/**",
+            "Lib/idlelib/**",
+            "Lib/tkinter/**",
+            "DLLs/tcl*.dll",
+            "DLLs/zlib1.dll",
+            "DLLs/libtommath.dll",
+            "include/**",
+        ]:
             asserts.true(env, repr(pattern) in core_exclude, pattern)
-        asserts.true(env, repr("DLLs/tcl*.dll") in _target(content, "_feature_tkinter"))
+        tkinter_target = _target(content, "_feature_tkinter")
+        for pattern in ["DLLs/tcl*.dll", "DLLs/zlib1.dll", "DLLs/libtommath.dll"]:
+            asserts.true(env, repr(pattern) in tkinter_target, pattern)
 
     return unittest.end(env)
 
