@@ -226,12 +226,12 @@ the string form. Runtime data edges restore the caller's mode.
 
 See `py_binary`'s attribute of the same name for full semantics — the two rules
 share the underlying collision detector. PEP 420 namespace top-levels merge.
-Ordinary directory-valued top-levels and regular-package spans overlay in
-the postorder wheel sequence. Other ordinary top-levels, exact namespace
-entries, and console scripts select the last distinct claimant; incompatible
-namespace prefixes retain the shallower entry. Wheels not represented in
-`PyWheelsInfo` remain on the `.pth` fallback. A duplicate dependency edge
-does not reinsert a wheel.
+Ordinary directory-valued top-levels and regular-package spans overlay in the
+postorder wheel sequence; an overlay collides only on paths the wheels ship
+differently. Other ordinary top-levels, exact namespace entries, and console
+scripts select the last distinct claimant; incompatible namespace prefixes
+retain the shallower entry. Wheels not represented in `PyWheelsInfo` remain on
+the `.pth` fallback. A duplicate dependency edge does not reinsert a wheel.
 
 * "error": Fail analysis or the physical merge action.
 * "warning" (default): Print a warning and apply the permissive behavior above.

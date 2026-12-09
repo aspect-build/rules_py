@@ -151,12 +151,24 @@ def _resolve_virtuals(ctx):
     )
 
 def _make_imports_depset(ctx, extra_imports_depsets = []):
+    deps = getattr(ctx.attr, "deps", [])
     return make_imports_depset(
-        deps = getattr(ctx.attr, "deps", []),
+        deps = deps,
         imports = getattr(ctx.attr, "imports", []),
         workspace_name = ctx.workspace_name,
         label = ctx.label,
         extra_imports_depsets = extra_imports_depsets,
+        # A library with neither sources nor data puts nothing at its
+        # repository's root, and Python 3.15 reports every `.pth` path that does
+        # not exist. Data can hold an importable file, such as a prebuilt
+        # extension module, and a dep without rules_py's PyInfo (such as a
+        # @rules_python target or a cc_library) does not add its repo root to
+        # `imports`, so a wrapper over it must keep it.
+        include_repo_root = bool(
+            getattr(ctx.attr, "srcs", []) or
+            getattr(ctx.attr, "data", []) or
+            any([PyInfo not in target for target in deps]),
+        ),
     )
 
 def _make_wheels_depset(ctx):
