@@ -33,12 +33,11 @@ load(
     _py_layer_tier = "py_layer_tier",
 )
 load("//py/private:py_info.bzl", _PyInfo = "PyInfo")
-load("//py/private:py_library_macro.bzl", _py_library = "py_library")
+load("//py/private:py_library_macro.bzl", _py_library = "py_library", _py_unpacked_wheel = "py_unpacked_wheel")
 load("//py/private:py_pex_binary_macro.bzl", _py_pex_binary = "py_pex_binary")
 load("//py/private:py_pytest_main.bzl", _py_pytest_main = "py_pytest_main")
 load("//py/private:py_pytest_test.bzl", _py_pytest_test = "py_pytest_test")
 load("//py/private:py_unittest_test.bzl", _py_unittest_test = "py_unittest_test")
-load("//py/private:py_unpacked_wheel.bzl", _py_unpacked_wheel = "py_unpacked_wheel")
 load("//py/private/interpreter:current_py_toolchain.bzl", _current_py_toolchain = "current_py_toolchain")
 load("//py/private/interpreter:runtime.bzl", _PyRuntimeInfo = "PyRuntimeInfo")
 load(

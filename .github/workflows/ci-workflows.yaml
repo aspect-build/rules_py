@@ -96,6 +96,7 @@ jobs:
                 - { path: "examples/debugger", slug: "examples-debugger" }
                 - { path: "examples/dev_deps", slug: "examples-dev_deps" }
                 - { path: "examples/django", slug: "examples-django" }
+                - { path: "examples/lazy_deps", slug: "examples-lazy_deps" }
                 - { path: "examples/multi_version", slug: "examples-multi_version" }
                 - { path: "examples/py_binary", slug: "examples-py_binary" }
                 - { path: "examples/py_pex_binary", slug: "examples-py_pex_binary" }

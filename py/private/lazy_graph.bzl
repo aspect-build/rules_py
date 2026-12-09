@@ -336,3 +336,25 @@ def py_lazy_graph_leaf(name, tags = [], **kwargs):
         py_lazy_node(name = name, tags = tags, **kwargs)
     else:
         native.filegroup(name = name, tags = tags, **kwargs)
+
+def declare_lazy_leaf(name, visibility = None, testonly = None):
+    """Declares `<name>.lazy` as the empty node, for a target with no lazy imports of its own.
+
+    Rules that libraries put in `deps` but that are not `py_library` call it, so
+    the `.lazy` node of a dependent finds one. Nothing is declared without
+    `--experimental_dormant_deps`.
+
+    Args:
+        name: the target's name.
+        visibility: the target's visibility.
+        testonly: whether the target is testonly.
+    """
+    if not HAS_DORMANT_DEPS:
+        return
+    native.alias(
+        name = name + LAZY_NODE_SUFFIX,
+        actual = Label("//py:no_lazy_graph"),
+        visibility = visibility,
+        testonly = testonly,
+        tags = ["manual"],
+    )
