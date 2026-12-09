@@ -324,11 +324,14 @@ build:macos --host_platform=//platforms:host_macos
 build:linux --host_platform=//platforms:host_linux
 ```
 
-Use the lowest libc version your machines of that OS run: `platform_version`
-is a compatibility floor, and a tool resolved for a newer version than the
-machine has will not load. A platform's `flags` cannot use `select()`, which
-is why a single checked-in host platform only works when every machine runs
-the same OS. The same declaration belongs on any platform registered with
+Use the lowest libc version your machines of that OS run: `platform_version` is
+a compatibility floor, and a tool resolved for a newer version than the machine
+has will not load. The host platform is also the target platform of any build
+that does not set `--platforms`, so these `flags` apply to local builds that
+are not crossbuilds too, and they take precedence over the same flags given on
+the command line. A platform's `flags` cannot use `select()`, which is why a
+single checked-in host platform only works when every machine runs the same OS.
+The same declaration belongs on any platform registered with
 `--extra_execution_platforms`, such as a remote execution pool; without it,
 that pool's tools inherit whatever the target platform set.
 
