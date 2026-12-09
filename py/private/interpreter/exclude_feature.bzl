@@ -2,15 +2,15 @@
 
 Usage:
     bazel build //... \
-        --@aspect_rules_py//py/private/interpreter:exclude_feature=headers \
-        --@aspect_rules_py//py/private/interpreter:exclude_feature=tkinter
+        --@rules_py//py/private/interpreter:exclude_feature=headers \
+        --@rules_py//py/private/interpreter:exclude_feature=tkinter
 
 Each value accumulates. In a generated interpreter repo, a config_setting
 like:
 
     config_setting(
         name = "_exclude_headers",
-        flag_values = {"@aspect_rules_py//py/private/interpreter:exclude_feature": "headers"},
+        flag_values = {"@rules_py//py/private/interpreter:exclude_feature": "headers"},
     )
 
 will match if "headers" is among the accumulated --exclude_feature values.
@@ -31,7 +31,12 @@ exclude_feature_flag = rule(
 
 # Feature definitions: maps feature name to the glob patterns it claims
 # from the interpreter install tree. Used by the interpreter repo rule
-# to generate per-feature filegroups.
+# to generate per-feature filegroups. `{stdlib}` is the standard library
+# directory: lib/python3.14 or lib/python3.14t on POSIX, Lib on Windows.
+# `include` patterns apply to every install layout and may match nothing
+# where a layout lacks the feature. A feature whose files sit at different
+# paths in the POSIX and Windows layouts lists them in `include_posix` and
+# `include_windows`.
 INTERPRETER_FEATURES = {
     "headers": {
         "include": ["include/**"],
@@ -42,9 +47,9 @@ INTERPRETER_FEATURES = {
         "doc": "Man pages and documentation",
     },
     "tkinter": {
-        "include": [
-            "lib/python{major}.{minor}/tkinter/**",
-            "lib/python{major}.{minor}/lib-dynload/_tkinter*",
+        "include": ["{stdlib}/tkinter/**"],
+        "include_posix": [
+            "{stdlib}/lib-dynload/_tkinter*",
             "lib/libtcl*",
             "lib/libtk*",
             "lib/tcl*/**",
@@ -52,32 +57,44 @@ INTERPRETER_FEATURES = {
             "lib/itcl*/**",
             "lib/thread*/**",
         ],
+        "include_windows": [
+            "DLLs/_tkinter*.pyd",
+            "DLLs/tcl*.dll",
+            "DLLs/tk*.dll",
+            # Tcl's zlib and libtommath (Tcl 9 in Python 3.14). CPython compiles
+            # its own zlib into the interpreter DLL:
+            # https://github.com/python/cpython/blob/v3.13.5/PCbuild/pythoncore.vcxproj
+            "DLLs/zlib1.dll",
+            "DLLs/libtommath.dll",
+            "tcl/**/*.dll",
+            "tcl/**/*.py",
+        ],
         "doc": "Tk GUI bindings",
     },
     "idle": {
-        "include": ["lib/python{major}.{minor}/idlelib/**"],
+        "include": ["{stdlib}/idlelib/**"],
         "doc": "IDLE editor",
     },
     "ensurepip": {
-        "include": ["lib/python{major}.{minor}/ensurepip/**"],
+        "include": ["{stdlib}/ensurepip/**"],
         "doc": "pip bootstrapper (bundled pip/setuptools wheels)",
     },
     "config": {
-        "include": ["lib/python{major}.{minor}/config-*/**"],
+        "include": ["{stdlib}/config-*/**"],
         "doc": "Build/link configuration and static libraries",
     },
     "pydoc": {
-        "include": ["lib/python{major}.{minor}/pydoc_data/**"],
+        "include": ["{stdlib}/pydoc_data/**"],
         "doc": "pydoc HTML templates",
     },
     "lib2to3": {
-        "include": ["lib/python{major}.{minor}/lib2to3/**"],
+        "include": ["{stdlib}/lib2to3/**"],
         "doc": "Python 2 to 3 conversion tool",
     },
     "turtle": {
         "include": [
-            "lib/python{major}.{minor}/turtle.py",
-            "lib/python{major}.{minor}/turtledemo/**",
+            "{stdlib}/turtle.py",
+            "{stdlib}/turtledemo/**",
         ],
         "doc": "Turtle graphics",
     },

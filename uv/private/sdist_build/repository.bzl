@@ -160,6 +160,21 @@ def _config_settings_attr(config_settings):
     lines = ["        {}: {},".format(repr(key), repr(config_settings[key])) for key in sorted(config_settings)]
     return "\n    config_settings = {{\n{}\n    }},".format("\n".join(lines))
 
+def _is_reproducible(configure_command, inspection):
+    """Whether this sdist_build repo is safe for Bazel's repo contents cache.
+
+    Without a configure tool the generated BUILD depends only on declared
+    inputs. With a tool, reproducibility is opt-in via `"reproducible": true`
+    in its JSON output; any tool failure, omission, or non-true value stays
+    non-reproducible.
+    """
+    if not configure_command:
+        return True
+    if inspection == None:
+        return False
+    value = inspection.get("reproducible")
+    return type(value) == "bool" and value
+
 def _sdist_build_impl(repository_ctx):
     """Prepares a repository for building a wheel from a source distribution (sdist).
 
@@ -195,7 +210,6 @@ def _sdist_build_impl(repository_ctx):
     is_native_override = repository_ctx.attr.is_native
     archive_path = _resolve_archive_path(repository_ctx)
     inspection = _run_configure_tool(repository_ctx, archive_path, available_deps) if archive_path else None
-    inspection_failed = bool(archive_path and repository_ctx.attr.configure_command) and inspection == None
 
     if is_native_override == "auto":
         if inspection != None:
@@ -274,7 +288,7 @@ def _sdist_build_impl(repository_ctx):
     monitor_memory_attr = ""
     if repository_ctx.attr.monitor_memory:
         all_deps = [
-            "@aspect_rules_py//uv/private/pep517_whl/tools:tools",
+            "@rules_py//uv/private/pep517_whl/tools:tools",
         ] + all_deps
         monitor_memory_attr = "\n    monitor_memory = True,"
 
@@ -326,7 +340,7 @@ def _sdist_build_impl(repository_ctx):
     frontend_target = ""
     tool = ":build_tool"
     if is_native:
-        frontend_load = "\nload(\"@aspect_rules_py//uv/private/pep517_whl:frontend.bzl\", \"pep517_frontend\")"
+        frontend_load = "\nload(\"@rules_py//uv/private/pep517_whl:frontend.bzl\", \"pep517_frontend\")"
         frontend_target = """
 pep517_frontend(
     name = "frontend",
@@ -336,13 +350,13 @@ pep517_frontend(
         tool = ":frontend"
 
     repository_ctx.file("BUILD.bazel", content = """
-load("@aspect_rules_py//uv/private/pep517_whl:{rule}.bzl", "{rule}"){frontend_load}
-load("@aspect_rules_py//py:defs.bzl", "py_binary")
+load("@rules_py//uv/private/pep517_whl:{rule}.bzl", "{rule}"){frontend_load}
+load("@rules_py//py:defs.bzl", "py_binary")
 
 py_binary(
     name = "build_tool",
-    main = "@aspect_rules_py//uv/private/pep517_whl/tools:build_helper.py",
-    srcs = ["@aspect_rules_py//uv/private/pep517_whl/tools:build_helper.py"],
+    main = "@rules_py//uv/private/pep517_whl/tools:build_helper.py",
+    srcs = ["@rules_py//uv/private/pep517_whl/tools:build_helper.py"],
     deps = {deps},
     include_console_scripts = True,
 )
@@ -375,9 +389,11 @@ exports_files(
         toolchain_attrs = toolchain_attrs,
     ))
 
-    # A failed inspection (e.g. the tool's timeout under load) falls back to a
-    # pure-Python guess that must not be shared through the repo contents cache.
-    return repository_ctx.repo_metadata(reproducible = not inspection_failed)
+    # Reproducible only when no configure tool ran or the tool explicitly
+    # declared `"reproducible": true` in its JSON output.
+    return repository_ctx.repo_metadata(
+        reproducible = _is_reproducible(repository_ctx.attr.configure_command, inspection),
+    )
 
 sdist_build = repository_rule(
     implementation = _sdist_build_impl,
@@ -435,4 +451,6 @@ sdist_build = repository_rule(
 sdist_build_test_util = struct(
     config_settings_attr = _config_settings_attr,
     env_attr = _env_attr,
+    is_reproducible = _is_reproducible,
+    sdist_build_impl = _sdist_build_impl,
 )

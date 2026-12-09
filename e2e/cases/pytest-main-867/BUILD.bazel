@@ -1,4 +1,4 @@
-load("@aspect_rules_py//py:defs.bzl", "py_pytest_main", "py_pytest_test", "py_test")
+load("@rules_py//py:defs.bzl", "py_pytest_main", "py_pytest_test", "py_test")
 
 # Regression test for #867: cross-repo test discovery must find tests in the
 # consumer repo, not autodiscover from the runfiles root.
@@ -47,6 +47,13 @@ py_pytest_test(
     data = ["test_unrelated_fail.py"],
     dep_group = "pytest-main-867",
     deps = ["@pypi_pytest_main_867//pytest"],
+)
+
+# Regression for #1679: a py_pytest_test defined in an external repo must find
+# its .pytest_paths file under ../<repo>/. The suite pulls it into //... .
+test_suite(
+    name = "external_target_test",
+    tests = ["@test_driver_extrepo//:ext_target_pytest_test"],
 )
 
 # Baked pytest_args exercise py_pytest_test's per-test codegen branch (which

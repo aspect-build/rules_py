@@ -38,17 +38,15 @@ workspace above must not carry: its `.bazelrc` turns on the rules_python provide
 compatibility layer, so rules_python `py_*` targets can depend on a rules_py `py_library`.
 Its `test.sh` asserts the same dependency is rejected with the flag off.
 
+`lazy-deps` is separate because it needs `--experimental_dormant_deps`, which the
+workspace above must not carry: its `.bazelrc` turns it on, so `lazy_deps`
+become dormant dependencies of each library's `.lazy` node. Its
+`test.sh` asserts that the same cycle fails as eager deps and without the flag.
+
 `rules-lint-ty` type-checks rules_py targets with aspect_rules_lint's ty aspect,
 proving that `pyi_deps` resolve for ty while staying out of the runnable
 program. It needs the same compatibility flag, since rules_lint reads
 rules_python's `PyInfo`.
-
-`remote-repo-contents-cache` asserts that `sdist_build` repositories are served
-from `--experimental_remote_repo_contents_cache` (Bazel ≥ 8.8.0). Its `test.sh`
-starts a local `bazel-remote`, populates it from one empty client and checks
-that a second empty client reuses every `sdist_build` instead of running the
-rule. It is isolated so populating from scratch fetches only its own small
-graph.
 
 `rules-python-protobuf` contains protobuf's native `py_proto_library` and
 rules_proto_grpc_python consumer tests. Keeping both generators here prevents
