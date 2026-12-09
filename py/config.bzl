@@ -21,7 +21,7 @@ string_flag(
         name = name,
         build_setting_default = "<unset>",
         scope = "project",
-        visibility = ["@aspect_rules_py//py:__subpackages__"],
+        visibility = ["@rules_py//py:__subpackages__"],
     )
     for name in ["baseline_python_version", "baseline_rules_python_version"]
 ]
@@ -56,7 +56,7 @@ def _config_impl(module_ctx):
                 fail("python_version_scope may only be configured once")
             configured = True
             scope = tag.scope
-    _config_repo(name = "aspect_rules_py_config", python_version_scope = scope)
+    _config_repo(name = "rules_py_config", python_version_scope = scope)
     return module_ctx.extension_metadata(reproducible = True)
 
 python_config = module_extension(

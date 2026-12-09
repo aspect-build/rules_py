@@ -3,7 +3,7 @@
 A Python binding and its build tools need the selected interpreter version; a
 C++ or Rust library underneath the binding usually does not. Bazel's project
 scope lets the root module name the packages that own the
-`@aspect_rules_py//py:python_version` flag. Targets outside them see the version
+`@rules_py//py:python_version` flag. Targets outside them see the version
 given on the command line, so binaries transitioned to different Python versions
 share one configuration of their Python-independent native dependencies.
 
@@ -15,7 +15,7 @@ rulesets.
 
 ```starlark
 # MODULE.bazel
-python_config = use_extension("@aspect_rules_py//py:config.bzl", "python_config")
+python_config = use_extension("@rules_py//py:config.bzl", "python_config")
 python_config.python_version_scope(scope = "project")
 ```
 
@@ -25,9 +25,9 @@ python_config.python_version_scope(scope = "project")
   version.
 - `"universal"`: the version reaches every target, including exec tools.
 
-Without the tag, the flag keeps Bazel's default scope. On Bazel 10, which
-enables `--incompatible_exclude_starlark_flags_from_exec_config` by default,
-that resets the version in exec configurations.
+Without the tag, the flag is `"universal"`, so exec tools keep the version
+even on Bazel 10, which enables
+`--incompatible_exclude_starlark_flags_from_exec_config` by default.
 
 Project scope requires Bazel 9.2 or later. Older releases drop project-scoped
 flags on exec transitions, so even owned exec tools would lose the version
@@ -49,7 +49,7 @@ project = {
     "active_directories": {
         "default": [
             "//bindings",
-            "@@aspect_rules_py+",
+            "@@rules_py+",
             "@@rules_python+",
         ],
     },
@@ -79,7 +79,7 @@ the same root `PROJECT.scl`.
 
 ## Command-line baseline
 
-Pass a fixed `--@aspect_rules_py//py:python_version=<version>` and set
+Pass a fixed `--@rules_py//py:python_version=<version>` and set
 `python_version` on the binaries. Outside the owned packages, Bazel restores
 that command-line value, not the flag's declared default. Invocations with
 different command-line versions therefore still build native dependencies in

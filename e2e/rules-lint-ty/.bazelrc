@@ -1,5 +1,7 @@
+# The root's Aspect rc; see e2e/crossbuild/.bazelrc for why .aspect/generated/ is committed here.
+try-import %workspace%/../../.aspect/bazelrc
 import %workspace%/../../bazel/workspace.bazelrc
 
 # rules_lint's ty aspect reads @rules_python's PyInfo, which rules_py emits
 # only under the provider compatibility layer.
-common --@aspect_rules_py//py:emit_rules_python_providers
+common --@rules_py//py:emit_rules_python_providers

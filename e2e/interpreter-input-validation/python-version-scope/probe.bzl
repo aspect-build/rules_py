@@ -1,7 +1,7 @@
 """Analysis assertions for target and exec configuration propagation."""
 
 # buildifier: disable=bzl-visibility
-load("@aspect_rules_py//py/private:transitions.bzl", "python_transition")
+load("@rules_py//py/private:transitions.bzl", "python_transition")
 
 VersionInfo = provider("Observed version propagation through the fixture graph.", fields = ["value", "native", "tool"])
 

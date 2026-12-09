@@ -602,12 +602,68 @@ def _metadata_duplicates_test_impl(ctx):
     )
     return unittest.end(env)
 
+def _directory_collision_reporting_test_impl(ctx):
+    """A merged top-level directory leaves its collisions to the merge action.
+
+    `PySiteMerge` reports each path the wheels ship differently, so a merge
+    records nothing at analysis. A native root, or a claim not known to be a
+    directory, keeps one wheel's copy, and the shared name is reported.
+    """
+    env = unittest.begin(ctx)
+    mock_ctx = _mock_ctx(ctx.label)
+    sp_a = "external/pypi_a/site-packages"
+    sp_b = "external/pypi_b/site-packages"
+
+    def resolve(claim_b):
+        wheels = [
+            _make_wheel(
+                site_packages_rfpath = sp_a,
+                tl_claims = [("pkg", _claim(sp_a, is_dir = True))],
+                top_levels = ["pkg"],
+            ),
+            _make_wheel(
+                site_packages_rfpath = sp_b,
+                tl_claims = [("pkg", claim_b)],
+                top_levels = ["pkg"],
+            ),
+        ]
+        return resolve_wheel_collisions(mock_ctx, wheels, console_scripts = True)
+
+    reported = [("top-level", "pkg", sp_a, sp_b)]
+
+    top_level, _, _, merge_groups, _, collisions = resolve(_claim(sp_b, is_dir = True))
+    asserts.equals(env, [], collisions)
+    asserts.equals(env, [("pkg", [sp_a, sp_b])], [(g.root, g.site_packages_list) for g in merge_groups])
+    asserts.false(env, "pkg" in top_level, "a merged directory must not also be projected")
+
+    # A namespace portion merging with a regular package is still a merge.
+    _, _, _, merge_groups, _, collisions = resolve(_claim(sp_b, is_ns = True, is_dir = True))
+    asserts.equals(env, [], collisions)
+    asserts.equals(env, 1, len(merge_groups))
+
+    # A claim not known to be a directory may be a file the merge skips.
+    _, _, _, merge_groups, _, collisions = resolve(_claim(sp_b, is_ns = True))
+    asserts.equals(env, reported, [(c.what, c.name, c.a, c.b) for c in collisions])
+    asserts.equals(env, 1, len(merge_groups))
+
+    top_level, _, _, merge_groups, _, collisions = resolve(_claim(sp_b, is_dir = True, is_native = True))
+    asserts.equals(env, reported, [(c.what, c.name, c.a, c.b) for c in collisions])
+    asserts.equals(env, [], merge_groups)
+    asserts.equals(env, sp_b, top_level["pkg"])
+
+    top_level, _, _, merge_groups, _, collisions = resolve(_claim(sp_b))
+    asserts.equals(env, reported, [(c.what, c.name, c.a, c.b) for c in collisions])
+    asserts.equals(env, [], merge_groups)
+    asserts.equals(env, sp_b, top_level["pkg"])
+    return unittest.end(env)
+
 _single_wheel_test = unittest.make(_single_wheel_test_impl)
 _metadata_duplicates_test = unittest.make(_metadata_duplicates_test_impl)
 _namespace_merge_test = unittest.make(_namespace_merge_test_impl)
 _console_script_collision_test = unittest.make(_console_script_collision_test_impl)
 _regular_collision_keeps_fallback_test = unittest.make(_regular_collision_keeps_fallback_test_impl)
 _entryless_namespace_keeps_fallback_test = unittest.make(_entryless_namespace_keeps_fallback_test_impl)
+_directory_collision_reporting_test = unittest.make(_directory_collision_reporting_test_impl)
 _data_file_collision_test = unittest.make(_data_file_collision_test_impl)
 _data_file_reserved_path_test = unittest.make(_data_file_reserved_path_test_impl)
 _data_file_nesting_test = unittest.make(_data_file_nesting_test_impl)
@@ -629,6 +685,7 @@ def virtuals_resolvers_test_suite(name):
         _console_script_collision_test,
         _regular_collision_keeps_fallback_test,
         _entryless_namespace_keeps_fallback_test,
+        _directory_collision_reporting_test,
         _data_file_collision_test,
         _data_file_reserved_path_test,
         _data_file_nesting_test,

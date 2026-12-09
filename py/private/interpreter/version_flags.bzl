@@ -1,7 +1,7 @@
 """The Python version flag and the baselines terminals capture from it."""
 
-load("@aspect_rules_py_config//:config.bzl", "PYTHON_VERSION_SCOPE")
 load("@bazel_skylib//rules:common_settings.bzl", "string_flag")
+load("@rules_py_config//:config.bzl", "PYTHON_VERSION_SCOPE")
 
 # buildifier: disable=unnamed-macro
 def python_version_flags():
@@ -14,12 +14,12 @@ def python_version_flags():
         # split on them alone.
         native.alias(
             name = "python_version",
-            actual = "@aspect_rules_py_config//:python_version",
+            actual = "@rules_py_config//:python_version",
         )
         for name in ["baseline_python_version", "baseline_rules_python_version"]:
             native.alias(
                 name = name,
-                actual = "@aspect_rules_py_config//:" + name,
+                actual = "@rules_py_config//:" + name,
                 visibility = ["//py:__subpackages__"],
             )
         return
@@ -27,7 +27,7 @@ def python_version_flags():
     string_flag(
         name = "python_version",
         build_setting_default = "",
-        scope = PYTHON_VERSION_SCOPE or None,
+        scope = PYTHON_VERSION_SCOPE or "universal",
     )
 
     # Internal transition scratch state. Python terminals capture the version
