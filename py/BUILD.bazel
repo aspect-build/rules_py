@@ -1,5 +1,5 @@
 load("@bazel_lib//:bzl_library.bzl", "bzl_library")
-load("@bazel_skylib//rules:common_settings.bzl", "string_flag")
+load("@bazel_skylib//rules:common_settings.bzl", "bool_flag", "string_flag")
 load("//py/private:lazy_graph.bzl", "py_lazy_graph_leaf")
 load("//py/private:pyc.bzl", "PRECOMPILE_MODES", "PYC_MODES")
 load("//py/private/interpreter:launcher.bzl", "py_interpreter_launcher")
@@ -91,6 +91,15 @@ string_flag(
 label_flag(
     name = "layer_tier",
     build_setting_default = "//py/private:default_layer_tier",
+    visibility = ["//visibility:public"],
+)
+
+# Materializes the `lazy_deps` of py_library into the executables that reach
+# them. Needs --experimental_dormant_deps; without it, or with it alone,
+# `lazy_deps` join `deps` and no executable resolves a `.lazy` node.
+bool_flag(
+    name = "enable_lazy_deps",
+    build_setting_default = False,
     visibility = ["//visibility:public"],
 )
 

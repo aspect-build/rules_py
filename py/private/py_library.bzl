@@ -6,7 +6,7 @@ without binding them to a particular version of that package.
 
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
-load("//py/private:lazy_graph.bzl", "HAS_DORMANT_DEPS", "PyLazyClosureInfo", "lazy_closure_info", "lazy_deps_of", "type_deps_of")
+load("//py/private:lazy_graph.bzl", "HAS_DORMANT_DEPS", "LAZY_LIBRARY_ATTRS", "PyLazyClosureInfo", "lazy_closure_info", "lazy_deps_of", "type_deps_of")
 load("//py/private:providers.bzl", "PyWheelsInfo")
 load("//py/private:pth.bzl", "make_imports_depset")
 load("//py/private:py_info.bzl", "PyInfo")
@@ -249,7 +249,7 @@ def _py_library_impl(ctx):
     providers.append(OutputGroupInfo(**{PYC_OUTPUT_GROUP: pyc.all}))
     providers.append(PycInfo(transitive = pyc.all, own = pyc.own, precompile = None, tag = pyc.tag, runfiles_bytecode = None))
     if HAS_DORMANT_DEPS:
-        providers.append(lazy_closure_info(ctx.label, ctx.attr.lazy_dep_labels, ctx.attr.deps))
+        providers.append(lazy_closure_info(ctx, ctx.attr.lazy_dep_labels, ctx.attr.deps))
 
     if getattr(ctx.attr, "_emit_rules_python_providers", None) and ctx.attr._emit_rules_python_providers[BuildSettingInfo].value:
         # Compatibility shim for trees mid-migration: keeps not-yet-converted
@@ -352,11 +352,8 @@ py_library = rule(
     implementation = py_library_utils.implementation,
     attrs = dict({
         "virtual_deps": attr.string_list(allow_empty = True, default = []),
-        "lazy_dep_labels": attr.string_list(
-            doc = "Internal, set by the `py_library` macro: the labels of `lazy_deps`, for the closure check of executables.",
-        ),
         "_emit_rules_python_providers": attr.label(default = "//py/private:emit_rules_python_providers"),
-    }, **dict(py_library_utils.attrs, **PYC_ATTRS)),
+    }, **dict(py_library_utils.attrs, **dict(PYC_ATTRS, **LAZY_LIBRARY_ATTRS))),
     provides = py_library_utils.py_library_providers + ([PyLazyClosureInfo] if HAS_DORMANT_DEPS else []),
     toolchains = PYC_TOOLCHAINS,
 )

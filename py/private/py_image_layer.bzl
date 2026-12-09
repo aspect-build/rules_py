@@ -300,9 +300,13 @@ def _terminal_venv(ctx):
     return value
 
 def _collect_from_deps(ctx, provider):
-    """Walk deps/data/actual/venv and return a list of provider values from each matching dep."""
+    """Walk deps/data/actual/venv and return a list of provider values from each matching dep.
+
+    `_lazy` holds the libraries a venv materialized from `lazy_deps`
+    (`--@rules_py//py:enable_lazy_deps`); they ship like any other dep.
+    """
     results = []
-    for attr_name in ["deps", "data"]:
+    for attr_name in ["deps", "data", "_lazy"]:
         for dep in getattr(ctx.rule.attr, attr_name, []):
             if provider in dep:
                 results.append(dep[provider])
@@ -568,7 +572,7 @@ def _layer_aspect_impl(target, ctx):
         own_python.append(depset(ctx.rule.files.srcs))
         if PycInfo in target:
             own_bytecode.append(target[PycInfo].own)
-        own_source.extend(_opaque_dep_files(ctx.rule.attr, ("data", "deps")))
+        own_source.extend(_opaque_dep_files(ctx.rule.attr, ("data", "deps", "_lazy")))
         if PY_TOOLCHAIN in ctx.rule.toolchains:
             py_tc = ctx.rule.toolchains[PY_TOOLCHAIN]
             if _LayerInfo in py_tc:
@@ -603,7 +607,7 @@ def _layer_aspect_impl(target, ctx):
 
 _layer_aspect = aspect(
     implementation = _layer_aspect_impl,
-    attr_aspects = ["deps", "data", "actual", "venv", "resolutions"],
+    attr_aspects = ["deps", "data", "actual", "venv", "resolutions", "_lazy"],
     attrs = {
         "_layer_tier": attr.label(
             default = "//py:layer_tier",
