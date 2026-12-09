@@ -209,7 +209,9 @@ def parse_compression_flag(value, flag_name):
     Returns:
         A codec struct consumed by `codec_tar_args` / `codec_tools`.
     """
-    algorithm, _, level = value.partition(":")
+    algorithm, separator, level = value.partition(":")
+    if separator and not level:
+        fail("%s must be algorithm or algorithm:level, got %r" % (flag_name, value))
     return make_codec(algorithm, level, flag_name)
 
 def _py_layer_compressor_impl(ctx):

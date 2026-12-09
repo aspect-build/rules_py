@@ -257,3 +257,47 @@ non_oci_flag_rejected_test = analysistest.make(
     expect_failure = True,
     config_settings = {_LAYER_COMPRESSION: "xz"},
 )
+
+def _pip_layer_tars(env):
+    """The pip-package tars of the target under test, split into (merged, solo)."""
+    files = analysistest.target_under_test(env)[DefaultInfo].files.to_list()
+    merged = [f for f in files if "_merged_pip_layer_" in f.short_path]
+    solo = [f for f in files if "_pip_layer_tar" in f.basename]
+    asserts.true(env, merged, "expected a merged pip-package tar, got %s" % [f.short_path for f in files])
+    asserts.true(env, solo, "expected a single-package pip tar, got %s" % [f.short_path for f in files])
+    return merged + solo
+
+def _assert_pip_layers_end_with(env, extension):
+    for tar in _pip_layer_tars(env):
+        asserts.true(env, tar.basename.endswith(extension), "expected *%s, got %s" % (extension, tar.short_path))
+
+def _pip_layers_unset_flag_impl(ctx):
+    env = analysistest.begin(ctx)
+
+    # The layer aspects build these tars at the pip targets, through
+    # _codec_for, not through the rule's own groups.
+    _assert_pip_layers_end_with(env, ".tar.gz")
+    return analysistest.end(env)
+
+pip_layers_unset_flag_test = analysistest.make(_pip_layers_unset_flag_impl)
+
+def _pip_layers_flag_zstd_impl(ctx):
+    env = analysistest.begin(ctx)
+    _assert_pip_layers_end_with(env, ".tar.zst")
+    return analysistest.end(env)
+
+pip_layers_flag_zstd_test = analysistest.make(
+    _pip_layers_flag_zstd_impl,
+    config_settings = {_LAYER_COMPRESSION: "zstd:3"},
+)
+
+def _levelless_flag_rejected_impl(ctx):
+    env = analysistest.begin(ctx)
+    asserts.expect_failure(env, "--@rules_py//py:layer_compression must be algorithm or algorithm:level, got \"gzip:\"")
+    return analysistest.end(env)
+
+levelless_flag_rejected_test = analysistest.make(
+    _levelless_flag_rejected_impl,
+    expect_failure = True,
+    config_settings = {_LAYER_COMPRESSION: "gzip:"},
+)
