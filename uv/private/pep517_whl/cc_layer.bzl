@@ -13,6 +13,9 @@ _CC_DISABLED_FEATURES = [
 
 _PATH_FLAG_PREFIXES = ("-I", "-L", "-isysroot", "-iwithsysroot", "-isystem", "-B")
 
+# Execroot-relative roots a `-flag=<path>` value may start with.
+_EXECROOT_ROOTS = ("external/", "bazel-out/")
+
 CC_LAYER_ATTRS = {
     "_os_linux": attr.label(default = "@platforms//os:linux"),
     "_os_macos": attr.label(default = "@platforms//os:macos"),
@@ -41,6 +44,13 @@ def _absolutize_flag(flag):
             rest = flag[len(pfx):]
             if rest and not rest.startswith("/") and "/" in rest:
                 return pfx + _EXECROOT_MARKER + "/" + rest
+
+    # `-resource-dir=`, `-fsanitize-ignorelist=`, `-Wl,--opt=` and similar
+    # carry an execroot-relative path after the first `=`. `--sysroot=` is
+    # left to build_helper's _absolutize_sysroot_flags.
+    name, sep, value = flag.partition("=")
+    if sep and name != "--sysroot" and value.startswith(_EXECROOT_ROOTS):
+        return name + sep + _EXECROOT_MARKER + "/" + value
     return flag
 
 def get_target_platform(ctx):
@@ -73,8 +83,9 @@ def get_target_platform(ctx):
 def extract_cc_layer(ctx, cc_toolchain):
     """Extract CC toolchain tools, flags, and target platform info.
 
-    Called only in cross-compilation mode. The native path relies on the
-    existing _cc_toolchain_inputs_and_tools + backend self-discovery.
+    Called for cross builds and for native builds whose toolchain carries a
+    feature configuration: a hermetic toolchain supplies its libc headers,
+    crt objects and runtime only through these flags.
 
     Args:
         ctx: The rule context. Must include CC_LAYER_ATTRS and
@@ -88,6 +99,8 @@ def extract_cc_layer(ctx, cc_toolchain):
             cflags, cxxflags  — joined compile flags (absolutized),
             ldflags           — joined executable linker flags (absolutized),
             ldshared_flags    — joined shared-lib linker flags (absolutized),
+            action_env        — the toolchain's env for its compile and link actions,
+            execution_requirements — what those actions need of the executor,
             ccshared          — "-fPIC" or "",
             target_os         — "linux" | "darwin" | "windows" | None,
             target_cpu        — "x86_64" | "aarch64" | "arm" | "x86" | None,
@@ -159,6 +172,12 @@ def extract_cc_layer(ctx, cc_toolchain):
     }
 
     flags = {}
+
+    # Xcode toolchains name the Xcode and SDK through env and execution
+    # requirements, from which Bazel sets DEVELOPER_DIR and SDKROOT for
+    # wrapped_clang; without them every compile fails.
+    action_env = {}
+    execution_requirements = {}
     for key, action_name in action_map.items():
         if not cc_common.action_is_enabled(
             feature_configuration = feature_configuration,
@@ -171,6 +190,16 @@ def extract_cc_layer(ctx, cc_toolchain):
             variables = vars_map[key],
         )
         flags[key] = " ".join([_absolutize_flag(f) for f in raw])
+        action_env.update(cc_common.get_environment_variables(
+            feature_configuration = feature_configuration,
+            action_name = action_name,
+            variables = vars_map[key],
+        ))
+        for requirement in cc_common.get_execution_requirements(
+            feature_configuration = feature_configuration,
+            action_name = action_name,
+        ):
+            execution_requirements[requirement] = ""
 
     needs_pic = cc_common.action_is_enabled(
         feature_configuration = feature_configuration,
@@ -208,6 +237,8 @@ def extract_cc_layer(ctx, cc_toolchain):
         cxxflags = flags.get("cxx", ""),
         ldflags = flags.get("ld", ""),
         ldshared_flags = flags.get("ldshared", ""),
+        action_env = action_env,
+        execution_requirements = execution_requirements,
         ccshared = "-fPIC" if needs_pic else "",
         target_os = target_os,
         target_cpu = target_cpu,
