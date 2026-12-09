@@ -11,8 +11,8 @@ load("//py/private:providers.bzl", "PyWheelsInfo")
 load("//py/private:pth.bzl", "dep_import_dirs", "make_import_dirs_depset", "make_imports_depset", "own_import_dirs", "own_import_paths")
 load("//py/private:py_info.bzl", "PyInfo")
 load("//py/private:py_info_interop.bzl", "RulesPythonPyInfo", "get_py_info", "get_pyi_imports", "get_transitive_pyi_files", "get_transitive_sources", "has_py_info")
+load("//py/private:pyc.bzl", "PYC_ATTRS", "PYC_OUTPUT_GROUP", "PYC_TOOLCHAINS", "PycInfo", "compile_pyc")
 load("//py/private:transitions.bzl", "reset_python_flags_transition")
-load("//py/private/toolchain:types.bzl", "PY_TOOLCHAIN")
 load("//py/private/type_check:foreign_import_dirs.bzl", "foreign_import_dirs_aspect")
 load("//py/private/type_check:type_check.bzl", "TYPE_CHECK_ATTRS", "TYPE_CHECK_EXEC_GROUPS", "type_check_action")
 
@@ -46,6 +46,12 @@ def _make_srcs_depset(ctx, extra_depsets = []):
         ] + extra_depsets,
     )
 
+def _direct_type_stubs(ctx):
+    # Stubs may sit in `srcs` beside their modules or in `pyi_srcs`, which
+    # mirrors rules_python's attribute. Rules that reuse these helpers without
+    # declaring `pyi_srcs` simply contribute none.
+    return _type_stubs(ctx.files.srcs) + getattr(ctx.files, "pyi_srcs", [])
+
 def _make_pyi_depset(ctx, extra_depsets = []):
     # Stubs are partitioned out of `transitive_sources` to match rules_python's
     # PyInfo shape, where `.pyi` files never count as runtime sources.
@@ -54,7 +60,7 @@ def _make_pyi_depset(ctx, extra_depsets = []):
     pyi_deps = getattr(ctx.attr, "pyi_deps", [])
     return depset(
         order = "postorder",
-        direct = _type_stubs(ctx.files.srcs),
+        direct = _direct_type_stubs(ctx),
         transitive = [
             get_transitive_pyi_files(target)
             for target in ctx.attr.deps
@@ -79,7 +85,8 @@ def _make_import_dirs_depset(ctx, extra_depsets = []):
     imports = getattr(ctx.attr, "imports", [])
     deps = getattr(ctx.attr, "deps", [])
     import_paths = own_import_paths(imports, ctx.workspace_name, ctx.label)
-    import_dirs = own_import_dirs(import_paths, ctx.files.srcs, ctx.workspace_name)
+    own_files = ctx.files.srcs + getattr(ctx.files, "pyi_srcs", [])
+    import_dirs = own_import_dirs(import_paths, own_files, ctx.workspace_name)
     import_dirs += dep_import_dirs(import_paths[:len(imports)], deps, ctx.workspace_name)
     return make_import_dirs_depset(
         deps = deps,
@@ -165,6 +172,7 @@ def _resolve_virtuals(ctx):
         fail("The following dependencies were marked as virtual, but no concrete label providing them was given: {}".format(", ".join(missing)))
 
     return struct(
+        targets = [resolution.target for resolution in resolutions],
         srcs = v_srcs,
         pyi_files = v_pyi_files,
         pyi_imports = v_pyi_imports,
@@ -175,12 +183,24 @@ def _resolve_virtuals(ctx):
     )
 
 def _make_imports_depset(ctx, extra_imports_depsets = []):
+    deps = getattr(ctx.attr, "deps", [])
     return make_imports_depset(
-        deps = getattr(ctx.attr, "deps", []),
+        deps = deps,
         imports = getattr(ctx.attr, "imports", []),
         workspace_name = ctx.workspace_name,
         label = ctx.label,
         extra_imports_depsets = extra_imports_depsets,
+        # A library with neither sources nor data puts nothing at its
+        # repository's root, and Python 3.15 reports every `.pth` path that does
+        # not exist. Data can hold an importable file, such as a prebuilt
+        # extension module, and a dep without rules_py's PyInfo (such as a
+        # @rules_python target or a cc_library) does not add its repo root to
+        # `imports`, so a wrapper over it must keep it.
+        include_repo_root = bool(
+            getattr(ctx.attr, "srcs", []) or
+            getattr(ctx.attr, "data", []) or
+            any([PyInfo not in target for target in deps]),
+        ),
     )
 
 def _make_wheels_depset(ctx):
@@ -234,9 +254,10 @@ def _py_library_impl(ctx):
     instrumented_files_info = _make_instrumented_files_info(ctx)
     wheels = _make_wheels_depset(ctx)
 
+    pyc = compile_pyc(ctx, ctx.files.srcs, ctx.attr.deps)
     providers = [
         DefaultInfo(
-            files = depset(direct = ctx.files.srcs),
+            files = depset(direct = ctx.files.srcs + ctx.files.pyi_srcs),
             default_runfiles = runfiles,
         ),
         PyInfo(
@@ -254,19 +275,21 @@ def _py_library_impl(ctx):
         PyWheelsInfo(
             wheels = wheels,
         ),
-        OutputGroupInfo(
-            _validation = type_check_action(
+        OutputGroupInfo(**{
+            PYC_OUTPUT_GROUP: pyc.all,
+            "_validation": type_check_action(
                 ctx,
                 # A library's own virtual deps only resolve in the binaries
                 # that pick an implementation, so its imports of them can't
                 # be checked here.
-                srcs = [] if getattr(ctx.attr, "virtual_deps", None) else ctx.files.srcs,
+                srcs = [] if getattr(ctx.attr, "virtual_deps", None) else ctx.files.srcs + getattr(ctx.files, "pyi_srcs", []),
                 transitive_sources = transitive_srcs,
                 transitive_pyi_files = transitive_pyi_files,
                 import_dirs = import_dirs,
                 pyi_import_dirs = pyi_import_dirs,
             ),
-        ),
+        }),
+        PycInfo(transitive = pyc.all, own = pyc.own, precompile = None, runfiles_without_pyc = None, tag = pyc.tag, runfiles_bytecode = None),
         instrumented_files_info,
     ]
 
@@ -280,7 +303,7 @@ def _py_library_impl(ctx):
         providers.append(RulesPythonPyInfo(
             imports = depset(transitive = [imports, pyi_imports]),
             transitive_sources = transitive_srcs,
-            direct_pyi_files = depset(_type_stubs(ctx.files.srcs)),
+            direct_pyi_files = depset(_direct_type_stubs(ctx)),
             transitive_pyi_files = transitive_pyi_files,
         ))
 
@@ -292,6 +315,15 @@ _attrs = dict({
 
         `.pyi` type stubs listed here are carried as `PyInfo.transitive_pyi_files`
         rather than as runtime sources.""",
+        allow_files = True,
+    ),
+    "pyi_srcs": attr.label_list(
+        doc = """Type definition files, typically `.pyi` stubs, for this target's modules.
+
+        Like stubs listed in `srcs`, they are carried as `PyInfo.transitive_pyi_files`
+        and never enter runfiles. Use this attribute when the runtime module comes from
+        another rule, such as a native extension or generated code, or when a target
+        ships only stubs. Matches rules_python's attribute of the same name.""",
         allow_files = True,
     ),
     "deps": attr.label_list(
@@ -345,6 +377,7 @@ _providers = [
     DefaultInfo,
     ImportDirsInfo,
     PyInfo,
+    PycInfo,
 ]
 
 py_library_utils = struct(
@@ -368,10 +401,8 @@ py_library = rule(
     attrs = dict({
         "virtual_deps": attr.string_list(allow_empty = True, default = []),
         "_emit_rules_python_providers": attr.label(default = "//py/private:emit_rules_python_providers"),
-    }, **py_library_utils.attrs),
+    }, **dict(py_library_utils.attrs, **PYC_ATTRS)),
     provides = py_library_utils.py_library_providers,
-    # The interpreter toolchain gives the type check its target Python
-    # version. Optional so libraries keep analyzing without one.
-    toolchains = [config_common.toolchain_type(PY_TOOLCHAIN, mandatory = False)],
+    toolchains = PYC_TOOLCHAINS,
     exec_groups = TYPE_CHECK_EXEC_GROUPS,
 )

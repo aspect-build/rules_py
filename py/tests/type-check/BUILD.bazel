@@ -116,6 +116,18 @@ py_library(
 )
 
 py_library(
+    name = "pyi_srcs_only",
+    imports = ["stubs"],
+    pyi_srcs = ["stubs/stub_mod.pyi"],
+)
+
+py_library(
+    name = "uses_pyi_srcs",
+    srcs = ["uses_pyi_srcs.py"],
+    pyi_deps = [":pyi_srcs_only"],
+)
+
+py_library(
     name = "opted_out",
     srcs = ["lib.py"],
     type_check = False,
@@ -215,12 +227,30 @@ checked_test(
 )
 
 checked_test(
+    name = "pyi_srcs_only_test",
+    argv = [
+        "--extra-search-path=py/tests/type-check/stubs",
+        "py/tests/type-check/stubs/stub_mod.pyi",
+    ],
+    target_under_test = ":pyi_srcs_only",
+)
+
+checked_test(
+    name = "uses_pyi_srcs_test",
+    argv = [
+        "--extra-search-path=py/tests/type-check/stubs",
+        "py/tests/type-check/uses_pyi_srcs.py",
+    ],
+    target_under_test = ":uses_pyi_srcs",
+)
+
+checked_test(
     name = "launcher_root_test",
     absent_fragments = ["launcher_only"],
     target_under_test = ":launcher_root",
 )
 
-# --@aspect_rules_py//py:type_check_config replaces the empty default.
+# --@rules_py//py:type_check_config replaces the empty default.
 config_test(
     name = "config_test",
     absent_fragments = ["empty.ty.toml"],

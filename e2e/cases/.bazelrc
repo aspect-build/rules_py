@@ -1,3 +1,5 @@
+# The root's Aspect rc; see e2e/crossbuild/.bazelrc for why .aspect/generated/ is committed here.
+try-import %workspace%/../../.aspect/bazelrc
 import %workspace%/../../bazel/workspace.bazelrc
 
 # Configure a default venv
@@ -10,4 +12,4 @@ common --java_runtime_version=remotejdk_11
 
 # The tests here are not set up to type check successfully (some deliberately
 # ship packages split across wheels, compile modules without stubs, etc.).
-common --@aspect_rules_py//py:type_check=false
+common --@rules_py//py:type_check=false

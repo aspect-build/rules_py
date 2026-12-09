@@ -1,0 +1,116 @@
+load("//py:defs.bzl", "py_pytest_test")
+
+package(default_testonly = True)
+
+# No pytest flags: the launcher's defaults (--verbose, no cacheprovider) apply.
+py_pytest_test(
+    name = "default_args_test",
+    srcs = ["default_args_test.py"],
+    deps = ["@pypi//pytest"],
+)
+
+# A positional arg (here the test's own path, which pytest dedups) is not a
+# flag, so both defaults still apply.
+py_pytest_test(
+    name = "positional_args_test",
+    srcs = ["default_args_test.py"],
+    args = ["py/tests/pytest-args/default_args_test.py"],
+    deps = ["@pypi//pytest"],
+)
+
+# Unrelated baked flags (including a `-k` expression containing `verbose`)
+# keep both defaults.
+py_pytest_test(
+    name = "unrelated_baked_flag_test",
+    srcs = ["default_args_test.py"],
+    pytest_args = [
+        "-x",
+        "-k",
+        "verbose_ignored or test_defaults",
+    ],
+    deps = ["@pypi//pytest"],
+)
+
+# Unrelated runtime flags keep both defaults too.
+py_pytest_test(
+    name = "unrelated_cli_flag_test",
+    srcs = ["default_args_test.py"],
+    args = [
+        "-s",
+        "-o",
+        "junit_family=xunit2",
+    ],
+    deps = ["@pypi//pytest"],
+)
+
+# A verbosity flag drops `--verbose` while leaving `cacheprovider` disabled.
+py_pytest_test(
+    name = "quiet_baked_args_test",
+    srcs = ["quiet_args_test.py"],
+    pytest_args = ["-q"],
+    deps = ["@pypi//pytest"],
+)
+
+# Grouped short flags (`-xq`) at runtime also drop `--verbose` without enabling
+# `cacheprovider`.
+py_pytest_test(
+    name = "quiet_cli_args_test",
+    srcs = ["quiet_args_test.py"],
+    args = ["-xq"],
+    deps = ["@pypi//pytest"],
+)
+
+# A cache-dependent flag (`--lf`) enables `cacheprovider` while keeping
+# `--verbose`. The cache dir is pointed at TEST_TMPDIR.
+py_pytest_test(
+    name = "lf_baked_args_test",
+    srcs = ["cacheprovider_args_test.py"],
+    pytest_args = [
+        "--lf",
+        "-o",
+        "cache_dir=$TEST_TMPDIR/pytest_cache",
+    ],
+    deps = ["@pypi//pytest"],
+)
+
+# Explicitly requesting `-p cacheprovider` at runtime enables it while keeping
+# `--verbose`.
+py_pytest_test(
+    name = "plugin_cli_args_test",
+    srcs = ["cacheprovider_args_test.py"],
+    args = [
+        "-p",
+        "cacheprovider",
+        "-o",
+        "cache_dir=$$TEST_TMPDIR/pytest_cache",
+    ],
+    deps = ["@pypi//pytest"],
+)
+
+# Combining a verbosity flag and a cacheprovider flag in `pytest_args` overrides
+# both defaults.
+py_pytest_test(
+    name = "baked_args_test",
+    srcs = ["override_args_test.py"],
+    pytest_args = [
+        "-q",
+        "--lf",
+        "-o",
+        "cache_dir=$TEST_TMPDIR/pytest_cache",
+    ],
+    deps = ["@pypi//pytest"],
+)
+
+# Combining both flags on the command line overrides both defaults as well.
+py_pytest_test(
+    name = "cli_args_test",
+    srcs = ["override_args_test.py"],
+    args = [
+        "-q",
+        "-p",
+        "cacheprovider",
+        "-o",
+        "cache_dir=$$TEST_TMPDIR/pytest_cache",
+    ],
+    deps = ["@pypi//pytest"],
+)

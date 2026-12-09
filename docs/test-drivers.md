@@ -21,7 +21,7 @@ run as a generic `py_test` with an explicit `main`.
 ## pytest
 
 ```starlark
-load("@aspect_rules_py//py:defs.bzl", "py_pytest_test")
+load("@rules_py//py:defs.bzl", "py_pytest_test")
 
 py_pytest_test(
     name = "test_foo",
@@ -33,7 +33,14 @@ py_pytest_test(
 Include the `pytest` package (and `coverage`, for coverage) in `deps`. Baked
 pytest args or a working directory go on the `pytest_args` / `chdir`
 attributes; runtime args (forwarded to `sys.argv`) go on the standard `args`
-attribute.
+attribute. By default pytest runs with `--verbose` and without the
+`cacheprovider` plugin. Each default is dropped independently when you pass a
+flag that controls it, either baked in `pytest_args` or at runtime: a verbosity
+flag (`-q`/`--quiet`, `-v`/`--verbose`, `--verbosity`) drops `--verbose`, and
+`-p cacheprovider` or a cache-dependent flag (`--lf`/`--ff`/`--nf`/`--lfnf`,
+`--cache-show`, `--cache-clear`, `--sw`/`--stepwise`) drops
+`-p no:cacheprovider`. Unrelated flags (such as `-x`, `-k`, `-s`, `-o`) and
+positional args keep both defaults.
 
 Every file in `srcs` is a test module that pytest collects — collection is
 scoped to the target's own `srcs`, not the whole runfiles tree. Put importable
@@ -59,7 +66,7 @@ provides its own entrypoint):
 
 ```starlark
 # tools/pytest/defs.bzl
-load("@aspect_rules_py//py:defs.bzl", _py_pytest_test = "py_pytest_test")
+load("@rules_py//py:defs.bzl", _py_pytest_test = "py_pytest_test")
 
 def py_test(name, **kwargs):
     kwargs.pop("main", None)  # py_pytest_test provides its own entrypoint
@@ -76,7 +83,7 @@ def py_test(name, **kwargs):
 ## unittest
 
 ```starlark
-load("@aspect_rules_py//py:defs.bzl", "py_unittest_test")
+load("@rules_py//py:defs.bzl", "py_unittest_test")
 
 py_unittest_test(
     name = "test_foo",

@@ -5,7 +5,7 @@ by default; turn it on with:
 
 ```
 # .bazelrc
-common --@aspect_rules_py//py:type_check
+common --@rules_py//py:type_check
 ```
 
 The check is a [validation action](https://bazel.build/extending/rules#validation_actions), so it
@@ -41,7 +41,7 @@ Point the checker at a configuration file, such as a `ty.toml`:
 
 ```
 # .bazelrc
-common --@aspect_rules_py//py:type_check_config=//:ty.toml
+common --@rules_py//py:type_check_config=//:ty.toml
 ```
 
 ty does not discover a `pyproject.toml` or `ty.toml` on its own inside the build, and it never reads
@@ -70,7 +70,7 @@ deprecated = "error"
 To use a different ty release, set the version on the `rules_py_tools` tag:
 
 ```starlark
-tools = use_extension("@aspect_rules_py//py:extensions.bzl", "py_tools")
+tools = use_extension("@rules_py//py:extensions.bzl", "py_tools")
 tools.rules_py_tools(ty_version = "0.0.84")
 ```
 
@@ -123,8 +123,9 @@ Some imports work at runtime but cannot be resolved statically:
 
 - **rules_python's `venvs_site_packages` layout**: wheels installed with it reach the venv through
   `venv_symlinks` rather than import roots, so the checker doesn't see them.
-- **`virtual_deps`**: a `py_library` that declares `virtual_deps` is not checked, because the
-  packages it imports only exist once a binary resolves them.
+- **`virtual_deps` and `lazy_deps`**: a `py_library` that declares `virtual_deps` (or dormant
+  `lazy_deps` under `--experimental_dormant_deps`) is not checked, because the packages it imports
+  only exist once a binary resolves or materializes them.
 - **Packages split between source and generated files**: when a regular (non-PEP 420) package has
   checked-in files and generated ones, such as `_pb2.py` modules generated into it, runfiles merge
   them into one directory, but the checker sees the source tree and the output tree as separate

@@ -28,8 +28,10 @@ layout details.
 load("@bazel_lib//lib:expand_make_vars.bzl", "expand_locations", "expand_variables")
 load("@bazel_lib//lib:paths.bzl", "BASH_RLOCATION_FUNCTION", "to_rlocation_path")
 load("//py/private:import_dirs_info.bzl", "ImportDirsInfo")
+load("//py/private:lazy_graph.bzl", "declare_lazy_node")
 load("//py/private:py_library.bzl", _py_library = "py_library_utils")
 load("//py/private:py_semantics.bzl", _py_semantics = "semantics")
+load("//py/private:pyc.bzl", "PRECOMPILE_ATTRS", "PYC_ATTRS", "PYC_OUTPUT_GROUP", "PycInfo", "compile_pyc", "precompile_mode")
 load("//py/private:transitions.bzl", "python_transition")
 load("//py/private/toolchain:types.bzl", "EXEC_TOOLS_TOOLCHAIN", "PY_TOOLCHAIN")
 load("//py/private/type_check:type_check.bzl", "TYPE_CHECK_EXEC_GROUPS", "type_check_action")
@@ -85,6 +87,7 @@ def _assemble_venv_target(ctx, executable, console_scripts):
         venv_activate_tmpl = ctx.file._venv_activate_tmpl if executable else None,
         site_merge_script_py = ctx.file._site_merge_script,
         console_script_tmpl = ctx.file._console_script_tmpl if console_scripts else None,
+        windows_long_paths_py = ctx.file._windows_long_paths,
         venv_name = ".{}".format(venv_stem),
     )
     venv_only = assembled.console_scripts + ([assembled.activate] if assembled.activate != None else [])
@@ -135,11 +138,19 @@ def _assemble_venv_target(ctx, executable, console_scripts):
         ),
     ), venv_only
 
-def _venv_providers(ctx, venv, import_dirs_info, venv_only, executable = None, include_sources = False):
-    """Providers emitted by both the executable and lib variants."""
+def _venv_providers(ctx, venv, import_dirs_info, venv_only, executable = None, include_sources = False, precompile = None):
+    """Providers emitted by both the executable and lib variants.
+
+    `precompile` is the executable variant's mode; in `"pycache"` its own
+    runfiles carry the `pyc` output group. The lib variant passes None: the
+    launcher that consumes it decides.
+    """
     runfiles = venv.runtime_runfiles.merge(ctx.runfiles(files = venv_only))
+    pyc = compile_pyc(ctx, ctx.files.srcs, ctx.attr.deps + _py_library.resolve_virtuals(ctx).targets)
     if include_sources:
         runfiles = runfiles.merge(ctx.runfiles(transitive_files = venv.transitive_sources))
+    if precompile == "pycache":
+        runfiles = runfiles.merge(ctx.runfiles(transitive_files = pyc.all))
     return [
         DefaultInfo(
             files = depset([executable]) if executable != None else None,
@@ -150,16 +161,27 @@ def _venv_providers(ctx, venv, import_dirs_info, venv_only, executable = None, i
         venv,
         # Pass this along so that the launcher can emit it alongside PyInfo.
         import_dirs_info,
-        OutputGroupInfo(
-            _validation = type_check_action(
+        # Bytecode of the venv's first-party sources and deps (`pyc`), plus the
+        # type-checking validation action (`_validation`).
+        OutputGroupInfo(**{
+            PYC_OUTPUT_GROUP: pyc.all,
+            "_validation": type_check_action(
                 ctx,
-                srcs = ctx.files.srcs,
+                srcs = ctx.files.srcs + getattr(ctx.files, "pyi_srcs", []),
                 transitive_sources = venv.transitive_sources,
                 transitive_pyi_files = venv.transitive_pyi_files,
                 import_dirs = import_dirs_info.import_dirs,
                 pyi_import_dirs = import_dirs_info.pyi_import_dirs,
                 srcs_on_path = not ctx.attr.isolated,
             ),
+        }),
+        PycInfo(
+            transitive = pyc.all,
+            own = pyc.own,
+            precompile = precompile,
+            runfiles_without_pyc = None,
+            tag = pyc.tag,
+            runfiles_bytecode = pyc.all if precompile == "pycache" else None,
         ),
         # `bazel coverage` finds this by walking the consumer's `venv` attr.
         coverage_common.instrumented_files_info(
@@ -203,7 +225,15 @@ def _py_venv_rule_impl(ctx):
     # overrides with its own absolute value when invoked directly.
     passed_env["VIRTUAL_ENV"] = venv_root(venv.bin_python)
 
-    return _venv_providers(ctx, venv, import_dirs_info, venv_only, executable = ctx.outputs.executable, include_sources = True) + [
+    return _venv_providers(
+        ctx,
+        venv,
+        import_dirs_info,
+        venv_only,
+        executable = ctx.outputs.executable,
+        include_sources = True,
+        precompile = precompile_mode(ctx),
+    ) + [
         # Read by the sibling `expose_venv = True` py_binary/py_test;
         # the binary's own `env` wins on key conflicts (py_venv_exec.bzl).
         RunEnvironmentInfo(
@@ -242,12 +272,12 @@ the string form. Runtime data edges restore the caller's mode.
 
 See `py_binary`'s attribute of the same name for full semantics — the two rules
 share the underlying collision detector. PEP 420 namespace top-levels merge.
-Ordinary directory-valued top-levels and regular-package spans overlay in
-the postorder wheel sequence. Other ordinary top-levels, exact namespace
-entries, and console scripts select the last distinct claimant; incompatible
-namespace prefixes retain the shallower entry. Wheels not represented in
-`PyWheelsInfo` remain on the `.pth` fallback. A duplicate dependency edge
-does not reinsert a wheel.
+Ordinary directory-valued top-levels and regular-package spans overlay in the
+postorder wheel sequence; an overlay collides only on paths the wheels ship
+differently. Other ordinary top-levels, exact namespace entries, and console
+scripts select the last distinct claimant; incompatible namespace prefixes
+retain the shallower entry. Wheels not represented in `PyWheelsInfo` remain on
+the `.pth` fallback. A duplicate dependency edge does not reinsert a wheel.
 
 * "error": Fail analysis or the physical merge action.
 * "warning" (default): Print a warning and apply the permissive behavior above.
@@ -295,13 +325,18 @@ too.""",
         allow_single_file = True,
         default = "//py/tools/site_merge:site_merge.py",
     ),
+    "_windows_long_paths": attr.label(
+        allow_single_file = True,
+        default = "//py/private/py_venv:templates/windows_long_paths.py",
+    ),
 })
 
 _lib_attrs.update(**_py_library.attrs)
+_lib_attrs.update(**PYC_ATTRS)
 
 # Attrs only the executable variant reads — launcher template, REPL
 # flags, env vars forwarded via RunEnvironmentInfo.
-_attrs = _lib_attrs | dict({
+_attrs = _lib_attrs | PRECOMPILE_ATTRS | dict({
     "interpreter_options": attr.string_list(
         doc = "Additional options to pass to the Python interpreter.",
         default = [],
@@ -348,6 +383,7 @@ _py_venv = rule(
     exec_groups = TYPE_CHECK_EXEC_GROUPS,
     executable = True,
     cfg = python_transition,
+    provides = [DefaultInfo, ImportDirsInfo, VirtualenvInfo, PycInfo],
 )
 
 def _py_venv_lib_rule_impl(ctx):
@@ -369,6 +405,7 @@ _py_venv_lib = rule(
     toolchains = _venv_toolchains,
     exec_groups = TYPE_CHECK_EXEC_GROUPS,
     cfg = python_transition,
+    provides = [DefaultInfo, ImportDirsInfo, VirtualenvInfo, PycInfo],
 )
 
 def _wrap_with_debug(rule):
@@ -416,6 +453,9 @@ _SHARED_ATTRS = [
     # the duplicate set is harmless (same keys, same values).
     "env",
     "env_inherit",
+    # Forwarded so `bazel run :name.venv` ships the bytecode exactly when
+    # `bazel run :name` does; unset, both follow --@rules_py//py:precompile.
+    "precompile",
 ]
 
 def _split_kwargs_for_venv(kwargs, expose_venv):
@@ -434,7 +474,7 @@ def _split_kwargs_for_venv(kwargs, expose_venv):
                 venv_kwargs[name] = kwargs[name]
     return venv_kwargs
 
-def py_binary_with_venv(py_rule, name, main, srcs = [], deps = [], data = [], imports = [], tags = None, testonly = None, visibility = None, isolated = True, expose_venv = None, expose_venv_link = False, freethreaded = None, **kwargs):
+def py_binary_with_venv(py_rule, name, main, srcs = [], pyi_srcs = [], deps = [], data = [], imports = [], tags = None, testonly = None, visibility = None, isolated = True, expose_venv = None, expose_venv_link = False, freethreaded = None, **kwargs):
     """Split `py_rule(name, ...)` into a sibling py_venv target + a
     `py_rule` call routed at it via the internal `venv` rule
     attribute. Called for every `py_binary` / `py_test` macro invocation.
@@ -472,6 +512,7 @@ def py_binary_with_venv(py_rule, name, main, srcs = [], deps = [], data = [], im
     if freethreaded != None:
         venv_kwargs["freethreaded"] = freethreaded
     venv_kwargs["srcs"] = srcs
+    venv_kwargs["pyi_srcs"] = pyi_srcs
     venv_kwargs["deps"] = deps
     venv_kwargs["imports"] = imports
     venv_kwargs["data"] = data
@@ -508,6 +549,10 @@ def py_binary_with_venv(py_rule, name, main, srcs = [], deps = [], data = [], im
             visibility = visibility,
         )
 
+    # `deps` may name a binary or test, so it summarizes the lazy graph of
+    # its own deps the way a library does.
+    declare_lazy_node(name, deps, visibility = visibility, testonly = testonly)
+
     py_rule(
         name = name,
         main = main,
@@ -518,6 +563,8 @@ def py_binary_with_venv(py_rule, name, main, srcs = [], deps = [], data = [], im
         # and the coverage walk can resolve the label (srcs are kept on
         # the launcher for the same reason).
         data = data,
+        # Kept on the launcher, like `srcs`, so aspects visiting it see the stubs.
+        pyi_srcs = pyi_srcs,
         tags = tags,
         testonly = testonly,
         visibility = visibility,

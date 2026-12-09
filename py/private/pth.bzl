@@ -36,18 +36,20 @@ def _make_import_path(label, workspace, imp):
     else:
         return paths.normalize(paths.join(workspace, label.package, imp))
 
-def own_import_paths(imports, workspace_name, label = None):
+def own_import_paths(imports, workspace_name, label = None, include_repo_root = True):
     """The import roots a target contributes itself, ahead of its deps'.
 
     Relative `imports` resolve against the label's package, and the workspace
     root is always appended (plus the label's own repository root when it's
-    external), so repo-relative imports work.
+    external, unless `include_repo_root` is False), so repo-relative imports
+    work.
 
     Args:
         imports: List of explicit import path strings. Relative paths (e.g. "..")
             are resolved against the label's package if label is provided.
         workspace_name: The workspace name to include for repo-relative imports.
         label: Optional label used to resolve relative import paths.
+        include_repo_root: Whether to append the external repository's root.
 
     Returns:
         A list of runfiles-root-relative import path strings.
@@ -62,11 +64,11 @@ def own_import_paths(imports, workspace_name, label = None):
 
     import_paths.append(workspace_name)
 
-    if label and label.repo_name:
+    if include_repo_root and label and label.repo_name:
         import_paths.append(label.repo_name)
     return import_paths
 
-def make_imports_depset(deps, imports, workspace_name, label = None, extra_imports_depsets = []):
+def make_imports_depset(deps, imports, workspace_name, label = None, extra_imports_depsets = [], include_repo_root = True):
     """Build an imports depset from PyInfo providers and explicit import paths.
 
     Args:
@@ -75,6 +77,7 @@ def make_imports_depset(deps, imports, workspace_name, label = None, extra_impor
         workspace_name: The workspace name to include for repo-relative imports.
         label: Optional label used to resolve relative import paths.
         extra_imports_depsets: Additional depsets of imports to merge.
+        include_repo_root: Whether to append the external repository's root.
 
     Returns:
         A depset of import path strings.
@@ -89,7 +92,7 @@ def make_imports_depset(deps, imports, workspace_name, label = None, extra_impor
     ]
 
     return depset(
-        direct = own_import_paths(imports, workspace_name, label),
+        direct = own_import_paths(imports, workspace_name, label, include_repo_root = include_repo_root),
         transitive = transitive + extra_imports_depsets,
     )
 

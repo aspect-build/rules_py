@@ -3,7 +3,7 @@
 # unittest_main.py, which imports each file exactly once under a unique module
 # name.
 
-load("//py/private:py_library.bzl", "py_library")
+load("//py/private:py_library_macro.bzl", "py_library")
 load(
     "//py/private/py_venv:defs.bzl",
     "py_binary_with_venv",

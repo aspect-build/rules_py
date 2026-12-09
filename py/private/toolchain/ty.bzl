@@ -11,7 +11,7 @@ TY_PLATFORMS = {
 }
 
 _BUILD = """\
-load("@aspect_rules_py//py/private/toolchain:type_checker.bzl", "py_type_checker_toolchain")
+load("@rules_py//py/private/toolchain:type_checker.bzl", "py_type_checker_toolchain")
 
 py_type_checker_toolchain(
     name = "ty_toolchain",

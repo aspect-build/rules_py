@@ -15,7 +15,7 @@
 """py_test entrypoint generation.
 """
 
-load(":py_library.bzl", default_py_library = "py_library")
+load(":py_library_macro.bzl", default_py_library = "py_library")
 
 def _pytest_paths_impl(ctx):
     """Write the test source files pytest should collect (runfiles-relative).

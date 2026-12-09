@@ -10,3 +10,18 @@ py_pytest_test(
         "@pypi//pytest",
     ],
 )
+
+# Regression: sharding must split the tests left after pytest's own -k / -m /
+# --deselect filtering. The case names are chosen so that the hash ranking of
+# all six puts every keep case in shard 0: splitting first would leave shard 1
+# with only deselected tests (exit code 5).
+py_pytest_test(
+    name = "filter_then_shard_test",
+    srcs = ["filter_then_shard_test.py"],
+    pytest_args = [
+        "-k",
+        "keep",
+    ],
+    shard_count = 2,
+    deps = ["@pypi//pytest"],
+)

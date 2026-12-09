@@ -20,7 +20,7 @@ TYPE_CHECK_ATTRS = {
     "type_check": attr.bool(
         doc = """Whether to type check this target's sources.
 
-        Only takes effect when `--@aspect_rules_py//py:type_check` turns type
+        Only takes effect when `--@rules_py//py:type_check` turns type
         checking on, which it is not by default. Type checking runs ty over
         this target's sources, and a type error fails the build.""",
         default = True,
@@ -100,7 +100,7 @@ def type_check_action(ctx, srcs, transitive_sources, transitive_pyi_files, impor
 
     config_files = ctx.files._type_check_config
     if len(config_files) > 1:
-        fail("--@aspect_rules_py//py:type_check_config must name a single file, got: {}".format(config_files))
+        fail("--@rules_py//py:type_check_config must name a single file, got: {}".format(config_files))
 
     # Always pass a configuration file: it keeps ty from discovering a
     # ty.toml or pyproject.toml in the execroot or above it.

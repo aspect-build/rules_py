@@ -24,7 +24,10 @@ bzl_library(
 bzl_library(
     name = "metadata",
     srcs = ["metadata.bzl"],
-    deps = [],
+    deps = [
+        "//uv/private:normalize_name",
+        "//uv/private:parse_whl_name",
+    ],
 )
 
 bzl_library(
@@ -45,6 +48,7 @@ bzl_library(
     srcs = ["repository.bzl"],
     deps = [
         "//uv/private:parse_whl_name",
+        "//uv/private/constraints:defs",
         "//uv/private/constraints/platform:defs",
         "//uv/private/constraints/python:defs",
         "//uv/private/pprint:defs",

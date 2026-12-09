@@ -9,7 +9,7 @@ cd "$(dirname "$0")/.."  # e2e/cases workspace root
 
 BAZEL="${BAZEL:-bazel}"
 PKG="//type-check"
-ON="--@aspect_rules_py//py:type_check=true"
+ON="--@rules_py//py:type_check=true"
 
 output_log="$(mktemp)"
 trap 'rm -f "$output_log"' EXIT
@@ -61,20 +61,20 @@ expect_failure "${PKG}:isolated_sibling_bin" "isolated/sibling_main.py:1:.*error
 echo "PASS"
 
 echo "== the global flag turns type checking off =="
-expect_success "${PKG}:ill_typed" --@aspect_rules_py//py:type_check=false
+expect_success "${PKG}:ill_typed" --@rules_py//py:type_check=false
 echo "PASS"
 
 echo "== --norun_validations skips type checking =="
 expect_success "${PKG}:ill_typed" --norun_validations
 echo "PASS"
 
-echo "== --@aspect_rules_py//py:type_check_config reaches the checker =="
-expect_success "${PKG}:ill_typed" "--@aspect_rules_py//py:type_check_config=${PKG}:ignore_invalid_assignment.ty.toml"
+echo "== --@rules_py//py:type_check_config reaches the checker =="
+expect_success "${PKG}:ill_typed" "--@rules_py//py:type_check_config=${PKG}:ignore_invalid_assignment.ty.toml"
 echo "PASS"
 
 echo "== paths in the configuration resolve against the workspace root =="
-expect_success "${PKG}:ill_typed" "--@aspect_rules_py//py:type_check_config=${PKG}:override_ill_typed.ty.toml"
-expect_success "${PKG}:ill_typed" "--@aspect_rules_py//py:type_check_config=${PKG}:exclude_ill_typed.ty.toml"
+expect_success "${PKG}:ill_typed" "--@rules_py//py:type_check_config=${PKG}:override_ill_typed.ty.toml"
+expect_success "${PKG}:ill_typed" "--@rules_py//py:type_check_config=${PKG}:exclude_ill_typed.ty.toml"
 echo "PASS"
 
 echo "ALL PASS: type errors fail the build"
