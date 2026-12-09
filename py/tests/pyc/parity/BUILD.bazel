@@ -1,4 +1,4 @@
-load("//py:defs.bzl", "py_binary", "py_image_layer", "py_library", "py_test")
+load("//py:defs.bzl", "py_binary", "py_image_layer", "py_library", "py_test", "py_venv")
 load("//py/tests/pyc/binary:defs.bzl", "runfiles_manifest")
 
 package(default_testonly = True)
@@ -99,6 +99,47 @@ py_test(
         ":app_312_runfiles",
         ":app_layers",
         ":app_runfiles",
+    ],
+    main = "parity_test.py",
+)
+
+# An executable venv in pycache mode ships its bytecode, and so does its image.
+py_venv(
+    name = "venv_app",
+    srcs = ["main.py"],
+    precompile = "pycache",
+    resolutions = {"resolvedp": ":resolvedp_impl"},
+    tags = ["manual"],
+    deps = [
+        ":aliased",
+        ":lib",
+        ":virtual_user",
+    ],
+)
+
+runfiles_manifest(
+    name = "venv_app_runfiles",
+    binary = ":venv_app",
+    precompile_flag = "off",
+)
+
+py_image_layer(
+    name = "venv_app_layers",
+    binaries = [":venv_app"],
+    tags = ["manual"],
+)
+
+py_test(
+    name = "venv_parity_test",
+    srcs = ["parity_test.py"],
+    args = [
+        "--venv",
+        "$(rootpath :venv_app_runfiles)",
+        "$(rootpaths :venv_app_layers)",
+    ],
+    data = [
+        ":venv_app_layers",
+        ":venv_app_runfiles",
     ],
     main = "parity_test.py",
 )

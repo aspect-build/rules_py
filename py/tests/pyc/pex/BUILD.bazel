@@ -1,0 +1,50 @@
+load("//py:defs.bzl", "py_binary", "py_pex_binary", "py_test")
+load(":inputs_test.bzl", "pex_inputs_test")
+
+package(default_testonly = True)
+
+[
+    py_binary(
+        name = "bin_" + mode,
+        srcs = [
+            "main.py",
+            "mod.py",
+        ],
+        imports = ["."],
+        main = "main.py",
+        precompile = mode,
+    )
+    for mode in [
+        "off",
+        "pycache",
+    ]
+]
+
+[
+    py_pex_binary(
+        name = "pex_" + mode,
+        binary = ":bin_" + mode,
+        python_interpreter_constraints = [],
+    )
+    for mode in [
+        "off",
+        "pycache",
+    ]
+]
+
+# `bin_pycache` carries its bytecode in runfiles; its PEX must not.
+py_test(
+    name = "pex_test",
+    srcs = ["pex_test.py"],
+    data = [
+        ":bin_pycache",
+        ":pex_off",
+        ":pex_pycache",
+    ],
+    main = "pex_test.py",
+)
+
+pex_inputs_test(
+    name = "pex_inputs_test",
+    target_under_test = ":pex_pycache",
+)

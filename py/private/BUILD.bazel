@@ -189,6 +189,7 @@ bzl_library(
     deps = [
         ":providers",
         ":py_info",
+        ":pyc",
         ":scie",
         "//py/private/py_venv:types",
         "//py/private/toolchain:types",
