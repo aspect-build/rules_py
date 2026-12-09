@@ -45,8 +45,9 @@ load(
 load("//py/private:providers.bzl", "PyWheelsInfo")
 load("//py/private:py_info.bzl", "PyInfo")
 load("//py/private:py_info_interop.bzl", "has_py_info")
+load("//py/private:pyc.bzl", "PycInfo")
 load("//py/private/py_venv:types.bzl", "VirtualenvInfo")
-load("//py/private/toolchain:types.bzl", "PY_TOOLCHAIN", "interpreter_files_and_version")
+load("//py/private/toolchain:types.bzl", "PY_TOOLCHAIN", "interpreter_files_and_version", "interpreter_symlinks")
 
 _TAR_TOOLCHAIN = "@tar.bzl//tar/toolchain:type"
 
@@ -253,10 +254,11 @@ py_layer_tier = rule(
                    "other than an OCI image."),
         ),
         "interpreter_group": attr.string(
-            default = "",
-            doc = ("When non-empty, the Python interpreter runfiles resolved from the " +
-                   "binary's py toolchain are emitted as their own layer under this name " +
-                   "instead of being bundled into the default source layer."),
+            default = "interpreter",
+            doc = ("The Python interpreter runfiles resolved from the binary's py " +
+                   "toolchain are emitted as their own layer under this name, so a change " +
+                   "to the sources does not rebuild and re-push the interpreter. Set to " +
+                   "\"\" to bundle them into the default source layer instead."),
         ),
         "root": attr.string(
             default = "/app",
@@ -283,8 +285,9 @@ _LayerInfo = provider(
     fields = {
         "source_files": "depset[File] — default source layer candidates, collected from venv providers, binary outputs, and opaque runtime deps; bytes owned by other layers are dropped by the source tar's skip set.",
         "python_sources": "depset[File] — first-party Python `srcs` of library and venv targets, kept apart from the other source layer candidates.",
+        "python_bytecode": "depset[File] — the `__pycache__/` bytecode those `srcs` compile to (`PycInfo.own`), shipped beside them when the binaries run in `pycache` mode.",
         "pip_packages": "depset[struct] — fully transitive pip packages with per-package layers.",
-        "first_party_layers": "depset[struct(label, files, group)] — first-party PyInfo targets matched by py_layer_tier.groups.",
+        "first_party_layers": "depset[struct(label, files, group, bytecode)] — first-party PyInfo targets matched by py_layer_tier.groups; `bytecode` is their own `PycInfo.own`, which joins the group's layer in `pycache` mode.",
         "interpreter_layer": "struct(tar, group, interpreter_files) | None — prebuilt interpreter layer tar + its group name + the files used to build it, declared at the toolchain target's namespace so the tar action-shares across every py_image_layer using that toolchain config. tar=None at the toolchain node when no interpreter group is configured.",
     },
 )
@@ -445,6 +448,7 @@ def _layer_aspect_impl(target, ctx):
         # (_should_skip_pkg_path), including the interpreter's precompiled
         # standard library.
         interp_depset = depset([f for f in interp_depset.to_list() if "/__pycache__/" not in f.path])
+        interp_symlinks = interpreter_symlinks(target)
         plan = ctx.attr._layer_tier[PyLayerTierInfo]
         interp_group = plan.interpreter_group
 
@@ -460,7 +464,7 @@ def _layer_aspect_impl(target, ctx):
                 bsdtar_files,
                 interp_tar,
                 interp_depset,
-                lambda f, d: _interpreter_file_to_mtree(f, d, plan.owner, plan.group),
+                lambda f, d: _interpreter_file_to_mtree(f, d, plan.owner, plan.group, interp_symlinks),
                 codec,
                 {},
                 "PyImagePkgLayer",
@@ -470,6 +474,7 @@ def _layer_aspect_impl(target, ctx):
         return [_LayerInfo(
             source_files = depset(),
             python_sources = depset(),
+            python_bytecode = depset(),
             pip_packages = depset(),
             first_party_layers = depset(),
             interpreter_layer = interp_layer,
@@ -478,6 +483,7 @@ def _layer_aspect_impl(target, ctx):
     dep_infos = _collect_from_deps(ctx, _LayerInfo)
     transitive_source = [info.source_files for info in dep_infos]
     transitive_python = [info.python_sources for info in dep_infos]
+    transitive_bytecode = [info.python_bytecode for info in dep_infos]
     transitive_pkgs = [info.pip_packages for info in dep_infos]
     transitive_fp = [info.first_party_layers for info in dep_infos]
     transitive_interp = [info.interpreter_layer for info in dep_infos if info.interpreter_layer != None]
@@ -495,6 +501,7 @@ def _layer_aspect_impl(target, ctx):
         return [_LayerInfo(
             source_files = depset(transitive = transitive_source),
             python_sources = depset(transitive = transitive_python),
+            python_bytecode = depset(transitive = transitive_bytecode),
             pip_packages = depset(
                 direct = [struct(
                     artifact_key = wheel.install_tree,
@@ -511,6 +518,7 @@ def _layer_aspect_impl(target, ctx):
 
     own_source = []
     own_python = []
+    own_bytecode = []
     own_fp = []
     interpreter_layer = None
     kind = ctx.rule.kind
@@ -533,6 +541,7 @@ def _layer_aspect_impl(target, ctx):
         return [_LayerInfo(
             source_files = depset(transitive = transitive_source),
             python_sources = depset(transitive = transitive_python),
+            python_bytecode = depset(transitive = transitive_bytecode),
             pip_packages = depset(transitive = transitive_pkgs),
             first_party_layers = depset(transitive = transitive_fp),
             interpreter_layer = interp,
@@ -544,14 +553,17 @@ def _layer_aspect_impl(target, ctx):
         plan = ctx.attr._layer_tier[PyLayerTierInfo]
         label_str = normalize_label(str(target.label))
         fp_group = plan.whole_groups.get(label_str, None)
+        own_pyc = target[PycInfo].own if PycInfo in target else depset()
         if fp_group != None:
             own_fp.append(struct(
                 label = label_str,
                 files = own_depset,
                 group = fp_group,
+                bytecode = own_pyc,
             ))
         else:
             own_python.append(target[DefaultInfo].files)
+            own_bytecode.append(own_pyc)
             own_source.extend(_opaque_dep_files(ctx.rule.attr, ("data", "deps")))
 
     if VirtualenvInfo in target:
@@ -559,6 +571,8 @@ def _layer_aspect_impl(target, ctx):
         # wheel install trees must stay out of the source layer's inputs.
         own_source.append(target[VirtualenvInfo].runtime_files)
         own_python.append(depset(ctx.rule.files.srcs))
+        if PycInfo in target:
+            own_bytecode.append(target[PycInfo].own)
         own_source.extend(_opaque_dep_files(ctx.rule.attr, ("data", "deps")))
         if PY_TOOLCHAIN in ctx.rule.toolchains:
             py_tc = ctx.rule.toolchains[PY_TOOLCHAIN]
@@ -586,6 +600,7 @@ def _layer_aspect_impl(target, ctx):
     return [_LayerInfo(
         source_files = depset(transitive = transitive_source + own_source),
         python_sources = depset(transitive = transitive_python + own_python),
+        python_bytecode = depset(transitive = transitive_bytecode + own_bytecode),
         pip_packages = depset(transitive = transitive_pkgs),
         first_party_layers = depset(direct = own_fp, transitive = transitive_fp),
         interpreter_layer = interpreter_layer,
@@ -739,6 +754,10 @@ def _source_destination(sp, strip_prefix, root, executable_dsts):
 
 # mtree escapes spaces as \040; must stay byte-identical between row emitters
 # and the skip/chmod path sets or awk's set matching silently misses.
+# modify_mtree.awk keeps a `type=link` row carrying this keyword as it is and
+# drops the keyword, instead of resolving its `link=` as an exec path.
+_LITERAL_LINK_MARKER = "rules_py_literal_link=1"
+
 def _encode_mtree_path(path):
     return path.replace(" ", "\\040")
 
@@ -765,7 +784,9 @@ def _file_to_mtree_entry(
             _encode_mtree_path(f.path),
         )
     marker = "content" if maybe_symlink else "contents"
-    return "{} type=file mode={} uid={} gid={} time=1672560000 {}={}".format(
+
+    # Do not let bsdtar inherit hardlinks from the input filesystem.
+    return "{} type=file nlink=1 mode={} uid={} gid={} time=1672560000 {}={}".format(
         _encode_mtree_path(dst),
         mode,
         owner,
@@ -845,9 +866,27 @@ def _pkg_file_to_mtree(f, dir_expander, owner = "0", group = "0"):
         return lines
     return [_file_to_mtree_entry(f, "0755", owner = owner, group = group)]
 
-def _interpreter_file_to_mtree(f, dir_expander, owner = "0", group = "0"):
+def _repo_relative_path(f):
+    parts = f.short_path.split("/", 2)
+    return parts[2] if parts[0] == ".." and len(parts) == 3 else f.short_path
+
+def _interpreter_file_to_mtree(f, dir_expander, owner = "0", group = "0", symlinks = {}):
     # Interpreter repo stages `bin/python -> python3.11` symlinks `f.is_symlink`
-    # doesn't catch, so opt into awk's readlink scan.
+    # doesn't catch. A toolchain that recorded them (`symlinks`, repo-relative)
+    # gets them as literal links; an action's inputs arrive with those links
+    # resolved under remote execution, so readlink cannot be trusted there.
+    # Toolchains without the record fall back to awk's readlink scan.
+    if symlinks and not f.is_directory:
+        target = symlinks.get(_repo_relative_path(f))
+        if target != None:
+            return ["{} type=link mode=0755 uid={} gid={} time=1672560000 link={} {}".format(
+                _encode_mtree_path(_source_destination(f.short_path, "", "/", {})),
+                owner,
+                group,
+                _encode_mtree_path(target),
+                _LITERAL_LINK_MARKER,
+            )]
+        return [_file_to_mtree_entry(f, "0755", owner = owner, group = group)]
     if f.is_directory:
         lines = []
         for child in dir_expander.expand(f):
@@ -921,13 +960,13 @@ def _platform_cfg_impl(settings, attr):
     return {
         "//command_line_option:platforms": [attr.platform] if attr.platform else settings["//command_line_option:platforms"],
         "//command_line_option:collect_code_coverage": False,
-        "@aspect_rules_py//py:layer_tier": str(attr.layer_tier) if attr.layer_tier else settings["@aspect_rules_py//py:layer_tier"],
+        "@rules_py//py:layer_tier": str(attr.layer_tier) if attr.layer_tier else settings["@rules_py//py:layer_tier"],
     }
 
 _platform_cfg = transition(
     implementation = _platform_cfg_impl,
-    inputs = ["//command_line_option:platforms", "@aspect_rules_py//py:layer_tier"],
-    outputs = ["//command_line_option:platforms", "//command_line_option:collect_code_coverage", "@aspect_rules_py//py:layer_tier"],
+    inputs = ["//command_line_option:platforms", "@rules_py//py:layer_tier"],
+    outputs = ["//command_line_option:platforms", "//command_line_option:collect_code_coverage", "@rules_py//py:layer_tier"],
 )
 
 def _skip_path(f):
@@ -1105,12 +1144,48 @@ def _declare_group_tar(ctx, rule_codecs, plan, bsdtar, bsdtar_files, out_basenam
     )
     return tar_out
 
+def _image_precompile_mode(binaries):
+    """The precompile mode every binary of one image shares.
+
+    One source path cannot both carry its bytecode and lack it, so binaries in
+    `pycache` mode and binaries without it cannot share an image.
+    """
+    modes = {}
+    for binary in binaries:
+        mode = (binary[PycInfo].precompile if PycInfo in binary else None) or "off"
+        modes.setdefault(mode, []).append(str(binary.label))
+    if len(modes) > 1:
+        fail("py_image_layer binaries must share a precompile mode, got {}".format(
+            ", ".join(["{} ({})".format(mode, ", ".join(labels)) for mode, labels in sorted(modes.items())]),
+        ))
+    return modes.keys()[0]
+
+def _runfiles_bytecode(binaries):
+    """The bytecode the binaries ship in their runfiles, which the image ships too.
+
+    The aspect reaches bytecode through every edge it walks, a library's
+    `data` included, while runfiles carry only what each executable merges;
+    filtering by the executables' own set keeps the two identical whatever
+    edge is added next.
+    """
+    shipped = set()
+    for binary in binaries:
+        info = binary[PycInfo] if PycInfo in binary else None
+        if info != None and info.runfiles_bytecode != None:
+            shipped.update(info.runfiles_bytecode.to_list())
+    return shipped
+
+def _only_shipped(bytecode, shipped):
+    return depset([f for f in bytecode.to_list() if f in shipped])
+
 def _py_image_layer_impl(ctx):
     binaries = ctx.attr.binaries
     if not binaries:
         fail("py_image_layer requires at least one binary")
     single_binary = len(binaries) == 1
     infos = [binary[_LayerInfo] for binary in binaries]
+    pycache = _image_precompile_mode(binaries) == "pycache"
+    shipped_bytecode = _runfiles_bytecode(binaries) if pycache else set()
     bsdtar, bsdtar_files = _tar_toolchain(ctx)
 
     # Normalized labels can collide across lock universes, and one wheel target
@@ -1203,19 +1278,6 @@ def _py_image_layer_impl(ctx):
     # layer has to land under the same `/app.runfiles/` tree for each launcher
     # to find them. Map every launcher's `.runfiles/` tree into that shared root.
     all_tars = []
-    source_maybe_symlink = any([info.interpreter_layer == None for info in infos])
-    source_map = lambda f, d: _source_file_to_mtree(
-        f,
-        d,
-        strip_prefix,
-        root,
-        source_maybe_symlink,
-        executable_dsts,
-        runfile_executable_paths,
-        repo_mapping.path if repo_mapping != None else "",
-        owner,
-        group,
-    )
     pkg_map = lambda f, d: _pkg_file_to_mtree(f, d, owner, group)
     interpreter_map = lambda f, d: _interpreter_file_to_mtree(f, d, owner, group)
 
@@ -1238,10 +1300,35 @@ def _py_image_layer_impl(ctx):
                     continue
                 seen_fp_labels.add(entry.label)
             fp_group_files.setdefault(entry.group, []).append(entry.files)
+            if pycache:
+                fp_group_files[entry.group].append(_only_shipped(entry.bytecode, shipped_bytecode))
     fp_by_group = {group: [depset(transitive = files)] for group, files in fp_group_files.items()}
     first_party_reference_files = [files[0] for files in fp_by_group.values()]
 
+    # Source files are trusted as regular files (no awk readlink) only when
+    # nothing can point across layers: without an interpreter layer the
+    # interpreter's repo-staged symlinks land here, and with rule or
+    # first-party groups a source symlink may target a file another tier emits.
+    source_maybe_symlink = (
+        bool(rule_group_files or first_party_reference_files) or
+        any([info.interpreter_layer == None for info in infos])
+    )
+    source_map = lambda f, d: _source_file_to_mtree(
+        f,
+        d,
+        strip_prefix,
+        root,
+        source_maybe_symlink,
+        executable_dsts,
+        runfile_executable_paths,
+        repo_mapping.path if repo_mapping != None else "",
+        owner,
+        group,
+    )
+
     layer_sources = [info.source_files for info in infos] + [info.python_sources for info in infos]
+    if pycache:
+        layer_sources.append(_only_shipped(depset(transitive = [info.python_bytecode for info in infos]), shipped_bytecode))
     if repo_mapping != None:
         layer_sources.append(depset([repo_mapping]))
     source_files = depset(transitive = layer_sources)
@@ -1544,6 +1631,11 @@ def py_image_layer(
       5. Ungrouped pip packages → one squashed rule-created tar.
       6. Remaining first-party Python source files → the "default" layer.
 
+    Binaries built with `precompile = "pycache"` (or `--@rules_py//py:precompile=pycache`)
+    ship each first-party source's `__pycache__/` bytecode in the same layer as the
+    source: a first-party group's layer or the "default" layer. All binaries of one
+    `py_image_layer` must share a precompile mode.
+
     Args:
         name: Name of the generated target.
         binary: A py_binary target.
@@ -1574,7 +1666,7 @@ def py_image_layer(
         warn_layer_count: Warn when total layers exceed this. Default: 90.
         platform: Platform transition target.
         layer_tier: Optional py_layer_tier target pinned for this rule. Sets the
-            `@aspect_rules_py//py:layer_tier` label_flag via the rule transition,
+            `@rules_py//py:layer_tier` label_flag via the rule transition,
             overriding any command-line value for this rule's subgraph.
         launcher_dir: Absolute image directory for the binary launchers. Defaults
             to /app/bin with multiple binaries. Set RUNFILES_DIR=/app.runfiles in

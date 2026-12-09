@@ -1,5 +1,5 @@
-load("@aspect_rules_py//py:defs.bzl", "py_test")
 load("@bazel_lib//lib:transitions.bzl", "platform_transition_test")
+load("@rules_py//py:defs.bzl", "py_test")
 
 py_test(
     name = "test",
@@ -9,7 +9,7 @@ py_test(
 
 platform(
     name = "no_precompile",
-    flags = ["--@aspect_rules_py//uv/private/pyc:precompile=False"],
+    flags = ["--@rules_py//uv/private/pyc:precompile=False"],
     parents = ["@platforms//host"],
 )
 

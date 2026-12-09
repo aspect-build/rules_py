@@ -7,7 +7,7 @@ The `python_version` attribute must refer to a python toolchain version
 which has been registered in the `MODULE.bazel` file, e.g.:
 
 ```starlark
-interpreters = use_extension("@aspect_rules_py//py:extensions.bzl", "python_interpreters")
+interpreters = use_extension("@rules_py//py:extensions.bzl", "python_interpreters")
 interpreters.toolchain(python_version = "3.10")
 interpreters.toolchain(python_version = "3.12")
 use_repo(interpreters, "python_interpreters")
@@ -33,8 +33,8 @@ load(
     _py_layer_tier = "py_layer_tier",
 )
 load("//py/private:py_info.bzl", _PyInfo = "PyInfo")
-load("//py/private:py_library.bzl", _py_library = "py_library")
-load("//py/private:py_pex_binary.bzl", _py_pex_binary = "py_pex_binary")
+load("//py/private:py_library_macro.bzl", _py_library = "py_library")
+load("//py/private:py_pex_binary_macro.bzl", _py_pex_binary = "py_pex_binary")
 load("//py/private:py_pytest_main.bzl", _py_pytest_main = "py_pytest_main")
 load("//py/private:py_pytest_test.bzl", _py_pytest_test = "py_pytest_test")
 load("//py/private:py_unittest_test.bzl", _py_unittest_test = "py_unittest_test")

@@ -1,12 +1,17 @@
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
+load("@rules_cc//cc/toolchains:cc_toolchain.bzl", "cc_toolchain")
+load("@rules_python//python:py_runtime.bzl", "py_runtime")
+load("@rules_python//python:py_runtime_pair.bzl", "py_runtime_pair")
 load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 load("@tar.bzl//tar:mtree.bzl", "mtree_mutate", "mtree_spec")
 load("@tar.bzl//tar:tar.bzl", "tar_rule")
 load("//py:defs.bzl", "py_binary", "py_test")
+load("//py/private/toolchain:tools.bzl", "dummy_toolchain")  # buildifier: disable=bzl-visibility
 load("//uv/private/pep517_whl:frontend.bzl", "pep517_frontend")
 load("//uv/private/pep517_whl:pep517_native_whl.bzl", "pep517_native_whl")
 load("//uv/private/pep517_whl:pep517_whl.bzl", "pep517_whl")
+load(":env_cc_toolchain.bzl", "env_cc_toolchain_config")
 load(
     ":exec_platform_steering_test.bzl",
     "exec_platform_prefers_native_match_test",
@@ -23,15 +28,28 @@ load(
 load(
     ":pep517_whl_test.bzl",
     "absolutize_flag_test",
+    "absolutize_msvc_entries_test",
+    "cc_layer_execution_requirements_test",
+    "cc_layer_probe",
     "config_settings_args_test",
     "cross_decision_test",
     "execroot_collision_toolchain",
     "hostile_python_env_target",
     "interpreter_platform_triple_test",
+    "msvc_toolchain_config",
+    "pep517_native_whl_cc_action_env_test",
+    "pep517_native_whl_cross_cc_action_env_test",
     "pep517_native_whl_cross_mode_test",
     "pep517_native_whl_derived_env_test",
     "pep517_native_whl_execroot_collision_test",
+    "pep517_native_whl_msvc_bare_path_lists_test",
+    "pep517_native_whl_msvc_inherited_path_test",
+    "pep517_native_whl_msvc_linux_exec_test",
+    "pep517_native_whl_msvc_path_lists_test",
+    "pep517_native_whl_msvc_system_runtime_test",
+    "pep517_native_whl_msvc_test",
     "pep517_native_whl_toolchain_env_test",
+    "pep517_native_whl_toolchain_flags_test",
     "pep517_whl_console_scripts_test",
     "python_host_platform_test",
     "target_python_artifacts_test",
@@ -47,6 +65,8 @@ interpreter_platform_triple_test(name = "interpreter_platform_triple_test")
 cross_decision_test(name = "cross_decision_test")
 
 absolutize_flag_test(name = "absolutize_flag_test")
+
+absolutize_msvc_entries_test(name = "absolutize_msvc_entries_test")
 
 platform(
     name = "cross_target_platform",
@@ -222,8 +242,11 @@ hostile_python_env_target(
 
 # config_settings reach the backend through `build -C key=value`: the in-tree
 # backend compares what it receives against EXPECTED_CONFIG_SETTINGS (a single
-# value stays a str, repeated keys become a list).
+# value stays a str, repeated keys become a list). `--global-option` is the
+# dashed key setuptools reads; its `-`-prefixed setting must not be parsed as
+# an option by the helper or by `build`.
 _CONFIG_SETTINGS = {
+    "--global-option": ["--without-libyaml"],
     "setup-args": [
         "-Dblas=none",
         "-Dlapack=none",
@@ -232,12 +255,10 @@ _CONFIG_SETTINGS = {
 }
 
 _CONFIG_SETTING_FLAGS = [
-    "--config-setting",
-    "setup-args=-Dblas=none",
-    "--config-setting",
-    "setup-args=-Dlapack=none",
-    "--config-setting",
-    "single=one",
+    "--config-setting=--global-option=--without-libyaml",
+    "--config-setting=setup-args=-Dblas=none",
+    "--config-setting=setup-args=-Dlapack=none",
+    "--config-setting=single=one",
 ]
 
 pep517_native_whl(
@@ -245,7 +266,7 @@ pep517_native_whl(
     src = ":__python_env_sdist",
     config_settings = _CONFIG_SETTINGS,
     env = {
-        "EXPECTED_CONFIG_SETTINGS": '{"setup-args": ["-Dblas=none", "-Dlapack=none"], "single": "one"}',
+        "EXPECTED_CONFIG_SETTINGS": '{"--global-option": "--without-libyaml", "setup-args": ["-Dblas=none", "-Dlapack=none"], "single": "one"}',
     },
     tags = ["manual"],
     tool = ":__build_helper_reset",
@@ -368,6 +389,100 @@ pep517_native_whl_derived_env_test(
     target_under_test = ":__derived_env_override_fixture",
 )
 
+pep517_native_whl(
+    name = "__native_toolchain_flags_fixture",
+    src = ":__stub_sdist",
+    tags = ["manual"],
+    tool = ":__stub_tool",
+    version = "0.0.1",
+)
+
+pep517_native_whl_toolchain_flags_test(
+    name = "native_toolchain_flags_test",
+    expect_flags = True,
+    target_under_test = ":__native_toolchain_flags_fixture",
+)
+
+env_cc_toolchain_config(name = "__env_cc_toolchain_config")
+
+filegroup(name = "__empty")
+
+cc_toolchain(
+    name = "__env_cc_toolchain",
+    all_files = ":__empty",
+    ar_files = ":__empty",
+    compiler_files = ":__empty",
+    dwp_files = ":__empty",
+    linker_files = ":__empty",
+    objcopy_files = ":__empty",
+    strip_files = ":__empty",
+    toolchain_config = ":__env_cc_toolchain_config",
+)
+
+toolchain(
+    name = "env_cc_toolchain",
+    toolchain = ":__env_cc_toolchain",
+    toolchain_type = "@bazel_tools//tools/cpp:toolchain_type",
+)
+
+cc_layer_probe(
+    name = "__cc_layer_probe",
+    tags = ["manual"],
+)
+
+cc_layer_execution_requirements_test(
+    name = "cc_layer_execution_requirements_test",
+    target_under_test = ":__cc_layer_probe",
+)
+
+pep517_native_whl_cc_action_env_test(
+    name = "native_cc_action_env_test",
+    target_under_test = ":__native_toolchain_flags_fixture",
+)
+
+pep517_native_whl(
+    name = "__explicit_zero_ar_date_fixture",
+    src = ":__stub_sdist",
+    env = {"ZERO_AR_DATE": "0"},
+    tags = ["manual"],
+    tool = ":__stub_tool",
+    version = "0.0.1",
+)
+
+pep517_native_whl_cc_action_env_test(
+    name = "explicit_env_beats_cc_action_env_test",
+    expect_env = {"ZERO_AR_DATE": "0"},
+    target_under_test = ":__explicit_zero_ar_date_fixture",
+)
+
+pep517_native_whl_cross_cc_action_env_test(
+    name = "cross_cc_action_env_test",
+    expect_cross = True,
+    target_compatible_with = select({
+        ":_linux_aarch64_host": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+    target_under_test = ":__cross_fixture",
+)
+
+pep517_native_whl(
+    name = "__native_own_compiler_fixture",
+    src = ":__stub_sdist",
+    env = {
+        "CC": "/usr/bin/cc",
+        "CXX": "/usr/bin/c++",
+    },
+    tags = ["manual"],
+    tool = ":__stub_tool",
+    version = "0.0.1",
+)
+
+pep517_native_whl_toolchain_flags_test(
+    name = "native_own_compiler_no_flags_test",
+    expect_flags = False,
+    target_under_test = ":__native_own_compiler_fixture",
+)
+
 execroot_collision_toolchain(name = "__execroot_collision_toolchain")
 
 pep517_native_whl(
@@ -448,4 +563,241 @@ pep517_whl(
 frontend_libc_override_test(
     name = "frontend_libc_override_test",
     target_under_test = ":__frontend_override_fixture",
+)
+
+# --- MSVC cl.exe sdist builds ---------------------------------------------
+#
+# A stub toolchain that reports compiler "msvc-cl" and sets PATH, INCLUDE
+# and LIB, a Windows interpreter with include/pyconfig.h and
+# libs/python312.lib, and a Windows platform that can build natively.
+
+platform(
+    name = "msvc_windows_x64",
+    constraint_values = [
+        "@platforms//os:windows",
+        "@platforms//cpu:x86_64",
+    ],
+)
+
+# Not testonly: rules_cc's current_cc_toolchain alias depends on the
+# resolved toolchain.
+msvc_toolchain_config(
+    name = "__msvc_toolchain_config",
+    testonly = False,
+)
+
+filegroup(
+    name = "__msvc_empty",
+    testonly = False,
+    srcs = [],
+)
+
+cc_toolchain(
+    name = "__msvc_cc_toolchain",
+    testonly = False,
+    all_files = ":__msvc_empty",
+    compiler_files = ":__msvc_empty",
+    dwp_files = ":__msvc_empty",
+    linker_files = ":__msvc_empty",
+    objcopy_files = ":__msvc_empty",
+    strip_files = ":__msvc_empty",
+    toolchain_config = ":__msvc_toolchain_config",
+)
+
+toolchain(
+    name = "msvc_cc_toolchain",
+    target_compatible_with = [
+        "@platforms//os:windows",
+        "@platforms//cpu:x86_64",
+    ],
+    toolchain = ":__msvc_cc_toolchain",
+    toolchain_type = "@bazel_tools//tools/cpp:toolchain_type",
+)
+
+genrule(
+    name = "__msvc_python_files",
+    outs = [
+        "msvc_python/python.exe",
+        "msvc_python/include/pyconfig.h",
+        "msvc_python/libs/python312.lib",
+    ],
+    cmd = "touch $(OUTS)",
+    tags = ["manual"],
+)
+
+py_runtime(
+    name = "__msvc_python_runtime",
+    files = [
+        "msvc_python/include/pyconfig.h",
+        "msvc_python/libs/python312.lib",
+    ],
+    interpreter = "msvc_python/python.exe",
+    interpreter_version_info = {
+        "major": "3",
+        "minor": "12",
+        "micro": "0",
+    },
+    python_version = "PY3",
+)
+
+py_runtime_pair(
+    name = "__msvc_python_runtime_pair",
+    py3_runtime = ":__msvc_python_runtime",
+)
+
+toolchain(
+    name = "msvc_python_toolchain",
+    toolchain = ":__msvc_python_runtime_pair",
+    toolchain_type = "@bazel_tools//tools/python:toolchain_type",
+)
+
+dummy_toolchain(name = "__msvc_native_build_sentinel")
+
+toolchain(
+    name = "msvc_native_build_toolchain",
+    exec_compatible_with = [
+        "@platforms//os:windows",
+        "@platforms//cpu:x86_64",
+    ],
+    target_compatible_with = [
+        "@platforms//os:windows",
+        "@platforms//cpu:x86_64",
+    ],
+    toolchain = ":__msvc_native_build_sentinel",
+    toolchain_type = "//py/private/toolchain:native_build_toolchain_type",
+)
+
+pep517_native_whl(
+    name = "__msvc_fixture",
+    src = ":__stub_sdist",
+    tags = ["manual"],
+    tool = ":__stub_tool",
+    version = "0.0.1",
+)
+
+pep517_native_whl_msvc_test(
+    name = "msvc_windows_exec_test",
+    target_under_test = ":__msvc_fixture",
+)
+
+pep517_native_whl_msvc_linux_exec_test(
+    name = "msvc_linux_exec_test",
+    target_under_test = ":__msvc_fixture",
+)
+
+pep517_native_whl(
+    name = "__msvc_env_fixture",
+    src = ":__stub_sdist",
+    env = {
+        "INCLUDE": "C:\\pkg\\include",
+        "LIB": "C:\\pkg\\lib",
+        "PATH": "C:\\pkg\\bin",
+    },
+    tags = ["manual"],
+    tool = ":__stub_tool",
+    version = "0.0.1",
+)
+
+pep517_native_whl_msvc_path_lists_test(
+    name = "msvc_explicit_env_test",
+    expect_first = {
+        "INCLUDE": "C:\\pkg\\include",
+        "LIB": "C:\\pkg\\lib",
+        "PATH": "C:\\pkg\\bin",
+    },
+    target_under_test = ":__msvc_env_fixture",
+)
+
+msvc_toolchain_config(
+    name = "__msvc_bare_toolchain_config",
+    testonly = False,
+    include_and_lib = False,
+)
+
+cc_toolchain(
+    name = "__msvc_bare_cc_toolchain",
+    testonly = False,
+    all_files = ":__msvc_empty",
+    compiler_files = ":__msvc_empty",
+    dwp_files = ":__msvc_empty",
+    linker_files = ":__msvc_empty",
+    objcopy_files = ":__msvc_empty",
+    strip_files = ":__msvc_empty",
+    toolchain_config = ":__msvc_bare_toolchain_config",
+)
+
+toolchain(
+    name = "msvc_bare_cc_toolchain",
+    target_compatible_with = [
+        "@platforms//os:windows",
+        "@platforms//cpu:x86_64",
+    ],
+    toolchain = ":__msvc_bare_cc_toolchain",
+    toolchain_type = "@bazel_tools//tools/cpp:toolchain_type",
+)
+
+pep517_native_whl_msvc_bare_path_lists_test(
+    name = "msvc_bare_toolchain_test",
+    expect_interpreter_only = True,
+    target_under_test = ":__msvc_fixture",
+)
+
+msvc_toolchain_config(
+    name = "__msvc_pathless_toolchain_config",
+    testonly = False,
+    path = False,
+)
+
+cc_toolchain(
+    name = "__msvc_pathless_cc_toolchain",
+    testonly = False,
+    all_files = ":__msvc_empty",
+    compiler_files = ":__msvc_empty",
+    dwp_files = ":__msvc_empty",
+    linker_files = ":__msvc_empty",
+    objcopy_files = ":__msvc_empty",
+    strip_files = ":__msvc_empty",
+    toolchain_config = ":__msvc_pathless_toolchain_config",
+)
+
+toolchain(
+    name = "msvc_pathless_cc_toolchain",
+    target_compatible_with = [
+        "@platforms//os:windows",
+        "@platforms//cpu:x86_64",
+    ],
+    toolchain = ":__msvc_pathless_cc_toolchain",
+    toolchain_type = "@bazel_tools//tools/cpp:toolchain_type",
+)
+
+pep517_native_whl_msvc_inherited_path_test(
+    name = "msvc_inherited_path_test",
+    target_under_test = ":__msvc_fixture",
+)
+
+py_runtime(
+    name = "__msvc_system_python_runtime",
+    interpreter_path = "C:/Python312/python.exe",
+    interpreter_version_info = {
+        "major": "3",
+        "minor": "12",
+        "micro": "0",
+    },
+    python_version = "PY3",
+)
+
+py_runtime_pair(
+    name = "__msvc_system_python_runtime_pair",
+    py3_runtime = ":__msvc_system_python_runtime",
+)
+
+toolchain(
+    name = "msvc_system_python_toolchain",
+    toolchain = ":__msvc_system_python_runtime_pair",
+    toolchain_type = "@bazel_tools//tools/python:toolchain_type",
+)
+
+pep517_native_whl_msvc_system_runtime_test(
+    name = "msvc_system_runtime_test",
+    target_under_test = ":__msvc_fixture",
 )
