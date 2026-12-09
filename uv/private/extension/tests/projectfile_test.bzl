@@ -10,7 +10,6 @@ _TORCH_CPU = "(sys_platform != 'darwin' and extra == '{cpu}') or (extra == '{cpu
 _TORCH_PYPI = "(extra != '{cpu}' and extra != '{cuda}') or (extra == '{cpu}' and extra == '{cuda}')".format(cpu = _CPU, cuda = _CUDA)
 _TORCH_CU129 = "extra == '{cuda}'".format(cuda = _CUDA)
 
-
 def _extract_requirement_marker_pairs_multi_version_no_specifier_test_impl(ctx):
     env = unittest.begin(ctx)
     result = extract_requirement_marker_pairs(
@@ -545,6 +544,7 @@ def _collect_activated_extras_normalized_group_name_test_impl(ctx):
         {six_116: {}, six_117: {}},
         {"six": {"1.16.0": 1, "1.17.0": 1}},
     )
+
     # The group's locked version wins over the highest one in the lockfile.
     asserts.equals(env, {"": 1}, activated_extras[six_116]["Dev_GPU"][six_116])
     asserts.false(env, six_117 in activated_extras)
@@ -553,6 +553,138 @@ def _collect_activated_extras_normalized_group_name_test_impl(ctx):
 
 collect_activated_extras_normalized_group_name_test = unittest.make(
     _collect_activated_extras_normalized_group_name_test_impl,
+)
+
+def _collect_activated_extras_conflict_virtual_root_test_impl(ctx):
+    env = unittest.begin(ctx)
+    fx = _conflict_torch_fixture()
+
+    # Virtual workspace root without `[project]` table; lock package name has
+    # already been normalized with `_` by normalize_deps.
+    virtual_project = {"dependency-groups": fx.project_data["dependency-groups"]}
+    virtual_lock = dict(fx.lock_data)
+    virtual_lock["package"] = [dict(fx.lock_data["package"][0], name = "conflict_repro")]
+
+    _cfg_names, activated_extras = collect_activated_extras(
+        "//:pyproject.toml",
+        "lock",
+        virtual_project,
+        virtual_lock,
+        fx.default_versions,
+        fx.graph,
+        fx.package_versions,
+    )
+
+    def markers(dep, group):
+        return activated_extras.get(dep, {}).get(group, {}).get(dep)
+
+    asserts.equals(env, None, markers(fx.torch_cu129, "cpu"))
+    asserts.equals(env, {"": 1}, markers(fx.torch_cu129, "cuda"))
+    asserts.equals(env, None, markers(fx.torch_darwin, "cuda"))
+    asserts.equals(env, None, markers(fx.torch_cpu, "cuda"))
+
+    return unittest.end(env)
+
+collect_activated_extras_conflict_virtual_root_test = unittest.make(
+    _collect_activated_extras_conflict_virtual_root_test_impl,
+)
+
+def _collect_activated_extras_conflict_no_dep_groups_test_impl(ctx):
+    env = unittest.begin(ctx)
+    fx = _conflict_torch_fixture()
+
+    # Project without `[dependency-groups]`: the fallback configuration is not
+    # a conflict group, so it must drop group-only forks and keep the default
+    # `extra != cpu and extra != cuda` branch unconditionally.
+    project_without_groups = {"project": {"name": "conflict-repro"}}
+    lock_without_groups = dict(fx.lock_data, manifest = {"members": ["lib"]})
+
+    _cfg_names, activated_extras = collect_activated_extras(
+        "//:pyproject.toml",
+        "lock",
+        project_without_groups,
+        lock_without_groups,
+        fx.default_versions,
+        fx.graph,
+        fx.package_versions,
+    )
+
+    def markers(dep):
+        return activated_extras.get(dep, {}).get("conflict-repro", {}).get(dep)
+
+    asserts.equals(env, {"": 1}, markers(fx.torch_darwin))
+    asserts.equals(env, None, markers(fx.torch_cpu))
+    asserts.equals(env, None, markers(fx.torch_cu129))
+
+    return unittest.end(env)
+
+collect_activated_extras_conflict_no_dep_groups_test = unittest.make(
+    _collect_activated_extras_conflict_no_dep_groups_test_impl,
+)
+
+def _collect_activated_extras_conflict_normalized_group_name_test_impl(ctx):
+    env = unittest.begin(ctx)
+
+    # Group name `Dev_GPU` in pyproject.toml matches `dev-gpu` in uv.lock both
+    # for lockfile group preferences (via normalize_name -> `_`) and conflict
+    # routing labels (via _uv_normalize -> `-`).
+    dev_gpu_label = "group-14-conflict-repro-dev-gpu"
+    cpu_label = "group-14-conflict-repro-cpu"
+    project_data = {
+        "project": {"name": "conflict-repro"},
+        "dependency-groups": {
+            "Dev_GPU": ["lib"],
+            "cpu": ["lib"],
+        },
+    }
+    lock_data = {
+        "conflicts": [[
+            {"package": "conflict-repro", "group": "dev-gpu"},
+            {"package": "conflict-repro", "group": "cpu"},
+        ]],
+        "package": [
+            {
+                "name": "conflict_repro",
+                "version": "0.0.0",
+                "source": {"virtual": "."},
+                "dev-dependencies": {
+                    "dev-gpu": [{"name": "lib", "version": "0.1.0"}],
+                    "cpu": [{"name": "lib", "version": "0.1.0"}],
+                },
+            },
+        ],
+    }
+    lib = ("lock", "lib", "0.1.0", "__base__")
+    torch_gpu = ("lock", "torch", "2.9.1+cu129", "__base__")
+    torch_cpu = ("lock", "torch", "2.9.1+cpu", "__base__")
+    graph = {
+        lib: {
+            torch_gpu: {"extra == '{}'".format(dev_gpu_label): 1},
+            torch_cpu: {"extra == '{}'".format(cpu_label): 1},
+        },
+        torch_gpu: {},
+        torch_cpu: {},
+    }
+
+    _cfg_names, activated_extras = collect_activated_extras(
+        "//:pyproject.toml",
+        "lock",
+        project_data,
+        lock_data,
+        {"lib": lib},
+        graph,
+        {"lib": {"0.1.0": 1}, "torch": {"2.9.1+cu129": 1, "2.9.1+cpu": 1}},
+    )
+
+    asserts.equals(env, {"": 1}, activated_extras[torch_gpu]["Dev_GPU"][torch_gpu])
+    asserts.equals(env, None, activated_extras.get(torch_cpu, {}).get("Dev_GPU"))
+    asserts.equals(env, {"": 1}, activated_extras[torch_cpu]["cpu"][torch_cpu])
+    asserts.equals(env, None, activated_extras.get(torch_gpu, {}).get("cpu"))
+
+    return unittest.end(env)
+
+collect_activated_extras_conflict_normalized_group_name_test = unittest.make(
+    _collect_activated_extras_conflict_normalized_group_name_test_impl,
 )
 
 def projectfile_test_suite():
@@ -573,4 +705,7 @@ def projectfile_test_suite():
         collect_activated_extras_clause_rendering_collision_test,
         collect_activated_extras_conflict_groups_test,
         collect_activated_extras_normalized_group_name_test,
+        collect_activated_extras_conflict_virtual_root_test,
+        collect_activated_extras_conflict_no_dep_groups_test,
+        collect_activated_extras_conflict_normalized_group_name_test,
     )

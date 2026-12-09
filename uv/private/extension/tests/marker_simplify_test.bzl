@@ -15,7 +15,6 @@ _LABELS = {_CPU: 1, _CUDA: 1}
 _CPU_ROUTING = struct(extra = _CPU, labels = _LABELS)
 _CUDA_ROUTING = struct(extra = _CUDA, labels = _LABELS)
 
-
 def _simplify_extra_marker_test_impl(ctx):
     env = unittest.begin(ctx)
 
@@ -67,6 +66,35 @@ def _conflict_group_extra_test_impl(ctx):
     # Without conflicts uv writes no routing markers, so there is nothing to decide.
     asserts.equals(env, {}, conflict_group_extras(project_data, {}))
 
+    # Virtual workspace root without [project].name resolves the root name from
+    # the virtual="." lockfile package (including after normalize_deps turns
+    # hyphens into underscores).
+    virtual_project = {"dependency-groups": {"cpu": ["torch"], "cuda": ["torch"]}}
+    virtual_lock = {
+        "conflicts": conflicts,
+        "package": [{"name": "conflict_repro", "source": {"virtual": "."}}],
+    }
+    asserts.equals(
+        env,
+        {"cpu": _CPU_ROUTING, "cuda": _CUDA_ROUTING},
+        conflict_group_extras(virtual_project, virtual_lock),
+    )
+
+    # Configurations absent from [dependency-groups] (such as `default` or the
+    # fallback project configuration when [dependency-groups] is omitted) get
+    # an empty active extra so conflict-routing markers still simplify.
+    inactive_routing = struct(extra = "", labels = _LABELS)
+    asserts.equals(
+        env,
+        {"cpu": _CPU_ROUTING, "cuda": _CUDA_ROUTING, "default": inactive_routing},
+        conflict_group_extras(project_data, {"conflicts": conflicts}, ["default", "cpu", "cuda"]),
+    )
+    asserts.equals(
+        env,
+        {"conflict-repro": inactive_routing},
+        conflict_group_extras({"project": {"name": "conflict-repro"}}, {"conflicts": conflicts}),
+    )
+
     return unittest.end(env)
 
 conflict_group_extra_test = unittest.make(
@@ -93,6 +121,15 @@ def _simplify_conflict_markers_test_impl(ctx):
     other = struct(extra = "group-14-conflict-repro-docs", labels = _LABELS)
     asserts.equals(env, {"": 1}, simplify_conflict_markers({_TORCH_PYPI: 1}, other))
     asserts.equals(env, {}, simplify_conflict_markers({_TORCH_CU129: 1}, other))
+
+    # A configuration with no active dependency group (e.g. `default` or a
+    # project without `[dependency-groups]`): `extra == ""` keeps only the
+    # non-conflicting fallback branch.
+    inactive = struct(extra = "", labels = _LABELS)
+    asserts.equals(env, {"": 1}, simplify_conflict_markers({_TORCH_PYPI: 1}, inactive))
+    asserts.equals(env, {}, simplify_conflict_markers({_TORCH_DARWIN: 1}, inactive))
+    asserts.equals(env, {}, simplify_conflict_markers({_TORCH_CPU: 1}, inactive))
+    asserts.equals(env, {}, simplify_conflict_markers({_TORCH_CU129: 1}, inactive))
 
     # A marker that also names a package extra is not the group's to decide.
     mixed = "extra == 'cuda' and extra == '{}'".format(_CUDA)
