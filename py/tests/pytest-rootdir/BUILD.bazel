@@ -11,3 +11,13 @@ py_pytest_test(
     data = ["pytest.ini"],
     deps = ["@pypi//pytest"],
 )
+
+# Passing verbosity flags drops --verbose (#469), but must keep --rootdir so
+# pytest stays rooted in the runfiles tree (#1711).
+py_pytest_test(
+    name = "pytest_rootdir_with_args_test",
+    srcs = ["pytest_rootdir_test.py"],
+    data = ["pytest.ini"],
+    pytest_args = ["-q"],
+    deps = ["@pypi//pytest"],
+)
