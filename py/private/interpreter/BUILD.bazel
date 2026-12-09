@@ -121,6 +121,7 @@ bzl_library(
     srcs = ["repository.bzl"],
     deps = [
         ":exclude_feature_bzl",  # keep
+        "@rules_python//python:features_bzl",
     ],
 )
 
