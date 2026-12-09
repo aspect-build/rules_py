@@ -1,5 +1,5 @@
-"""The interpreter's standard library ships bytecode that is never rewritten,
-unless the precompile flag is off."""
+"""With --@rules_py//py:precompile=pycache, the interpreter's standard library
+ships bytecode compiled in a build action; without it, none."""
 
 import os
 import re
@@ -40,7 +40,7 @@ class PrecompiledStdlibTest(unittest.TestCase):
         for path, target in _runfiles().items():
             if _STDLIB.match(path) and "/__pycache__/" in path and path.endswith(".pyc"):
                 bytecode[_STDLIB.sub("", path, count=1)] = target
-        if os.environ.get("PRECOMPILE") == "False":
+        if os.environ.get("PRECOMPILE") != "pycache":
             self.assertEqual(bytecode, {})
             return
         self.assertIn(f"__pycache__/os.{sys.implementation.cache_tag}.pyc", bytecode)

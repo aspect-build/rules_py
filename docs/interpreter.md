@@ -29,14 +29,21 @@ import libraries. Regular runtimes also expose stable-ABI headers.
 Free-threaded runtimes expose only the full ABI; the `abi3t` ABI introduced
 by [PEP 803](https://peps.python.org/pep-0803/) is not yet modeled.
 
-**Precompiled standard library.** When the host can run the interpreter, the
-interpreter repository compiles the standard library to unchecked-hash
-bytecode ([PEP 552](https://peps.python.org/pep-0552/)), so Python actions do
-not compile it from source in every sandbox or on every remote executor.
-CPython's own test suite is not precompiled, and images built with
-`py_image_layer` leave the bytecode out. Setting
-`--@rules_py//uv/private/pyc:precompile=False`, which also turns off
-wheel precompilation, leaves the bytecode out of the interpreter's files.
+**Precompiled standard library.** With `--@rules_py//py:precompile=pycache`,
+the runtime of a provisioned interpreter also ships the bytecode of its
+standard library, compiled to `__pycache__/` beside each module by a build
+action with the exec-tools interpreter of the same version, in the
+invalidation mode of `--@rules_py//py:pyc_invalidation_mode`. Python processes
+then load it instead of compiling the standard library in every sandbox or on
+every remote executor, and `py_image_layer` ships it in the interpreter's
+layer. The interpreter repository itself only lists the sources, so it holds
+the same files whichever host fetched it. CPython's test suites, the bundled
+`site-packages` and the optional features are not compiled. Only the flag
+turns this on: a `py_binary` or `py_test` with `precompile = "pycache"` while
+the flag is `off` gets bytecode for its own sources and deps, not for the
+standard library, because an attribute cannot change the configuration of
+the toolchain. Build actions run the exec-tools interpreter, which compiles
+this bytecode and therefore does not carry it.
 
 ## Quickstart
 
