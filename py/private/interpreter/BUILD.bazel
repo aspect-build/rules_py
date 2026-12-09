@@ -28,6 +28,7 @@ bzl_library(
 string_flag(
     name = "python_version",
     build_setting_default = "",
+    scope = "universal",
 )
 
 # Internal transition scratch state. Python terminals capture the version
@@ -120,6 +121,7 @@ bzl_library(
     srcs = ["repository.bzl"],
     deps = [
         ":exclude_feature_bzl",  # keep
+        "@rules_python//python:features_bzl",
     ],
 )
 

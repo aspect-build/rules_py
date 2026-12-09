@@ -11,8 +11,9 @@ load("@rules_cc//cc:cc_toolchain_config_lib.bzl", "env_entry", "env_set", "featu
 load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
 load("@rules_cc//cc/toolchains:cc_toolchain_config_info.bzl", "CcToolchainConfigInfo")
 load("//uv/private:source_built_wheel.bzl", "SourceBuiltWheelInfo")
-load("//uv/private/pep517_whl:cc_layer.bzl", "cc_layer_test_util")
+load("//uv/private/pep517_whl:cc_layer.bzl", "CC_LAYER_ATTRS", "cc_layer_test_util", "extract_cc_layer")
 load("//uv/private/pep517_whl:pep517_native_whl.bzl", "cross_detection_test_util", "cross_identity_test_util")
+load(":env_cc_toolchain.bzl", "ENV_CC_TOOLCHAIN_ENV", "ENV_CC_TOOLCHAIN_EXECUTION_REQUIREMENTS")
 
 _ACTION_ENV = "//command_line_option:action_env"
 _HOST_ENV = [
@@ -357,7 +358,7 @@ def _config_settings_args_test_impl(ctx):
         argv = list(actions[0].argv)
         expected = ctx.attr.expected
         if not expected:
-            asserts.false(env, "--config-setting" in argv, "no config_settings must mean no --config-setting; got: {}".format(argv))
+            asserts.false(env, any([arg.startswith("--config-setting") for arg in argv]), "no config_settings must mean no --config-setting; got: {}".format(argv))
         else:
             found = [argv[i:i + len(expected)] == expected for i in range(len(argv) - len(expected) + 1)]
             asserts.true(
@@ -371,7 +372,7 @@ config_settings_args_test = analysistest.make(
     _config_settings_args_test_impl,
     attrs = {
         "expected": attr.string_list(
-            doc = "Exact `--config-setting key=value` flag sequence the helper must receive; empty asserts absence.",
+            doc = "Exact `--config-setting=key=value` flag sequence the helper must receive; empty asserts absence.",
         ),
     },
 )
@@ -597,4 +598,75 @@ def _toolchain_flags_test_impl(ctx):
 pep517_native_whl_toolchain_flags_test = analysistest.make(
     _toolchain_flags_test_impl,
     attrs = {"expect_flags": attr.bool()},
+)
+
+def _cc_action_env_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    actions = [a for a in target.actions if a.mnemonic == "PySdistNativeBuild"]
+    asserts.equals(env, 1, len(actions), "expected exactly one PySdistNativeBuild action")
+    if actions:
+        action = actions[0]
+        asserts.equals(env, ctx.attr.expect_cross, "--cross" in action.argv, "cross mode; argv: {}".format(list(action.argv)))
+        expected_env = ENV_CC_TOOLCHAIN_ENV | ctx.attr.expect_env
+        for key, value in expected_env.items():
+            asserts.equals(env, value, action.env.get(key), "{} in the action env".format(key))
+    return analysistest.end(env)
+
+_ENV_CC_TOOLCHAIN = str(Label("//uv/private/pep517_whl/tests:env_cc_toolchain"))
+
+_CC_ACTION_ENV_ATTRS = {
+    "expect_cross": attr.bool(),
+    "expect_env": attr.string_dict(doc = "Action env entries that must override the toolchain's."),
+}
+
+pep517_native_whl_cc_action_env_test = analysistest.make(
+    _cc_action_env_test_impl,
+    attrs = _CC_ACTION_ENV_ATTRS,
+    config_settings = {
+        "//command_line_option:extra_toolchains": [_ENV_CC_TOOLCHAIN],
+    },
+)
+
+pep517_native_whl_cross_cc_action_env_test = analysistest.make(
+    _cc_action_env_test_impl,
+    attrs = _CC_ACTION_ENV_ATTRS,
+    config_settings = {
+        "//command_line_option:extra_toolchains": [_ENV_CC_TOOLCHAIN],
+        "//command_line_option:platforms": [Label("//uv/private/pep517_whl/tests:cross_target_platform")],
+    },
+)
+
+_CcLayerProbeInfo = provider(
+    doc = "What extract_cc_layer derived from the resolved C++ toolchain.",
+    fields = ["action_env", "execution_requirements"],
+)
+
+def _cc_layer_probe_impl(ctx):
+    cc_layer = extract_cc_layer(ctx, ctx.toolchains["@bazel_tools//tools/cpp:toolchain_type"].cc)
+    return [_CcLayerProbeInfo(
+        action_env = cc_layer.action_env,
+        execution_requirements = cc_layer.execution_requirements,
+    )]
+
+cc_layer_probe = rule(
+    implementation = _cc_layer_probe_impl,
+    doc = "Runs extract_cc_layer, since an analysis test cannot read an action's execution requirements.",
+    attrs = CC_LAYER_ATTRS,
+    fragments = ["cpp"],
+    toolchains = ["@bazel_tools//tools/cpp:toolchain_type"],
+)
+
+def _cc_layer_execution_requirements_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    probe = analysistest.target_under_test(env)[_CcLayerProbeInfo]
+    asserts.equals(env, ENV_CC_TOOLCHAIN_ENV, probe.action_env)
+    asserts.equals(env, {requirement: "" for requirement in ENV_CC_TOOLCHAIN_EXECUTION_REQUIREMENTS}, probe.execution_requirements)
+    return analysistest.end(env)
+
+cc_layer_execution_requirements_test = analysistest.make(
+    _cc_layer_execution_requirements_test_impl,
+    config_settings = {
+        "//command_line_option:extra_toolchains": [_ENV_CC_TOOLCHAIN],
+    },
 )

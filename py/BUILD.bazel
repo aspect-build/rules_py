@@ -1,5 +1,6 @@
 load("@bazel_lib//:bzl_library.bzl", "bzl_library")
 load("@bazel_skylib//rules:common_settings.bzl", "string_flag")
+load("//py/private:lazy_graph.bzl", "py_lazy_graph_leaf")
 load("//py/private:pyc.bzl", "PRECOMPILE_MODES", "PYC_MODES")
 load("//py/private/interpreter:launcher.bzl", "py_interpreter_launcher")
 
@@ -93,6 +94,14 @@ label_flag(
     visibility = ["//visibility:public"],
 )
 
+# The `.lazy` node for a dep that is not a py_library and has no lazy imports:
+# `alias(name = "<dep>.lazy", actual = "@rules_py//py:no_lazy_graph")` beside it.
+# An empty filegroup without --experimental_dormant_deps, so those aliases resolve.
+py_lazy_graph_leaf(
+    name = "no_lazy_graph",
+    visibility = ["//visibility:public"],
+)
+
 bzl_library(
     name = "current_py_toolchain",
     srcs = ["current_py_toolchain.bzl"],
@@ -109,7 +118,7 @@ bzl_library(
         "//py/private:providers",
         "//py/private:py_image_layer",
         "//py/private:py_info",
-        "//py/private:py_library",
+        "//py/private:py_library_macro",
         "//py/private:py_pex_binary_macro",
         "//py/private:py_pytest_main",
         "//py/private:py_pytest_test",

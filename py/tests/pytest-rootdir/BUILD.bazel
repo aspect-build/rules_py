@@ -1,0 +1,13 @@
+load("//py:defs.bzl", "py_pytest_test")
+
+package(default_testonly = True)
+
+# Regression: py_pytest_main must pass --rootdir so pytest is rooted in the
+# runfiles tree rather than whatever ancestor it infers. The pytest.ini beside
+# the test makes the inferred rootdir differ from the runfiles root.
+py_pytest_test(
+    name = "pytest_rootdir_test",
+    srcs = ["pytest_rootdir_test.py"],
+    data = ["pytest.ini"],
+    deps = ["@pypi//pytest"],
+)
