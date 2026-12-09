@@ -33,11 +33,14 @@ by [PEP 803](https://peps.python.org/pep-0803/) is not yet modeled.
 the runtime of a provisioned interpreter also ships the bytecode of its
 standard library, compiled to `__pycache__/` beside each module by a build
 action with the exec-tools interpreter of the same version, in the
-invalidation mode of `--@rules_py//py:pyc_invalidation_mode`. Python processes
-then load it instead of compiling the standard library in every sandbox or on
-every remote executor, and `py_image_layer` ships it in the interpreter's
-layer. The interpreter repository itself only lists the sources, so it holds
-the same files whichever host fetched it. CPython's test suites, the bundled
+invalidation mode of `--@rules_py//py:pyc_invalidation_mode`. Python only
+reads it where the interpreter's files are real files next to that bytecode:
+in the interpreter's layer of a `py_image_layer` image, and on executors that
+materialize action inputs as files. Runfiles and sandboxes made of symlinks
+do not benefit: CPython resolves its executable to the fetched repository and
+looks for the standard library there, where this bytecode is not. The
+interpreter repository itself only lists the sources, so it holds the same
+files whichever host fetched it. CPython's test suites, the bundled
 `site-packages` and the optional features are not compiled. Only the flag
 turns this on: a `py_binary` or `py_test` with `precompile = "pycache"` while
 the flag is `off` gets bytecode for its own sources and deps, not for the

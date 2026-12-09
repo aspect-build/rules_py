@@ -3,7 +3,10 @@ ships bytecode compiled in a build action; without it, none."""
 
 import os
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 
 # PEP 552: hash-based bytecode that Python never checks against its source.
@@ -48,6 +51,37 @@ class PrecompiledStdlibTest(unittest.TestCase):
             with open(target, "rb") as f:
                 flags = int.from_bytes(f.read(8)[4:8], "little")
             self.assertEqual(flags, _UNCHECKED_HASH, path)
+
+    @unittest.skipUnless(os.environ.get("PRECOMPILE") == "pycache", "needs the bytecode")
+    def test_interpreter_of_real_files_loads_the_bytecode(self) -> None:
+        # With symlinked runfiles CPython resolves its executable to the
+        # fetched repository and never sees this bytecode. Copied as real
+        # files, as in an image layer or on an executor that materializes its
+        # inputs, the interpreter's prefix is the copy, beside the bytecode.
+        repos = {path.split("/", 1)[0] for path in _runfiles() if _STDLIB.match(path)}
+        self.assertEqual(len(repos), 1, repos)
+        repo = repos.pop()
+        root = os.environ.get("RUNFILES_DIR") or os.environ["TEST_SRCDIR"]
+        copy = os.path.join(tempfile.mkdtemp(dir=os.environ.get("TEST_TMPDIR")), repo)
+        shutil.copytree(os.path.join(root, repo), copy, symlinks=False, ignore_dangling_symlinks=True)
+        executable = os.path.join(copy, "bin", "python3")
+        probe = (
+            "import json, os, sys; "
+            "c = json.__spec__.cached; "
+            "print(sys.base_prefix); print(c); print(os.path.isfile(c))"
+        )
+        base_prefix, cached, exists = subprocess.run(
+            [executable, "-I", "-B", "-c", probe],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.splitlines()
+        self.assertTrue(base_prefix.startswith(copy), base_prefix)
+        self.assertTrue(cached.startswith(base_prefix), cached)
+        self.assertEqual(exists, "True", cached)
+        with open(cached, "rb") as f:
+            flags = int.from_bytes(f.read(8)[4:8], "little")
+        self.assertEqual(flags, _UNCHECKED_HASH, cached)
 
 
 if __name__ == "__main__":
