@@ -86,6 +86,17 @@ class ImportIndexTest(unittest.TestCase):
         self.assertIn("P\tshared\t1\t2", index)
         self.assertEqual([row for row in index if row.startswith("N\t")], [])
 
+    def test_unknown_layout_site_packages_emits_plain_path_before_addsitedir(self) -> None:
+        index, pth = self._generate(
+            [
+                "R\texternal/wheel/site-packages",
+            ]
+        )
+
+        self.assertIn("R\tK\t../../../external/wheel/site-packages", index)
+        plain_idx = pth.index("../../../external/wheel/site-packages")
+        self.assertIn("site.addsitedir(", pth[plain_idx + 1])
+
 
 if __name__ == "__main__":
     unittest.main()

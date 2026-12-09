@@ -49,6 +49,13 @@ py_pytest_test(
     deps = ["@pypi_pytest_main_867//pytest"],
 )
 
+# Regression for #1679: a py_pytest_test defined in an external repo must find
+# its .pytest_paths file under ../<repo>/. The suite pulls it into //... .
+test_suite(
+    name = "external_target_test",
+    tests = ["@test_driver_extrepo//:ext_target_pytest_test"],
+)
+
 # Baked pytest_args exercise py_pytest_test's per-test codegen branch (which
 # renders a private entrypoint via py_pytest_main instead of reusing the
 # shared main) — still cross-repo.

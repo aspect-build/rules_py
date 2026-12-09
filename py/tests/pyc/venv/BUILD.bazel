@@ -1,0 +1,75 @@
+load("@bazel_skylib//rules:build_test.bzl", "build_test")
+load("//py:defs.bzl", "py_binary", "py_image_layer", "py_test", "py_venv")
+load("//py/tests/pyc/binary:defs.bzl", "runfiles_manifest")
+
+package(default_testonly = True)
+
+[
+    py_venv(
+        name = "venv_" + mode,
+        srcs = ["mod.py"],
+        imports = ["."],
+        precompile = mode,
+    )
+    for mode in [
+        "",
+        "off",
+        "pycache",
+    ]
+]
+
+# The public venv of a binary follows the binary's `precompile`, not the flag.
+py_binary(
+    name = "exposed",
+    srcs = ["mod.py"],
+    expose_venv = True,
+    imports = ["."],
+    main = "mod.py",
+    precompile = "off",
+)
+
+[
+    runfiles_manifest(
+        name = "{}_under_{}".format(
+            target.replace(".", "_"),
+            flag,
+        ),
+        binary = ":" + target,
+        precompile_flag = flag,
+    )
+    for target, flag in [
+        ("venv_", "pycache"),
+        ("venv_", "off"),
+        ("venv_off", "pycache"),
+        ("venv_pycache", "off"),
+        ("exposed.venv", "pycache"),
+    ]
+]
+
+py_test(
+    name = "venv_test",
+    srcs = ["venv_test.py"],
+    data = [
+        ":exposed_venv_under_pycache",
+        ":venv__under_off",
+        ":venv__under_pycache",
+        ":venv_off_under_pycache",
+        ":venv_pycache_under_off",
+    ],
+    main = "venv_test.py",
+)
+
+# A venv and a binary in one image share a mode once the venv reports its own.
+py_image_layer(
+    name = "venv_and_binary_layers",
+    binaries = [
+        ":exposed",
+        ":venv_off",
+    ],
+    tags = ["manual"],
+)
+
+build_test(
+    name = "venv_and_binary_layers_test",
+    targets = [":venv_and_binary_layers"],
+)

@@ -151,33 +151,6 @@ Must not be testonly. `py_image_layer` transitions the `//py:layer_tier` flag to
 | <a id="py_layer_tier-strip_prefix"></a>strip_prefix |  Prefix stripped from source file paths. Empty means use the binary's short_path.   | String | optional |  `""`  |
 
 
-<a id="py_library"></a>
-
-## py_library
-
-<pre>
-load("@rules_py//py:defs.bzl", "py_library")
-
-py_library(<a href="#py_library-name">name</a>, <a href="#py_library-deps">deps</a>, <a href="#py_library-srcs">srcs</a>, <a href="#py_library-data">data</a>, <a href="#py_library-imports">imports</a>, <a href="#py_library-pyi_deps">pyi_deps</a>, <a href="#py_library-resolutions">resolutions</a>, <a href="#py_library-virtual_deps">virtual_deps</a>)
-</pre>
-
-
-
-**ATTRIBUTES**
-
-
-| Name  | Description | Type | Mandatory | Default |
-| :------------- | :------------- | :------------- | :------------- | :------------- |
-| <a id="py_library-name"></a>name |  A unique name for this target.   | <a href="https://bazel.build/concepts/labels#target-names">Name</a> | required |  |
-| <a id="py_library-deps"></a>deps |  Targets that produce Python code, commonly `py_library` rules.   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
-| <a id="py_library-srcs"></a>srcs |  Python source files.<br><br>`.pyi` type stubs listed here are carried as `PyInfo.transitive_pyi_files` rather than as runtime sources.   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
-| <a id="py_library-data"></a>data |  Runtime dependencies of the program.<br><br>The transitive closure of the `data` dependencies will be available in the `.runfiles` folder for this binary/test. The program may optionally use the Runfiles lookup library to locate the data files, see https://pypi.org/project/bazel-runfiles/. Data is analyzed in the inherited caller configuration. Put artifacts that must match the terminal's Python environment in `deps`.   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
-| <a id="py_library-imports"></a>imports |  List of import directories to be added to the PYTHONPATH.   | List of strings | optional |  `[]`  |
-| <a id="py_library-pyi_deps"></a>pyi_deps |  Dependencies needed only for type checking.<br><br>These satisfy imports guarded by `typing.TYPE_CHECKING`. Their sources, stubs and wheels are carried in `PyInfo.transitive_pyi_files` for type checkers, but never become part of a runnable program: they are left out of runfiles, `sys.path`, the venv's site-packages, image layers, and pex files.   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
-| <a id="py_library-resolutions"></a>resolutions |  Satisfy a virtual_dep with a mapping from external package name to the label of an installed package that provides it. See virtual_deps.   | Dictionary: String -> Label | optional |  `{}`  |
-| <a id="py_library-virtual_deps"></a>virtual_deps |  -   | List of strings | optional |  `[]`  |
-
-
 <a id="py_unpacked_wheel"></a>
 
 ## py_unpacked_wheel
@@ -477,6 +450,11 @@ or pin a tier to a specific rule via the `py_layer_tier` attr below.
   5. Ungrouped pip packages → one squashed rule-created tar.
   6. Remaining first-party Python source files → the "default" layer.
 
+Binaries built with `precompile = "pycache"` (or `--@rules_py//py:precompile=pycache`)
+ship each first-party source's `__pycache__/` bytecode in the same layer as the
+source: a first-party group's layer or the "default" layer. All binaries of one
+`py_image_layer` must share a precompile mode.
+
 
 **PARAMETERS**
 
@@ -498,6 +476,46 @@ or pin a tier to a specific rule via the `py_layer_tier` attr below.
 | <a id="py_image_layer-launcher_dir"></a>launcher_dir |  Absolute image directory for the binary launchers. Defaults to /app/bin with multiple binaries. Set RUNFILES_DIR=/app.runfiles in the image.   |  `""` |
 | <a id="py_image_layer-binaries"></a>binaries |  Alternative to binary. A nonempty list of py_binary targets to include in the image.   |  `None` |
 | <a id="py_image_layer-kwargs"></a>kwargs |  Forwarded to inner rule.   |  none |
+
+
+<a id="py_library"></a>
+
+## py_library
+
+<pre>
+load("@rules_py//py:defs.bzl", "py_library")
+
+py_library(<a href="#py_library-name">name</a>, <a href="#py_library-lazy_deps">lazy_deps</a>, <a href="#py_library-kwargs">**kwargs</a>)
+</pre>
+
+A Python library: sources, their deps, and the imports they leave out of the build graph.
+
+`deps` are imports run when a module loads; they must be acyclic.
+`lazy_deps` name imports Python resolves later, inside function bodies,
+which may form cycles.
+
+With `--experimental_dormant_deps`, they become dormant dependencies of a
+sibling `<name>.lazy` node (tagged `manual`), which records them without an
+edge and summarizes those reachable through `deps`. Without the flag,
+`lazy_deps` join `deps`, so a build behaves as if they had been listed
+there: an acyclic one works, a cyclic one fails as it always has.
+
+The node of a library points at `<dep>.lazy` for each dep of the same
+repository. Deps of other repositories (wheels, `rules_python` targets,
+libraries of other modules) and a `select()` in `deps` are left out. A dep
+of the same repository that is not a `py_library`, such as an alias or a
+`rules_python` or proto target, needs a `<dep>.lazy` beside it: an alias to
+the node of the library it stands for, or to `@rules_py//py:no_lazy_graph`.
+
+
+**PARAMETERS**
+
+
+| Name  | Description | Default Value |
+| :------------- | :------------- | :------------- |
+| <a id="py_library-name"></a>name |  Name of the library.   |  none |
+| <a id="py_library-lazy_deps"></a>lazy_deps |  Libraries imported inside function bodies, which may form cycles with this one. Until materialization can follow one lazy edge to the next, list the transitive closure: if `:b` lazily imports `:c`, a library that lazily imports `:b` lists both.   |  `[]` |
+| <a id="py_library-kwargs"></a>kwargs |  Attributes of the `py_library` rule: `srcs`, `deps`, `pyi_deps`, `pyi_srcs`, `data`, `imports`, `resolutions`, `virtual_deps` and the common attributes.   |  none |
 
 
 <a id="py_pytest_main"></a>
@@ -523,7 +541,7 @@ an importable `main()` for custom setup/teardown around pytest).
 | Name  | Description | Default Value |
 | :------------- | :------------- | :------------- |
 | <a id="py_pytest_main-name"></a>name |  The name of the runable target that updates the test entry file.   |  none |
-| <a id="py_pytest_main-py_library"></a>py_library |  Use this attribute to override the default py_library rule.   |  `<rule py_library>` |
+| <a id="py_pytest_main-py_library"></a>py_library |  Use this attribute to override the default py_library rule.   |  `<function py_library from //py/private:py_library_macro.bzl>` |
 | <a id="py_pytest_main-deps"></a>deps |  A list containing the pytest library target, e.g., @pypi_pytest//:pkg.   |  `[]` |
 | <a id="py_pytest_main-data"></a>data |  A list of data dependencies to pass to the py_library target.   |  `[]` |
 | <a id="py_pytest_main-testonly"></a>testonly |  A boolean indicating if the py_library target is testonly.   |  `True` |

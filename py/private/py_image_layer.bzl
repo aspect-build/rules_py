@@ -45,6 +45,7 @@ load(
 load("//py/private:providers.bzl", "PyWheelsInfo")
 load("//py/private:py_info.bzl", "PyInfo")
 load("//py/private:py_info_interop.bzl", "has_py_info")
+load("//py/private:pyc.bzl", "PycInfo")
 load("//py/private/py_venv:types.bzl", "VirtualenvInfo")
 load("//py/private/toolchain:types.bzl", "PY_TOOLCHAIN", "interpreter_files_and_version", "interpreter_symlinks")
 
@@ -284,8 +285,9 @@ _LayerInfo = provider(
     fields = {
         "source_files": "depset[File] — default source layer candidates, collected from venv providers, binary outputs, and opaque runtime deps; bytes owned by other layers are dropped by the source tar's skip set.",
         "python_sources": "depset[File] — first-party Python `srcs` of library and venv targets, kept apart from the other source layer candidates.",
+        "python_bytecode": "depset[File] — the `__pycache__/` bytecode those `srcs` compile to (`PycInfo.own`), shipped beside them when the binaries run in `pycache` mode.",
         "pip_packages": "depset[struct] — fully transitive pip packages with per-package layers.",
-        "first_party_layers": "depset[struct(label, files, group)] — first-party PyInfo targets matched by py_layer_tier.groups.",
+        "first_party_layers": "depset[struct(label, files, group, bytecode)] — first-party PyInfo targets matched by py_layer_tier.groups; `bytecode` is their own `PycInfo.own`, which joins the group's layer in `pycache` mode.",
         "interpreter_layer": "struct(tar, group, interpreter_files) | None — prebuilt interpreter layer tar + its group name + the files used to build it, declared at the toolchain target's namespace so the tar action-shares across every py_image_layer using that toolchain config. tar=None at the toolchain node when no interpreter group is configured.",
     },
 )
@@ -467,6 +469,7 @@ def _layer_aspect_impl(target, ctx):
         return [_LayerInfo(
             source_files = depset(),
             python_sources = depset(),
+            python_bytecode = depset(),
             pip_packages = depset(),
             first_party_layers = depset(),
             interpreter_layer = interp_layer,
@@ -475,6 +478,7 @@ def _layer_aspect_impl(target, ctx):
     dep_infos = _collect_from_deps(ctx, _LayerInfo)
     transitive_source = [info.source_files for info in dep_infos]
     transitive_python = [info.python_sources for info in dep_infos]
+    transitive_bytecode = [info.python_bytecode for info in dep_infos]
     transitive_pkgs = [info.pip_packages for info in dep_infos]
     transitive_fp = [info.first_party_layers for info in dep_infos]
     transitive_interp = [info.interpreter_layer for info in dep_infos if info.interpreter_layer != None]
@@ -492,6 +496,7 @@ def _layer_aspect_impl(target, ctx):
         return [_LayerInfo(
             source_files = depset(transitive = transitive_source),
             python_sources = depset(transitive = transitive_python),
+            python_bytecode = depset(transitive = transitive_bytecode),
             pip_packages = depset(
                 direct = [struct(
                     artifact_key = wheel.install_tree,
@@ -508,6 +513,7 @@ def _layer_aspect_impl(target, ctx):
 
     own_source = []
     own_python = []
+    own_bytecode = []
     own_fp = []
     interpreter_layer = None
     kind = ctx.rule.kind
@@ -530,6 +536,7 @@ def _layer_aspect_impl(target, ctx):
         return [_LayerInfo(
             source_files = depset(transitive = transitive_source),
             python_sources = depset(transitive = transitive_python),
+            python_bytecode = depset(transitive = transitive_bytecode),
             pip_packages = depset(transitive = transitive_pkgs),
             first_party_layers = depset(transitive = transitive_fp),
             interpreter_layer = interp,
@@ -541,14 +548,17 @@ def _layer_aspect_impl(target, ctx):
         plan = ctx.attr._layer_tier[PyLayerTierInfo]
         label_str = normalize_label(str(target.label))
         fp_group = plan.whole_groups.get(label_str, None)
+        own_pyc = target[PycInfo].own if PycInfo in target else depset()
         if fp_group != None:
             own_fp.append(struct(
                 label = label_str,
                 files = own_depset,
                 group = fp_group,
+                bytecode = own_pyc,
             ))
         else:
             own_python.append(target[DefaultInfo].files)
+            own_bytecode.append(own_pyc)
             own_source.extend(_opaque_dep_files(ctx.rule.attr, ("data", "deps")))
 
     if VirtualenvInfo in target:
@@ -556,6 +566,8 @@ def _layer_aspect_impl(target, ctx):
         # wheel install trees must stay out of the source layer's inputs.
         own_source.append(target[VirtualenvInfo].runtime_files)
         own_python.append(depset(ctx.rule.files.srcs))
+        if PycInfo in target:
+            own_bytecode.append(target[PycInfo].own)
         own_source.extend(_opaque_dep_files(ctx.rule.attr, ("data", "deps")))
         if PY_TOOLCHAIN in ctx.rule.toolchains:
             py_tc = ctx.rule.toolchains[PY_TOOLCHAIN]
@@ -583,6 +595,7 @@ def _layer_aspect_impl(target, ctx):
     return [_LayerInfo(
         source_files = depset(transitive = transitive_source + own_source),
         python_sources = depset(transitive = transitive_python + own_python),
+        python_bytecode = depset(transitive = transitive_bytecode + own_bytecode),
         pip_packages = depset(transitive = transitive_pkgs),
         first_party_layers = depset(direct = own_fp, transitive = transitive_fp),
         interpreter_layer = interpreter_layer,
@@ -766,7 +779,9 @@ def _file_to_mtree_entry(
             _encode_mtree_path(f.path),
         )
     marker = "content" if maybe_symlink else "contents"
-    return "{} type=file mode={} uid={} gid={} time=1672560000 {}={}".format(
+
+    # Do not let bsdtar inherit hardlinks from the input filesystem.
+    return "{} type=file nlink=1 mode={} uid={} gid={} time=1672560000 {}={}".format(
         _encode_mtree_path(dst),
         mode,
         owner,
@@ -1124,12 +1139,48 @@ def _declare_group_tar(ctx, rule_codecs, plan, bsdtar, bsdtar_files, out_basenam
     )
     return tar_out
 
+def _image_precompile_mode(binaries):
+    """The precompile mode every binary of one image shares.
+
+    One source path cannot both carry its bytecode and lack it, so binaries in
+    `pycache` mode and binaries without it cannot share an image.
+    """
+    modes = {}
+    for binary in binaries:
+        mode = (binary[PycInfo].precompile if PycInfo in binary else None) or "off"
+        modes.setdefault(mode, []).append(str(binary.label))
+    if len(modes) > 1:
+        fail("py_image_layer binaries must share a precompile mode, got {}".format(
+            ", ".join(["{} ({})".format(mode, ", ".join(labels)) for mode, labels in sorted(modes.items())]),
+        ))
+    return modes.keys()[0]
+
+def _runfiles_bytecode(binaries):
+    """The bytecode the binaries ship in their runfiles, which the image ships too.
+
+    The aspect reaches bytecode through every edge it walks, a library's
+    `data` included, while runfiles carry only what each executable merges;
+    filtering by the executables' own set keeps the two identical whatever
+    edge is added next.
+    """
+    shipped = set()
+    for binary in binaries:
+        info = binary[PycInfo] if PycInfo in binary else None
+        if info != None and info.runfiles_bytecode != None:
+            shipped.update(info.runfiles_bytecode.to_list())
+    return shipped
+
+def _only_shipped(bytecode, shipped):
+    return depset([f for f in bytecode.to_list() if f in shipped])
+
 def _py_image_layer_impl(ctx):
     binaries = ctx.attr.binaries
     if not binaries:
         fail("py_image_layer requires at least one binary")
     single_binary = len(binaries) == 1
     infos = [binary[_LayerInfo] for binary in binaries]
+    pycache = _image_precompile_mode(binaries) == "pycache"
+    shipped_bytecode = _runfiles_bytecode(binaries) if pycache else set()
     bsdtar, bsdtar_files = _tar_toolchain(ctx)
 
     # Normalized labels can collide across lock universes, and one wheel target
@@ -1244,6 +1295,8 @@ def _py_image_layer_impl(ctx):
                     continue
                 seen_fp_labels.add(entry.label)
             fp_group_files.setdefault(entry.group, []).append(entry.files)
+            if pycache:
+                fp_group_files[entry.group].append(_only_shipped(entry.bytecode, shipped_bytecode))
     fp_by_group = {group: [depset(transitive = files)] for group, files in fp_group_files.items()}
     first_party_reference_files = [files[0] for files in fp_by_group.values()]
 
@@ -1269,6 +1322,8 @@ def _py_image_layer_impl(ctx):
     )
 
     layer_sources = [info.source_files for info in infos] + [info.python_sources for info in infos]
+    if pycache:
+        layer_sources.append(_only_shipped(depset(transitive = [info.python_bytecode for info in infos]), shipped_bytecode))
     if repo_mapping != None:
         layer_sources.append(depset([repo_mapping]))
     source_files = depset(transitive = layer_sources)
@@ -1570,6 +1625,11 @@ def py_image_layer(
          group from the closure-filtered union across multiple binaries.
       5. Ungrouped pip packages → one squashed rule-created tar.
       6. Remaining first-party Python source files → the "default" layer.
+
+    Binaries built with `precompile = "pycache"` (or `--@rules_py//py:precompile=pycache`)
+    ship each first-party source's `__pycache__/` bytecode in the same layer as the
+    source: a first-party group's layer or the "default" layer. All binaries of one
+    `py_image_layer` must share a precompile mode.
 
     Args:
         name: Name of the generated target.

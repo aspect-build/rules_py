@@ -19,28 +19,33 @@ def _feature_filegroups_exclude_pycache_test_impl(ctx):
     for line in globs:
         asserts.true(env, _PYCACHE_EXCLUDE in line, line)
 
-    # The feature patterns are still carved out of _core.
+    # The feature patterns, including POSIX-only ones, are carved out of _core.
     asserts.true(env, "lib/python3.13/pydoc_data/**" in excludes)
-
-    # Windows generates no feature filegroups.
-    asserts.equals(env, ("", []), repository_testlib.feature_filegroups("lib/python3.13", True))
+    asserts.true(env, "lib/libtcl*" in excludes)
 
     return unittest.end(env)
 
 feature_filegroups_exclude_pycache_test = unittest.make(_feature_filegroups_exclude_pycache_test_impl)
 
-def _build_file(abi_flags):
+def _build_file(abi_flags, is_macos = False, is_windows = False):
     return repository_testlib.build_file_content(
         major = "3",
         minor = "14",
         micro = "0",
-        python_bin = "bin/python3",
-        is_macos = False,
-        is_windows = False,
+        python_bin = "python.exe" if is_windows else "bin/python3",
+        is_macos = is_macos,
+        is_windows = is_windows,
         abi_flags = abi_flags,
         releaselevel = "final",
         serial = "0",
     )
+
+def _target(content, name):
+    """The text of the target `name` in generated BUILD `content`, or "" if absent."""
+    start = content.find('name = "{}"'.format(name))
+    if start < 0:
+        return ""
+    return content[start:content.index("\n)\n", start)]
 
 def _freethreaded_stdlib_excludes_test_impl(ctx):
     env = unittest.begin(ctx)
@@ -73,6 +78,62 @@ def _freethreaded_stdlib_excludes_test_impl(ctx):
     return unittest.end(env)
 
 freethreaded_stdlib_excludes_test = unittest.make(_freethreaded_stdlib_excludes_test_impl)
+
+def _windows_features_test_impl(ctx):
+    env = unittest.begin(ctx)
+
+    for abi_flags in ["", "t"]:
+        content = _build_file(abi_flags, is_windows = True)
+
+        # Every feature is selectable on Windows.
+        for feature in INTERPRETER_FEATURES:
+            asserts.true(env, _target(content, "_exclude_" + feature) != "", feature)
+            asserts.true(env, '":_exclude_{}": [],'.format(feature) in content, feature)
+
+        # A Windows install's standard library is Lib, free-threaded or not,
+        # and the feature patterns, including tkinter's Windows-only Tcl/Tk
+        # DLLs, are carved out of _core.
+        core_exclude = _target(content, "_core").split("exclude = ")[1]
+        for pattern in [
+            "Lib/**/test/**",
+            "Lib/idlelib/**",
+            "Lib/tkinter/**",
+            "DLLs/tcl*.dll",
+            "DLLs/zlib1.dll",
+            "DLLs/libtommath.dll",
+            "include/**",
+        ]:
+            asserts.true(env, repr(pattern) in core_exclude, pattern)
+        tkinter_target = _target(content, "_feature_tkinter")
+        for pattern in ["DLLs/tcl*.dll", "DLLs/zlib1.dll", "DLLs/libtommath.dll"]:
+            asserts.true(env, repr(pattern) in tkinter_target, pattern)
+
+    return unittest.end(env)
+
+windows_features_test = unittest.make(_windows_features_test_impl)
+
+def _python_headers_gil_disabled_test_impl(ctx):
+    env = unittest.begin(ctx)
+
+    # Windows has one pyconfig.h for both builds, so only the free-threaded
+    # Windows headers define Py_GIL_DISABLED themselves; the free-threaded
+    # pyconfig.h defines it on Linux and macOS.
+    for abi_flags, is_macos, is_windows, defined in [
+        ("t", False, True, True),
+        ("td", False, True, True),
+        ("", False, True, False),
+        ("d", False, True, False),
+        ("t", False, False, False),
+        ("t", True, False, False),
+    ]:
+        case = "abi_flags={} is_macos={} is_windows={}".format(abi_flags, is_macos, is_windows)
+        content = _build_file(abi_flags, is_macos = is_macos, is_windows = is_windows)
+        asserts.equals(env, 1 if defined else 0, content.count('defines = ["Py_GIL_DISABLED"],'), case)
+        asserts.false(env, "defines = []" in content, case)
+
+    return unittest.end(env)
+
+python_headers_gil_disabled_test = unittest.make(_python_headers_gil_disabled_test_impl)
 
 def _fake_path(path, real = None, children = None, exists = True):
     """A repository_ctx path: `real` set means a symlink resolving there."""
@@ -158,12 +219,108 @@ def _build_file_records_symlinks_test_impl(ctx):
 
 build_file_records_symlinks_test = unittest.make(_build_file_records_symlinks_test_impl)
 
+def _py_cc_toolchain_platform_test_impl(ctx):
+    env = unittest.begin(ctx)
+    for sys_platform, machine, libc in [
+        ("linux", "aarch64", "glibc"),
+        ("darwin", "aarch64", ""),
+        ("win32", "x86_64", ""),
+        ("linux", "x86_64", "musl"),
+    ]:
+        content = repository_testlib.build_file_content(
+            major = "3",
+            minor = "14",
+            micro = "0",
+            python_bin = "bin/python3",
+            is_macos = sys_platform == "darwin",
+            is_windows = sys_platform == "win32",
+            abi_flags = "",
+            releaselevel = "final",
+            serial = "0",
+            sys_platform = sys_platform,
+            platform_machine = machine,
+            libc = libc,
+        )
+        asserts.true(env, 'sys_platform = "{}",'.format(sys_platform) in content, content)
+        asserts.true(env, 'platform_machine = "{}",'.format(machine) in content, content)
+        asserts.equals(env, bool(libc), 'libc = "{}",'.format(libc) in content, content)
+        asserts.equals(env, bool(libc), "libc =" in content, content)
+
+    # rules_python < 2.3.0 has no such attributes, so they must be omittable.
+    content = repository_testlib.build_file_content(
+        major = "3",
+        minor = "14",
+        micro = "0",
+        python_bin = "bin/python3",
+        is_macos = False,
+        is_windows = False,
+        abi_flags = "",
+        releaselevel = "final",
+        serial = "0",
+        platform_attrs = False,
+    )
+    asserts.false(env, "sys_platform" in content, content)
+    asserts.false(env, "platform_machine" in content, content)
+    return unittest.end(env)
+
+py_cc_toolchain_platform_test = unittest.make(_py_cc_toolchain_platform_test_impl)
+
+def _platform_markers_test_impl(ctx):
+    env = unittest.begin(ctx)
+    for triple, expected in [
+        ("aarch64-apple-darwin", ("darwin", "aarch64", "")),
+        ("x86_64-apple-darwin", ("darwin", "x86_64", "")),
+        ("aarch64-unknown-linux-gnu", ("linux", "aarch64", "glibc")),
+        ("aarch64-unknown-linux-musl", ("linux", "aarch64", "musl")),
+        ("x86_64-unknown-linux-gnu", ("linux", "x86_64", "glibc")),
+        ("x86_64-unknown-linux-musl", ("linux", "x86_64", "musl")),
+        ("x86_64-pc-windows-msvc", ("win32", "x86_64", "")),
+        ("aarch64-pc-windows-msvc", ("win32", "aarch64", "")),
+        # 32-bit Windows must yield the `win32` soabi tag, not `win_amd64`.
+        ("i686-pc-windows-msvc", ("win32", "x86_32", "")),
+        ("ppc64le-unknown-linux-gnu", ("linux", "ppc64le", "glibc")),
+    ]:
+        asserts.equals(env, expected, repository_testlib.platform_markers(triple), triple)
+    return unittest.end(env)
+
+platform_markers_test = unittest.make(_platform_markers_test_impl)
+
+def _has_py_cc_platform_attrs_test_impl(ctx):
+    env = unittest.begin(ctx)
+    for version, expected in [
+        ("", True),
+        ("1.9.0", False),
+        ("2.0.0", False),
+        ("2.2.0", False),
+        ("2.2.9", False),
+        ("2", False),
+        ("2.3", True),
+        ("2.3.0", True),
+        ("2.3.0-rc1", True),
+        ("2.3.0+build.5", True),
+        ("2.2.0rc1", False),
+        ("2.5.1", True),
+        ("3.0.0", True),
+        ("10.0.0", True),
+        ("dev", False),
+        ("v2.3.0", False),
+    ]:
+        asserts.equals(env, expected, repository_testlib.has_py_cc_platform_attrs(version), version)
+    return unittest.end(env)
+
+has_py_cc_platform_attrs_test = unittest.make(_has_py_cc_platform_attrs_test_impl)
+
 def repository_test_suite():
     unittest.suite(
         "repository_tests",
         feature_filegroups_exclude_pycache_test,
         freethreaded_stdlib_excludes_test,
+        windows_features_test,
+        python_headers_gil_disabled_test,
         find_symlinks_test,
         relative_link_test,
         build_file_records_symlinks_test,
+        py_cc_toolchain_platform_test,
+        platform_markers_test,
+        has_py_cc_platform_attrs_test,
     )

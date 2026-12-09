@@ -6,9 +6,14 @@ build to verify the env wiring.
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
+load("@rules_cc//cc:action_names.bzl", "ACTION_NAMES")
+load("@rules_cc//cc:cc_toolchain_config_lib.bzl", "env_entry", "env_set", "feature")
+load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
+load("@rules_cc//cc/toolchains:cc_toolchain_config_info.bzl", "CcToolchainConfigInfo")
 load("//uv/private:source_built_wheel.bzl", "SourceBuiltWheelInfo")
-load("//uv/private/pep517_whl:cc_layer.bzl", "cc_layer_test_util")
+load("//uv/private/pep517_whl:cc_layer.bzl", "CC_LAYER_ATTRS", "cc_layer_test_util", "extract_cc_layer")
 load("//uv/private/pep517_whl:pep517_native_whl.bzl", "cross_detection_test_util", "cross_identity_test_util")
+load(":env_cc_toolchain.bzl", "ENV_CC_TOOLCHAIN_ENV", "ENV_CC_TOOLCHAIN_EXECUTION_REQUIREMENTS")
 
 _ACTION_ENV = "//command_line_option:action_env"
 _HOST_ENV = [
@@ -90,7 +95,11 @@ def _toolchain_env_test_impl(ctx):
     marker_index = args.index("--execroot-marker")
     marker = args[marker_index + 1]
     asserts.equals(env, "-I{}/relative/include".format(marker), action_env.get("CPPFLAGS"))
-    asserts.equals(env, "{}/relative/libdep.a".format(marker), action_env.get("LDFLAGS"))
+    asserts.true(
+        env,
+        action_env.get("LDFLAGS", "").endswith("{}/relative/libdep.a".format(marker)),
+        "the package's LDFLAGS must follow the toolchain's; got: {}".format(action_env.get("LDFLAGS")),
+    )
 
     action_inputs = [f.path for f in build_actions[0].inputs.to_list()]
     for key in _CC_ENV_KEYS:
@@ -305,6 +314,15 @@ def _absolutize_flag_test_impl(ctx):
         # handles values the backend re-splices after the chdir).
         ("--sysroot=external/llvm/sysroot", "--sysroot=external/llvm/sysroot"),
         ("-O2", "-O2"),
+        # Joined `-flag=<path>` values rooted in the execroot get the marker.
+        ("-resource-dir=external/llvm/lib/clang/22", "-resource-dir=" + marker + "/external/llvm/lib/clang/22"),
+        ("-fsanitize-ignorelist=external/llvm/ubsan_ignore.txt", "-fsanitize-ignorelist=" + marker + "/external/llvm/ubsan_ignore.txt"),
+        ("-Wl,--version-script=bazel-out/k8-fastbuild/bin/ext.lds", "-Wl,--version-script=" + marker + "/bazel-out/k8-fastbuild/bin/ext.lds"),
+        # Other `=` values are not paths into the execroot.
+        ("-D__DATE__=redacted", "-D__DATE__=redacted"),
+        ("-ffile-compilation-dir=.", "-ffile-compilation-dir=."),
+        ("-resource-dir=/opt/llvm/lib/clang/22", "-resource-dir=/opt/llvm/lib/clang/22"),
+        ("-DFOO=a/b", "-DFOO=a/b"),
     ):
         asserts.equals(env, expected, absolutize(flag))
     return unittest.end(env)
@@ -349,7 +367,7 @@ def _config_settings_args_test_impl(ctx):
         argv = list(actions[0].argv)
         expected = ctx.attr.expected
         if not expected:
-            asserts.false(env, "--config-setting" in argv, "no config_settings must mean no --config-setting; got: {}".format(argv))
+            asserts.false(env, any([arg.startswith("--config-setting") for arg in argv]), "no config_settings must mean no --config-setting; got: {}".format(argv))
         else:
             found = [argv[i:i + len(expected)] == expected for i in range(len(argv) - len(expected) + 1)]
             asserts.true(
@@ -363,7 +381,301 @@ config_settings_args_test = analysistest.make(
     _config_settings_args_test_impl,
     attrs = {
         "expected": attr.string_list(
-            doc = "Exact `--config-setting key=value` flag sequence the helper must receive; empty asserts absence.",
+            doc = "Exact `--config-setting=key=value` flag sequence the helper must receive; empty asserts absence.",
         ),
+    },
+)
+
+def _absolutize_msvc_entries_test_impl(ctx):
+    env = unittest.begin(ctx)
+    absolutize = cc_layer_test_util.absolutize_msvc_entries
+    marker = cc_layer_test_util.execroot_marker
+    for value, expected in (
+        # Relative entries get the execroot marker; drive-letter, rooted and
+        # UNC entries and empty segments pass through.
+        ("external\\msvc\\bin", marker + "\\external\\msvc\\bin"),
+        ("C:\\Windows\\System32", "C:\\Windows\\System32"),
+        ("\\\\server\\share", "\\\\server\\share"),
+        ("/abs/include", "/abs/include"),
+        ("a\\b;C:\\c;d", marker + "\\a\\b;C:\\c;" + marker + "\\d"),
+        ("a;;b", marker + "\\a;;" + marker + "\\b"),
+        ("", ""),
+    ):
+        asserts.equals(env, expected, absolutize(value))
+    return unittest.end(env)
+
+absolutize_msvc_entries_test = unittest.make(_absolutize_msvc_entries_test_impl)
+
+def _msvc_toolchain_config_impl(ctx):
+    def env_feature(name, action, key, value):
+        return feature(
+            name = name,
+            enabled = True,
+            env_sets = [env_set(actions = [action], env_entries = [env_entry(key, value)])],
+        )
+
+    return cc_common.create_cc_toolchain_config_info(
+        ctx = ctx,
+        toolchain_identifier = "msvc-stub",
+        host_system_name = "local",
+        target_system_name = "local",
+        target_cpu = "x64_windows",
+        target_libc = "msvcrt",
+        compiler = "msvc-cl",
+        abi_version = "local",
+        abi_libc_version = "local",
+        cxx_builtin_include_directories = [],
+        features = ([env_feature("stub_path", ACTION_NAMES.c_compile, "PATH", "msvc_stub\\bin;msvc_stub\\tools")] if ctx.attr.path else []) + ([
+            env_feature("stub_include", ACTION_NAMES.c_compile, "INCLUDE", "msvc_stub\\include;msvc_stub\\sdk\\include"),
+            env_feature("stub_lib", ACTION_NAMES.cpp_link_dynamic_library, "LIB", "msvc_stub\\lib;msvc_stub\\sdk\\lib"),
+        ] if ctx.attr.include_and_lib else []),
+    )
+
+msvc_toolchain_config = rule(
+    implementation = _msvc_toolchain_config_impl,
+    attrs = {
+        "include_and_lib": attr.bool(default = True, doc = "Whether the toolchain sets INCLUDE and LIB."),
+        "path": attr.bool(default = True, doc = "Whether the toolchain sets PATH."),
+    },
+    provides = [CcToolchainConfigInfo],
+)
+
+_MSVC_ENV_MARKER = cc_layer_test_util.execroot_marker + "\\"
+
+def _msvc_entries(action, name):
+    return action.env.get(name, "").split(";")
+
+def _msvc_runs_cl_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    actions = [a for a in analysistest.target_actions(env) if a.mnemonic == "PySdistNativeBuild"]
+    asserts.equals(env, 1, len(actions), "expected one PySdistNativeBuild action")
+    if actions:
+        action = actions[0]
+        asserts.true(env, "--msvc" in action.argv, "missing --msvc: %s" % action.argv)
+        asserts.false(env, "--cross" in action.argv, "native build ran in cross mode")
+        asserts.false(env, "--toolchain-flags" in action.argv, "cl.exe got GNU-style toolchain flags")
+        for name in ["CC", "CXX", "AR", "LD", "STRIP", "CFLAGS", "LDSHAREDFLAGS"]:
+            asserts.false(env, name in action.env, name + " is set for cl.exe")
+        for name in ["PATH", "INCLUDE", "LIB"]:
+            entries = _msvc_entries(action, name)
+            asserts.true(env, len(entries) > (1 if name == "PATH" else 2), name + " lacks the toolchain entries")
+            for entry in entries:
+                asserts.true(env, entry.startswith(_MSVC_ENV_MARKER), "%s entry without the execroot marker: %s" % (name, entry))
+            asserts.true(env, "msvc_stub\\" in entries[0], name + " does not start with the toolchain: " + entries[0])
+        asserts.true(env, _msvc_entries(action, "INCLUDE")[-1].endswith("\\include"), "INCLUDE lacks the interpreter include dir")
+        asserts.true(env, _msvc_entries(action, "LIB")[-1].endswith("\\libs"), "LIB lacks the interpreter libs dir")
+        inputs = [f.path for f in action.inputs.to_list()]
+        asserts.true(env, any([p.endswith("libs/python312.lib") for p in inputs]), "python312.lib is not an input")
+        asserts.true(env, any([p.endswith("include/pyconfig.h") for p in inputs]), "pyconfig.h is not an input")
+    return analysistest.end(env)
+
+def _msvc_cross_fails_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    asserts.expect_failure(env, "MSVC sdist builds need a Windows execution platform matching the target")
+    return analysistest.end(env)
+
+_MSVC_WINDOWS_X64 = [Label("//uv/private/pep517_whl/tests:msvc_windows_x64")]
+_MSVC_SETTINGS = {
+    "//command_line_option:platforms": _MSVC_WINDOWS_X64,
+    "//command_line_option:extra_toolchains": [
+        Label("//uv/private/pep517_whl/tests:msvc_cc_toolchain"),
+        Label("//uv/private/pep517_whl/tests:msvc_python_toolchain"),
+        Label("//uv/private/pep517_whl/tests:msvc_native_build_toolchain"),
+    ],
+}
+
+# A Windows executor lets the build run natively: the action drives cl.exe.
+pep517_native_whl_msvc_test = analysistest.make(
+    _msvc_runs_cl_test_impl,
+    config_settings = _MSVC_SETTINGS | {"//command_line_option:extra_execution_platforms": _MSVC_WINDOWS_X64},
+)
+
+def _msvc_path_lists_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    actions = [a for a in analysistest.target_actions(env) if a.mnemonic == "PySdistNativeBuild"]
+    asserts.equals(env, 1, len(actions), "expected one PySdistNativeBuild action")
+    if actions:
+        action = actions[0]
+        for name in ["PATH", "INCLUDE", "LIB"]:
+            entries = _msvc_entries(action, name)
+            asserts.false(env, "" in entries, "%s has an empty entry: %s" % (name, action.env.get(name)))
+            expected = ctx.attr.expect_first.get(name)
+            if expected:
+                asserts.equals(env, expected, entries[0], name + " must start with the package's entry")
+                asserts.true(env, any(["msvc_stub\\" in e for e in entries]), name + " lost the toolchain entries")
+        for name, suffix in [("INCLUDE", "\\include"), ("LIB", "\\libs")]:
+            entries = _msvc_entries(action, name)
+            asserts.true(env, entries[-1].endswith(suffix), "%s lacks the interpreter dir: %s" % (name, action.env.get(name)))
+            if ctx.attr.expect_interpreter_only:
+                asserts.equals(env, 1, len(entries), "%s must hold only the interpreter dir: %s" % (name, action.env.get(name)))
+    return analysistest.end(env)
+
+_MSVC_PATH_LISTS_ATTRS = {
+    "expect_first": attr.string_dict(doc = "First entry each of PATH, INCLUDE and LIB must have."),
+    "expect_interpreter_only": attr.bool(doc = "INCLUDE and LIB hold only the interpreter's directory."),
+}
+
+_MSVC_NATIVE = {"//command_line_option:extra_execution_platforms": _MSVC_WINDOWS_X64}
+
+pep517_native_whl_msvc_path_lists_test = analysistest.make(
+    _msvc_path_lists_test_impl,
+    attrs = _MSVC_PATH_LISTS_ATTRS,
+    config_settings = _MSVC_SETTINGS | _MSVC_NATIVE,
+)
+
+# The same, with a toolchain that sets PATH but neither INCLUDE nor LIB.
+pep517_native_whl_msvc_bare_path_lists_test = analysistest.make(
+    _msvc_path_lists_test_impl,
+    attrs = _MSVC_PATH_LISTS_ATTRS,
+    config_settings = _MSVC_SETTINGS | _MSVC_NATIVE | {
+        "//command_line_option:extra_toolchains": [
+            Label("//uv/private/pep517_whl/tests:msvc_bare_cc_toolchain"),
+            Label("//uv/private/pep517_whl/tests:msvc_python_toolchain"),
+            Label("//uv/private/pep517_whl/tests:msvc_native_build_toolchain"),
+        ],
+    },
+)
+
+def _msvc_inherited_path_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    actions = [a for a in analysistest.target_actions(env) if a.mnemonic == "PySdistNativeBuild"]
+    asserts.equals(env, 1, len(actions), "expected one PySdistNativeBuild action")
+    if actions:
+        asserts.equals(env, "C:\\inherited\\bin", actions[0].env.get("PATH"), "the inherited PATH must stay when the toolchain sets none")
+    return analysistest.end(env)
+
+# A toolchain that sets no PATH keeps the one the action inherits.
+pep517_native_whl_msvc_inherited_path_test = analysistest.make(
+    _msvc_inherited_path_test_impl,
+    config_settings = _MSVC_SETTINGS | _MSVC_NATIVE | {
+        "//command_line_option:action_env": ["PATH=C:\\inherited\\bin"],
+        "//command_line_option:extra_toolchains": [
+            Label("//uv/private/pep517_whl/tests:msvc_pathless_cc_toolchain"),
+            Label("//uv/private/pep517_whl/tests:msvc_python_toolchain"),
+            Label("//uv/private/pep517_whl/tests:msvc_native_build_toolchain"),
+        ],
+    },
+)
+
+def _msvc_system_runtime_fails_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    asserts.expect_failure(env, "the target interpreter has no include/pyconfig.h and libs/python3*.lib to build against")
+    return analysistest.end(env)
+
+# A system interpreter (`interpreter_path`, no `files`) has nothing to build against.
+pep517_native_whl_msvc_system_runtime_test = analysistest.make(
+    _msvc_system_runtime_fails_test_impl,
+    expect_failure = True,
+    config_settings = _MSVC_SETTINGS | _MSVC_NATIVE | {
+        "//command_line_option:extra_toolchains": [
+            Label("//uv/private/pep517_whl/tests:msvc_cc_toolchain"),
+            Label("//uv/private/pep517_whl/tests:msvc_system_python_toolchain"),
+            Label("//uv/private/pep517_whl/tests:msvc_native_build_toolchain"),
+        ],
+    },
+)
+
+# With only the Linux executor the same target is a cross build, which MSVC
+# does not support.
+pep517_native_whl_msvc_linux_exec_test = analysistest.make(
+    _msvc_cross_fails_test_impl,
+    expect_failure = True,
+    config_settings = _MSVC_SETTINGS,
+)
+
+def _toolchain_flags_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    actions = [a for a in target.actions if a.mnemonic == "PySdistNativeBuild"]
+    asserts.equals(env, 1, len(actions), "expected exactly one PySdistNativeBuild action")
+    if actions:
+        argv = actions[0].argv
+        asserts.equals(
+            env,
+            ctx.attr.expect_flags,
+            "--toolchain-flags" in argv,
+            "--toolchain-flags presence; argv: {}".format(list(argv)),
+        )
+        asserts.equals(
+            env,
+            ctx.attr.expect_flags,
+            bool(actions[0].env.get("CFLAGS")),
+            "the C++ toolchain's compile flags in CFLAGS",
+        )
+    return analysistest.end(env)
+
+pep517_native_whl_toolchain_flags_test = analysistest.make(
+    _toolchain_flags_test_impl,
+    attrs = {"expect_flags": attr.bool()},
+)
+
+def _cc_action_env_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    actions = [a for a in target.actions if a.mnemonic == "PySdistNativeBuild"]
+    asserts.equals(env, 1, len(actions), "expected exactly one PySdistNativeBuild action")
+    if actions:
+        action = actions[0]
+        asserts.equals(env, ctx.attr.expect_cross, "--cross" in action.argv, "cross mode; argv: {}".format(list(action.argv)))
+        expected_env = ENV_CC_TOOLCHAIN_ENV | ctx.attr.expect_env
+        for key, value in expected_env.items():
+            asserts.equals(env, value, action.env.get(key), "{} in the action env".format(key))
+    return analysistest.end(env)
+
+_ENV_CC_TOOLCHAIN = str(Label("//uv/private/pep517_whl/tests:env_cc_toolchain"))
+
+_CC_ACTION_ENV_ATTRS = {
+    "expect_cross": attr.bool(),
+    "expect_env": attr.string_dict(doc = "Action env entries that must override the toolchain's."),
+}
+
+pep517_native_whl_cc_action_env_test = analysistest.make(
+    _cc_action_env_test_impl,
+    attrs = _CC_ACTION_ENV_ATTRS,
+    config_settings = {
+        "//command_line_option:extra_toolchains": [_ENV_CC_TOOLCHAIN],
+    },
+)
+
+pep517_native_whl_cross_cc_action_env_test = analysistest.make(
+    _cc_action_env_test_impl,
+    attrs = _CC_ACTION_ENV_ATTRS,
+    config_settings = {
+        "//command_line_option:extra_toolchains": [_ENV_CC_TOOLCHAIN],
+        "//command_line_option:platforms": [Label("//uv/private/pep517_whl/tests:cross_target_platform")],
+    },
+)
+
+_CcLayerProbeInfo = provider(
+    doc = "What extract_cc_layer derived from the resolved C++ toolchain.",
+    fields = ["action_env", "execution_requirements"],
+)
+
+def _cc_layer_probe_impl(ctx):
+    cc_layer = extract_cc_layer(ctx, ctx.toolchains["@bazel_tools//tools/cpp:toolchain_type"].cc)
+    return [_CcLayerProbeInfo(
+        action_env = cc_layer.action_env,
+        execution_requirements = cc_layer.execution_requirements,
+    )]
+
+cc_layer_probe = rule(
+    implementation = _cc_layer_probe_impl,
+    doc = "Runs extract_cc_layer, since an analysis test cannot read an action's execution requirements.",
+    attrs = CC_LAYER_ATTRS,
+    fragments = ["cpp"],
+    toolchains = ["@bazel_tools//tools/cpp:toolchain_type"],
+)
+
+def _cc_layer_execution_requirements_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    probe = analysistest.target_under_test(env)[_CcLayerProbeInfo]
+    asserts.equals(env, ENV_CC_TOOLCHAIN_ENV, probe.action_env)
+    asserts.equals(env, {requirement: "" for requirement in ENV_CC_TOOLCHAIN_EXECUTION_REQUIREMENTS}, probe.execution_requirements)
+    return analysistest.end(env)
+
+cc_layer_execution_requirements_test = analysistest.make(
+    _cc_layer_execution_requirements_test_impl,
+    config_settings = {
+        "//command_line_option:extra_toolchains": [_ENV_CC_TOOLCHAIN],
     },
 )

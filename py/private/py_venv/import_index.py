@@ -147,6 +147,10 @@ def generate(
         index_kind = "K" if kind == "X" else kind
         records.append("R\t" + index_kind + "\t" + relative_root)
         if kind == "X":
+            # Static analyzers read plain path lines without executing `import`;
+            # at runtime the plain line adds the dir to known_paths so addsitedir
+            # only scans it for .pth files.
+            pth.append(relative_root)
             # site supplies known_paths while executing .pth lines; reuse it to avoid rescans.
             pth.append(
                 "import os, sys, site; "
