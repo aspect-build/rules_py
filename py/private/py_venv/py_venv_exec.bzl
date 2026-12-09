@@ -150,6 +150,7 @@ def _py_venv_exec_impl(ctx):
     tag = venv[PycInfo].tag
     data_pyc = data_pyc_of(ctx.attr.data, tag)
     precompile = precompile_mode(ctx)
+    runfiles_without_pyc = depset([executable_launcher], transitive = [runfiles.files])
     if precompile == "pycache":
         runfiles = runfiles.merge(ctx.runfiles(transitive_files = depset(transitive = [pyc, data_pyc])))
 
@@ -189,6 +190,7 @@ def _py_venv_exec_impl(ctx):
             transitive = pyc,
             own = depset(),
             precompile = precompile,
+            runfiles_without_pyc = runfiles_without_pyc,
             tag = tag,
             runfiles_bytecode = depset(transitive = [pyc, data_pyc]) if precompile == "pycache" else depset(),
         ),
