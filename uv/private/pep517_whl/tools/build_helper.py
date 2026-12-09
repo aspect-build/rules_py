@@ -372,10 +372,11 @@ elif is_link and exe_link_flags:
     # rustc hardcodes "-lgcc_s" on *-linux-gnu but this toolchain ships no
     # libgcc: the unwinder comes from the static runtime archives (or,
     # without them, from folding in "-lunwind" — cargo-zigbuild's trick,
-    # same ABI surface).
+    # same ABI surface). A toolchain whose own link flags name "-lgcc_s"
+    # (GNU libstdc++) does ship it.
     if static_runtime_archives:
         filtered = [a for a in filtered if a != "-lgcc_s"]
-    else:
+    elif "-lgcc_s" not in exe_link_flags:
         filtered = ["-lunwind" if a == "-lgcc_s" else a for a in filtered]
     filtered.extend(exe_link_flags)
     if not is_shared:
@@ -576,12 +577,33 @@ def _generate_cross_site(
     return site_dir
 
 
+def _add_cargo_and_ant(env: dict[str, str], tmpdir: str) -> None:
+    # maturin locates cargo via shutil.which, not $CARGO — without it on
+    # PATH it auto-installs a Rust toolchain (puccinialin), which fails in
+    # the sandbox. This bites native builds too, so it is not cross-gated.
+    cargo_path = env.get("CARGO")
+    if cargo_path:
+        env["PATH"] = pathsep.join([path.dirname(cargo_path), env.get("PATH", defpath)])
+
+        # Cargo's default $CARGO_HOME (~/.cargo) is unwritable in the sandbox.
+        cargo_home = path.join(tmpdir, ".cargo_home")
+        makedirs(cargo_home, exist_ok=True)
+        env.setdefault("CARGO_HOME", cargo_home)
+
+    # CMake's find_program(ANT_EXECUTABLE) (jpype1 et al.) needs ant on PATH.
+    ant_bin_dir = env.pop("RULES_PY_ANT_BIN_DIR", None)
+    if ant_bin_dir:
+        env["PATH"] = pathsep.join([ant_bin_dir, env.get("PATH", defpath)])
+
+
 def _compiler_env(
     tmpdir: str,
     execroot_marker: str | None = None,
     cross: bool = False,
     target_os: str = "",
     target_cpu: str = "",
+    msvc: bool = False,
+    toolchain_flags: bool = False,
 ) -> dict[str, str]:
     env = dict(os.environ)
     if execroot_marker:
@@ -628,14 +650,25 @@ def _compiler_env(
     # helper still runs there; bare tool names deliberately remain on PATH.
     _absolutize_tool_paths(env)
 
+    if msvc:
+        # setuptools finds cl.exe through PATH, INCLUDE and LIB from the
+        # toolchain, and only when it is told no Visual Studio is needed.
+        for key in ("CC", "CXX", "CPP", "AR", "LDSHARED", "LDCXXSHARED"):
+            env.pop(key, None)
+        env["DISTUTILS_USE_SDK"] = "1"
+        env["MSSdk"] = "1"
+        _add_cargo_and_ant(env, tmpdir)
+        return env
+
     cc_path = _resolve_compiler_path(env, "CC", "cc")
     cxx_path = _resolve_compiler_path(env, "CXX", "c++")
     if env.pop("RULES_PY_INFER_CXX_COMPANION", None) == "1":
         cxx_path = _local_cxx_companion(env.get("CXX"), cxx_path)
 
     sysroot = _darwin_sysroot()
+    toolchain_flags = toolchain_flags or cross
 
-    if cross:
+    if toolchain_flags:
         # Toolchain flag strings (from cc_layer.bzl) contain execroot-relative
         # sysroots; absolutize while still in the execroot, before the backend
         # chdirs into the unpacked sdist.
@@ -650,14 +683,15 @@ def _compiler_env(
         # runtime's: distutils still injects the running interpreter's
         # include path, but CFLAGS-supplied -I directories are searched
         # first.
-        target_include = env.pop("RULES_PY_TARGET_INCLUDE", "")
+        target_include = env.pop("RULES_PY_TARGET_INCLUDE", "") if cross else ""
         if target_include:
             include_flag = "-I" + _absolutize_path(target_include)
             for key in ("CFLAGS", "CXXFLAGS"):
                 env[key] = (include_flag + " " + env.get(key, "")).strip()
 
         wrapper_flags = _get_wrapper_flags(env.get("CFLAGS", ""))
-        is_darwin_target = target_os == "darwin"
+        # A native build targets the exec host's own OS.
+        is_darwin_target = target_os == "darwin" if cross else _platform.system() == "Darwin"
 
         # An LLVM-style toolchain (BCR `llvm` module) reaches its crt objects
         # and runtime libraries only through the link action's flags; detect
@@ -691,11 +725,24 @@ def _compiler_env(
     env.setdefault("CC", cc)
     env.setdefault("CXX", cxx)
 
-    if cross:
+    if toolchain_flags:
+        # Meson's cython sanity check (and similar probes) look up "python3"
+        # with pkg-config before the interpreter that is running the build. A
+        # host python3.pc points at host headers (-I/usr/include/python3.x,
+        # pyconfig.h under /usr/include/<triple>), which the toolchain's
+        # -nostdlibinc hides, so the probe fails with "Compiler cython cannot
+        # compile programs". An empty libdir makes pkg-config find nothing by
+        # default, so meson falls back to the build interpreter. An explicit
+        # PKG_CONFIG_PATH is still honored.
+        pkgconfig_libdir = path.join(tmpdir, ".pkgconfig_empty")
+        makedirs(pkgconfig_libdir, exist_ok=True)
+        env.setdefault("PKG_CONFIG_LIBDIR", pkgconfig_libdir)
+
         ldshared_flags = env.get("LDSHAREDFLAGS", "")
         env["LDSHARED"] = cc + ((" " + ldshared_flags) if ldshared_flags else "")
         env["LDCXXSHARED"] = cxx + ((" " + ldshared_flags) if ldshared_flags else "")
 
+    if cross:
         deployment_target = None
         target_sysconfig = env.get("RULES_PY_TARGET_SYSCONFIGDATA")
         if target_sysconfig and path.exists(target_sysconfig):
@@ -752,22 +799,7 @@ def _compiler_env(
     ]:
         _override_tool(env, key, wrapper)
 
-    # maturin locates cargo via shutil.which, not $CARGO — without it on
-    # PATH it auto-installs a Rust toolchain (puccinialin), which fails in
-    # the sandbox. This bites native builds too, so it is not cross-gated.
-    cargo_path = env.get("CARGO")
-    if cargo_path:
-        env["PATH"] = pathsep.join([path.dirname(cargo_path), env.get("PATH", defpath)])
-
-        # Cargo's default $CARGO_HOME (~/.cargo) is unwritable in the sandbox.
-        cargo_home = path.join(tmpdir, ".cargo_home")
-        makedirs(cargo_home, exist_ok=True)
-        env.setdefault("CARGO_HOME", cargo_home)
-
-    # CMake's find_program(ANT_EXECUTABLE) (jpype1 et al.) needs ant on PATH.
-    ant_bin_dir = env.pop("RULES_PY_ANT_BIN_DIR", None)
-    if ant_bin_dir:
-        env["PATH"] = pathsep.join([ant_bin_dir, env.get("PATH", defpath)])
+    _add_cargo_and_ant(env, tmpdir)
 
     return env
 
@@ -1135,6 +1167,8 @@ PARSER.add_argument("--patch-strip", type=int, default=1, help="Strip count for 
 PARSER.add_argument("--patch", action="append", default=[], dest="patches", help="Patch file to apply (repeatable)")
 PARSER.add_argument("--execroot-marker", help="Token in env values to replace with the absolute execroot")
 PARSER.add_argument("--cross", action="store_true", help="Cross-compilation mode: target platform != exec platform")
+PARSER.add_argument("--toolchain-flags", action="store_true", help="CFLAGS/CXXFLAGS/LDFLAGS/LDSHAREDFLAGS carry the C++ toolchain's action flags")
+PARSER.add_argument("--msvc", action="store_true", help="cl.exe build: the environment carries PATH, INCLUDE and LIB, and no GNU-style compiler variables are set")
 PARSER.add_argument("--target-os", default="", help="Target platform OS the wheel must be tagged for (linux, darwin, windows)")
 PARSER.add_argument("--target-libc", default="", help="Target platform C library the wheel must link against (glibc, musl, libsystem)")
 PARSER.add_argument("--target-cpu", default="", help="Target platform CPU the wheel must be tagged for (x86_64, aarch64, ...)")
@@ -1191,6 +1225,8 @@ def main() -> None:
         cross=opts.cross,
         target_os=opts.target_os,
         target_cpu=opts.target_cpu,
+        msvc=opts.msvc,
+        toolchain_flags=opts.toolchain_flags,
     )
 
     if _legacy_metadata_conflicts_with_pyproject(t):
@@ -1236,9 +1272,11 @@ def main() -> None:
             "--outdir", outdir,
         ]
         # `build -C` accumulates repeated keys into a list for the backend, so
-        # package settings never collide with the -C the cross branch adds.
+        # package settings never collide with the settings the cross branch adds.
+        # Each is one `--config-setting=` argument so a setting starting with
+        # `-` (e.g. setuptools' `--global-option=...`) isn't parsed as an option.
         for setting in opts.config_settings:
-            cmd += ["-C", setting]
+            cmd.append("--config-setting=" + setting)
 
         # meson-python only synthesizes its own cross file for macOS
         # ARCHFLAGS/cibuildwheel shapes; everything else configures as a
@@ -1248,10 +1286,10 @@ def main() -> None:
             backend = _build_backend(_load_pyproject_data(t))
             if backend == "mesonpy":
                 cross_file = _generate_meson_cross_file(tmp_root, build_env, opts.target_os, opts.target_cpu)
-                cmd += ["-C", "setup-args=--cross-file=" + cross_file]
+                cmd.append("--config-setting=setup-args=--cross-file=" + cross_file)
             elif backend == "scikit_build_core.build":
                 toolchain = _generate_cmake_toolchain_file(tmp_root, build_env, opts.target_os, opts.target_cpu)
-                cmd += ["-C", "cmake.toolchain-file=" + toolchain]
+                cmd.append("--config-setting=cmake.toolchain-file=" + toolchain)
             elif backend == "maturin" and build_env.get("CARGO"):
                 _configure_cargo_cross_env(build_env, tmp_root, opts.target_os, opts.target_cpu, opts.target_libc)
     else:

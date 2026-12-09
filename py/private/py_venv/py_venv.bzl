@@ -27,6 +27,7 @@ layout details.
 
 load("@bazel_lib//lib:expand_make_vars.bzl", "expand_locations", "expand_variables")
 load("@bazel_lib//lib:paths.bzl", "BASH_RLOCATION_FUNCTION", "to_rlocation_path")
+load("//py/private:lazy_graph.bzl", "declare_lazy_node")
 load("//py/private:py_library.bzl", _py_library = "py_library_utils")
 load("//py/private:py_semantics.bzl", _py_semantics = "semantics")
 load("//py/private:pyc.bzl", "PYC_ATTRS", "PYC_OUTPUT_GROUP", "PycInfo", "compile_pyc")
@@ -413,7 +414,7 @@ def _split_kwargs_for_venv(kwargs, expose_venv):
                 venv_kwargs[name] = kwargs[name]
     return venv_kwargs
 
-def py_binary_with_venv(py_rule, name, main, srcs = [], deps = [], data = [], imports = [], tags = None, testonly = None, visibility = None, isolated = True, expose_venv = None, expose_venv_link = False, freethreaded = None, **kwargs):
+def py_binary_with_venv(py_rule, name, main, srcs = [], pyi_srcs = [], deps = [], data = [], imports = [], tags = None, testonly = None, visibility = None, isolated = True, expose_venv = None, expose_venv_link = False, freethreaded = None, **kwargs):
     """Split `py_rule(name, ...)` into a sibling py_venv target + a
     `py_rule` call routed at it via the internal `venv` rule
     attribute. Called for every `py_binary` / `py_test` macro invocation.
@@ -451,6 +452,7 @@ def py_binary_with_venv(py_rule, name, main, srcs = [], deps = [], data = [], im
     if freethreaded != None:
         venv_kwargs["freethreaded"] = freethreaded
     venv_kwargs["srcs"] = srcs
+    venv_kwargs["pyi_srcs"] = pyi_srcs
     venv_kwargs["deps"] = deps
     venv_kwargs["imports"] = imports
     venv_kwargs["data"] = data
@@ -486,6 +488,10 @@ def py_binary_with_venv(py_rule, name, main, srcs = [], deps = [], data = [], im
             visibility = visibility,
         )
 
+    # `deps` may name a binary or test, so it summarizes the lazy graph of
+    # its own deps the way a library does.
+    declare_lazy_node(name, deps, visibility = visibility, testonly = testonly)
+
     py_rule(
         name = name,
         main = main,
@@ -496,6 +502,8 @@ def py_binary_with_venv(py_rule, name, main, srcs = [], deps = [], data = [], im
         # and the coverage walk can resolve the label (srcs are kept on
         # the launcher for the same reason).
         data = data,
+        # Kept on the launcher, like `srcs`, so aspects visiting it see the stubs.
+        pyi_srcs = pyi_srcs,
         tags = tags,
         testonly = testonly,
         visibility = visibility,
