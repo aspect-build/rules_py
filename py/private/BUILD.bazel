@@ -97,6 +97,7 @@ bzl_library(
     name = "py_library",
     srcs = ["py_library.bzl"],
     deps = [
+        ":lazy_graph",
         ":providers",
         ":pth",
         ":py_info",

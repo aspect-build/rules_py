@@ -500,6 +500,14 @@ edge and summarizes those reachable through `deps`. Without the flag,
 `lazy_deps` join `deps`, so a build behaves as if they had been listed
 there: an acyclic one works, a cyclic one fails as it always has.
 
+A `py_binary`, `py_test` or `py_venv` that depends on the library
+materializes the `lazy_deps` its `deps` reach: they join its runfiles,
+`sys.path` and venv like any other dependency, so a deferred import
+resolves hermetically. Since
+materialization follows one lazy edge, an executable fails analysis when a
+library it reaches lists a lazy dependency that nothing else in its closure
+brings, and names what to add.
+
 The node of a library points at `<dep>.lazy` for each dep of the same
 repository. Deps of other repositories (wheels, `rules_python` targets,
 libraries of other modules) and a `select()` in `deps` are left out. A dep

@@ -31,6 +31,19 @@ expect_cycle() {
 expect_cycle -- //cycle:a
 expect_cycle --noexperimental_dormant_deps -- //:a
 
+# A module reached only through lazy_deps is an input of the tests that
+# materialize it: breaking it fails them, whatever the cache holds.
+"$BAZEL" test --lockfile_mode=off -- //runtime:runtime_test >"$log" 2>&1 || { cat "$log" >&2; fail "runtime_test"; }
+cp runtime/c.py "$log.c"
+trap 'cp "$log.c" runtime/c.py; rm -f "$log" "$log.c" runtime/c.py.orig' EXIT
+sed -i.orig 's/return "c"/return "broken"/' runtime/c.py
+if "$BAZEL" test --lockfile_mode=off -- //runtime:runtime_test >"$log" 2>&1; then
+    cp "$log.c" runtime/c.py
+    fail "a change to a module reached only through lazy_deps did not rerun the test"
+fi
+cp "$log.c" runtime/c.py
+rm -f runtime/c.py.orig
+
 "$BAZEL" query --lockfile_mode=off --noexperimental_dormant_deps 'deps(//...)' >"$log" 2>&1 || { cat "$log" >&2; fail "query without --experimental_dormant_deps"; }
 
-echo "PASS: a lazy cycle analyzes only as dormant dependencies"
+echo "PASS: a lazy cycle analyzes only as dormant dependencies, and lazy-only modules invalidate their tests"
