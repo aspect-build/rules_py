@@ -1,7 +1,7 @@
 """Unit tests for helpers in defs.bzl"""
 
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
-load("//uv/private/extension:defs.bzl", "dedupe_shared_installs", "map_scc_installs", "parse_declared_console_script", "shared_install_key")
+load("//uv/private/extension:defs.bzl", "dedupe_shared_installs", "map_scc_installs", "parse_declared_console_script", "shared_bdist_exclusions", "shared_install_key")
 load("//uv/private/extension:graph_utils.bzl", "collect_build_deps")
 load("//uv/private/extension:lockfile.bzl", "url_basename")
 
@@ -163,6 +163,33 @@ def _dedupe_shared_installs_test_impl(ctx):
 
 dedupe_shared_installs_test = unittest.make(_dedupe_shared_installs_test_impl)
 
+def _shared_bdist_exclusions_test_impl(ctx):
+    env = unittest.begin(ctx)
+
+    def whls(*names):
+        return {name + ".whl": "@{}//:whl".format(name) for name in names}
+
+    mapped = shared_bdist_exclusions({
+        # Same globs in a different order, with a duplicate: still agreeing.
+        "a1": _install_cfg(whls("whl__a"), exclude_glob = ["**/*.rst", "**/tests"]),
+        "a2": _install_cfg(whls("whl__a"), exclude_glob = ["**/tests", "**/*.rst", "**/tests"]),
+        # Different globs: conflicting.
+        "b1": _install_cfg(whls("whl__b"), exclude_glob = ["**/tests"]),
+        "b2": _install_cfg(whls("whl__b", "whl__c")),
+        # A missing wheel label (unresolved bdist) is skipped.
+        "c1": _install_cfg({"none.whl": None}),
+    })
+
+    asserts.equals(env, {
+        "whl__a": ["**/*.rst", "**/tests"],
+        "whl__c": [],
+    }, mapped.exclusions)
+    asserts.equals(env, {"whl__b": True}, mapped.conflicting)
+
+    return unittest.end(env)
+
+shared_bdist_exclusions_test = unittest.make(_shared_bdist_exclusions_test_impl)
+
 def _map_scc_installs_transitive_cycle_test_impl(ctx):
     env = unittest.begin(ctx)
     r, a, b = [("proj", name, "1", "__base__") for name in ["r", "a", "b"]]
@@ -226,6 +253,10 @@ def defs_test_suite():
     unittest.suite(
         "dedupe_shared_installs_tests",
         dedupe_shared_installs_test,
+    )
+    unittest.suite(
+        "shared_bdist_exclusions_tests",
+        shared_bdist_exclusions_test,
     )
     unittest.suite(
         "map_scc_installs_tests",

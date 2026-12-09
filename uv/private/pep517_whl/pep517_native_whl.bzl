@@ -10,7 +10,7 @@ load("@rules_cc//cc:action_names.bzl", "ACTION_NAMES")
 load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
 load("//py/private/interpreter:versions.bzl", "PLATFORMS")
 load("//py/private/toolchain:types.bzl", "EXEC_TOOLS_TOOLCHAIN", "NATIVE_BUILD_TOOLCHAIN", "PY_TOOLCHAIN")
-load(":cc_layer.bzl", "CC_LAYER_ATTRS", "extract_cc_layer")
+load(":cc_layer.bzl", "CC_LAYER_ATTRS", "extract_cc_layer", "extract_msvc_layer")
 load(
     ":common.bzl",
     "PEP517_WHL_ATTRS",
@@ -41,6 +41,9 @@ _DERIVED_ENV = {
 }
 _EXECROOT_MARKER = "__RULES_PY_EXECROOT__"
 _INFER_CXX_COMPANION = "RULES_PY_INFER_CXX_COMPANION"
+
+# CcToolchainInfo.compiler values that cl.exe builds are driven by.
+_MSVC_COMPILERS = ["msvc-cl"]
 
 def _collect_toolchain_inputs_and_vars(ctx):
     """Gather files + Make-variable substitutions from `ctx.attr.toolchains`.
@@ -182,6 +185,33 @@ def _target_python_artifacts(runtime):
         include_dir = include_dir,
     )
 
+def _windows_python_artifacts(runtime):
+    """Collect the Windows interpreter files an MSVC build compiles and links against.
+
+    CPython for Windows keeps its headers in `include/` and its import
+    libraries in `libs/`: `Python.h` and `pyconfig.h` for cl.exe and
+    `python3*.lib` for link.exe.
+    """
+    files = runtime.files.to_list() if runtime and getattr(runtime, "files", None) else []
+    include_dir = None
+    lib_files = []
+    for f in files:
+        if f.basename == "pyconfig.h" and f.dirname.endswith("/include"):
+            include_dir = f.dirname
+        elif f.extension == "lib" and f.basename.startswith("python3") and f.dirname.endswith("/libs"):
+            lib_files.append(f)
+    include_files = [f for f in files if include_dir and f.path.startswith(include_dir + "/")]
+    return struct(
+        include_files = include_files,
+        include_dir = include_dir,
+        lib_files = lib_files,
+        lib_dir = lib_files[0].dirname if lib_files else None,
+    )
+
+def _windows_path_list(*values):
+    """Join `;` separated Windows path lists, dropping empty entries."""
+    return ";".join([entry for value in values for entry in value.split(";") if entry])
+
 def _derive_python_host_platform(target_os, target_cpu):
     """Derive _PYTHON_HOST_PLATFORM from target platform constraints.
 
@@ -283,6 +313,11 @@ def _pep517_native_whl(ctx):
         fail("A toolchain listed in `toolchains` exports the reserved `EXECROOT` make-variable.")
     known_variables["EXECROOT"] = _EXECROOT_MARKER
 
+    cc_toolchain = cc_toolchain_raw
+    if hasattr(cc_toolchain, "cc_provider_in_toolchain") and hasattr(cc_toolchain, "cc"):
+        cc_toolchain = cc_toolchain.cc
+    msvc = getattr(cc_toolchain, "compiler", None) in _MSVC_COMPILERS
+
     cc_files, cc_tools, infer_cxx = _cc_toolchain_inputs_and_tools(ctx)
     if cc_files:
         extra_inputs.append(cc_files)
@@ -299,19 +334,57 @@ def _pep517_native_whl(ctx):
     for k, v in ctx.attr.env.items():
         env[k] = ctx.expand_make_variables("env", v, known_variables)
 
+    # cl.exe is found through PATH, and setuptools drives it without CC.
     for key, value in cc_tools.items():
-        if key not in ctx.attr.env:
+        if key not in ctx.attr.env and not msvc:
             env[key] = value
 
     env.pop(_INFER_CXX_COMPANION, None)
-    if "CXX" not in ctx.attr.env and cc_tools.get("CXX") and infer_cxx:
+    if "CXX" not in ctx.attr.env and cc_tools.get("CXX") and infer_cxx and not msvc:
         env[_INFER_CXX_COMPANION] = "1"
 
     cross_args = []
-    if cross:
-        cc_toolchain = cc_toolchain_raw
-        if hasattr(cc_toolchain, "cc_provider_in_toolchain") and hasattr(cc_toolchain, "cc"):
-            cc_toolchain = cc_toolchain.cc
+    execution_requirements = {}
+
+    # A hermetic C++ toolchain reaches its libc headers, crt objects and
+    # runtime only through its action flags, so native builds need them too.
+    # Native builds keep the backend's self-discovery when `env` replaces the
+    # toolchain's compiler (its flags may not suit another driver) or the
+    # provider has no feature configuration to derive flags from. cl.exe
+    # takes no GNU-style flags: the MSVC branch below runs instead.
+    native_toolchain_flags = (
+        hasattr(cc_toolchain, "ar_executable") and
+        "CC" not in ctx.attr.env and
+        "CXX" not in ctx.attr.env
+    )
+    if msvc:
+        if cross:
+            fail("{}: MSVC sdist builds need a Windows execution platform matching the target".format(ctx.label))
+        msvc_layer = extract_msvc_layer(ctx, cc_toolchain)
+        py_toolchain = ctx.toolchains[PY_TOOLCHAIN]
+        runtime = getattr(py_toolchain, "py3_runtime", None) if py_toolchain != None else None
+        artifacts = _windows_python_artifacts(runtime)
+        if not artifacts.include_dir or not artifacts.lib_dir:
+            fail("{}: the target interpreter has no include/pyconfig.h and libs/python3*.lib to build against".format(ctx.label))
+        extra_inputs.append(depset(artifacts.include_files + artifacts.lib_files))
+
+        interpreter_include = _EXECROOT_MARKER + "\\" + artifacts.include_dir.replace("/", "\\")
+        interpreter_lib = _EXECROOT_MARKER + "\\" + artifacts.lib_dir.replace("/", "\\")
+
+        # An explicit `env` entry comes first, so the package can shadow the
+        # toolchain's directories without dropping them. With neither, the
+        # inherited PATH stays.
+        for key, entries in (
+            ("PATH", [msvc_layer.path]),
+            ("INCLUDE", [msvc_layer.include, interpreter_include]),
+            ("LIB", [msvc_layer.lib, interpreter_lib]),
+        ):
+            package_entries = env[key] if key in ctx.attr.env else ""
+            merged = _windows_path_list(package_entries, *entries)
+            if merged:
+                env[key] = merged
+        cross_args = ["--msvc"]
+    elif cross or native_toolchain_flags:
         cc_layer = extract_cc_layer(ctx, cc_toolchain)
 
         # Toolchain flags first, then any flags the package set via `env`
@@ -329,6 +402,15 @@ def _pep517_native_whl(ctx):
                 continue
             package_flags = env.get(key) if key in ctx.attr.env else None
             env[key] = toolchain_flags + " " + package_flags if package_flags else toolchain_flags
+
+        # The toolchain's env (Xcode's XCODE_VERSION_OVERRIDE and
+        # APPLE_SDK_VERSION_OVERRIDE, from which Bazel sets DEVELOPER_DIR and
+        # SDKROOT) overrides the default shell env; only an explicit `env`
+        # entry wins over it.
+        for key, value in cc_layer.action_env.items():
+            if key not in ctx.attr.env:
+                env[key] = value
+        execution_requirements = cc_layer.execution_requirements
         if cc_layer.ccshared:
             env["CFLAGS"] = (env.get("CFLAGS", "") + " " + cc_layer.ccshared).strip()
             env["CXXFLAGS"] = (env.get("CXXFLAGS", "") + " " + cc_layer.ccshared).strip()
@@ -338,31 +420,34 @@ def _pep517_native_whl(ctx):
         if cc_layer.static_runtime_paths:
             env["RULES_PY_CXX_STATIC_RUNTIME"] = ":".join(cc_layer.static_runtime_paths)
 
-        cross_args = [
-            "--cross",
-            "--target-os",
-            cc_layer.target_os or "",
-            "--target-cpu",
-            cc_layer.target_cpu or "",
-            "--target-libc",
-            ctx.attr._platform_libc[BuildSettingInfo].value,
-        ]
+        if not cross:
+            cross_args = ["--toolchain-flags"]
+        else:
+            cross_args = [
+                "--cross",
+                "--target-os",
+                cc_layer.target_os or "",
+                "--target-cpu",
+                cc_layer.target_cpu or "",
+                "--target-libc",
+                ctx.attr._platform_libc[BuildSettingInfo].value,
+            ]
 
-        py_toolchain = ctx.toolchains[PY_TOOLCHAIN]
-        if py_toolchain != None:
-            runtime = getattr(py_toolchain, "py3_runtime", None)
-            if runtime:
-                artifacts = _target_python_artifacts(runtime)
-                if artifacts.sysconfig:
-                    extra_inputs.append(depset([artifacts.sysconfig]))
-                    env["RULES_PY_TARGET_SYSCONFIGDATA"] = artifacts.sysconfig.path
-                if artifacts.include_dir:
-                    extra_inputs.append(depset(artifacts.include_files))
-                    env["RULES_PY_TARGET_INCLUDE"] = artifacts.include_dir
+            py_toolchain = ctx.toolchains[PY_TOOLCHAIN]
+            if py_toolchain != None:
+                runtime = getattr(py_toolchain, "py3_runtime", None)
+                if runtime:
+                    artifacts = _target_python_artifacts(runtime)
+                    if artifacts.sysconfig:
+                        extra_inputs.append(depset([artifacts.sysconfig]))
+                        env["RULES_PY_TARGET_SYSCONFIGDATA"] = artifacts.sysconfig.path
+                    if artifacts.include_dir:
+                        extra_inputs.append(depset(artifacts.include_files))
+                        env["RULES_PY_TARGET_INCLUDE"] = artifacts.include_dir
 
-        host_platform = _derive_python_host_platform(cc_layer.target_os, cc_layer.target_cpu)
-        if host_platform:
-            env["_PYTHON_HOST_PLATFORM"] = host_platform
+            host_platform = _derive_python_host_platform(cc_layer.target_os, cc_layer.target_cpu)
+            if host_platform:
+                env["_PYTHON_HOST_PLATFORM"] = host_platform
 
     tool = ctx.attr.tool[DefaultInfo].files_to_run
     io_args = ctx.actions.args()
@@ -383,6 +468,7 @@ def _pep517_native_whl(ctx):
         tools = [tool],
         outputs = [wheel_file],
         env = env,
+        execution_requirements = execution_requirements,
         exec_group = TARGET_EXEC_GROUP,
         resource_set = resource_set(ctx.attr),
     )
@@ -418,7 +504,8 @@ constraints of the target platform.
                   "execroot-relative path with " +
                   "`$(EXECROOT)/` so it remains valid after the backend changes into " +
                   "the unpacked source tree. Omit CC/CXX/AR/LD/STRIP to use the " +
-                  "configured C++ action tools.",
+                  "configured C++ action tools; while CC and CXX are omitted, " +
+                  "the toolchain's compile and link flags are passed too.",
         ),
         "_platform_libc": attr.label(
             default = "//uv/private/constraints/platform:platform_libc",

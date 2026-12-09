@@ -1,4 +1,4 @@
-load("@rules_py//py:defs.bzl", "py_library")
+load("@rules_py//py:defs.bzl", "py_library", "py_test")
 
 py_library(
     name = "launcher_env",
@@ -7,4 +7,11 @@ py_library(
     srcs = ["rules_py_launcher_env.py"],
     imports = ["."],
     visibility = ["//visibility:public"],
+)
+
+py_test(
+    name = "start_coverage_test",
+    srcs = ["start_coverage_test.py"],
+    main = "start_coverage_test.py",
+    deps = [":launcher_env"],
 )
