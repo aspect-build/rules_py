@@ -11,6 +11,7 @@ py_library(
         ":b",
         ":c",
     ],
+    type_deps = [":t"],
     visibility = ["//bin:__pkg__"],
 )
 
@@ -28,6 +29,11 @@ py_library(
     srcs = ["c.py"],
 )
 
+py_library(
+    name = "t",
+    srcs = ["t.py"],
+)
+
 # Reaches a's lazy imports through an eager dep.
 py_library(
     name = "eager",
@@ -41,6 +47,7 @@ lazy_graph_test(
         ":c",
     ],
     target_under_test = ":a.lazy",
+    types = [":t"],
 )
 
 lazy_graph_test(
@@ -59,6 +66,7 @@ lazy_graph_test(
         ":c",
     ],
     target_under_test = ":eager.lazy",
+    types = [":t"],
 )
 
 # A dep of another repository has no node and is left out of the graph.
@@ -77,6 +85,7 @@ lazy_graph_test(
         ":c",
     ],
     target_under_test = ":uses_other_repo.lazy",
+    types = [":t"],
 )
 
 # A dep of this repository that is not a py_library declares its node beside it.
@@ -105,6 +114,7 @@ lazy_graph_test(
         ":c",
     ],
     target_under_test = ":uses_rules_python.lazy",
+    types = [":t"],
 )
 
 # A node cannot take a select(), so one in deps leaves the eager graph out.
@@ -142,6 +152,7 @@ lazy_graph_test(
         ":c",
     ],
     target_under_test = ":uses_tool.lazy",
+    types = [":t"],
 )
 
 py_test(
@@ -160,6 +171,7 @@ lazy_graph_test(
         ":c",
     ],
     target_under_test = ":test_uses_tool.lazy",
+    types = [":t"],
 )
 
 # A target of this package declared without a node, here a rules_python
@@ -184,4 +196,5 @@ lazy_graph_test(
         ":c",
     ],
     target_under_test = ":uses_rp_plain.lazy",
+    types = [":t"],
 )
