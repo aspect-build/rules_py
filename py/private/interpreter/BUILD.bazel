@@ -5,6 +5,8 @@ load(":version_flags.bzl", "python_version_flags")
 
 package(default_visibility = ["//visibility:public"])
 
+exports_files(["versions.bzl"])
+
 bzl_library(
     name = "current_py_toolchain",
     srcs = ["current_py_toolchain.bzl"],
@@ -20,6 +22,7 @@ bzl_library(
         ":sanitize",
         ":version_util",
         ":versions",
+        "@bazel_tools//tools/build_defs/repo:http.bzl",
     ],
 )
 
