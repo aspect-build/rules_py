@@ -89,7 +89,7 @@ def _parse_sha256sums(content, release_date, modes):
         sha256 = parts[0].strip()
         filename = parts[1].strip()
 
-        if not filename.startswith("cpython-"):
+        if not filename.startswith("cpython-") or "/" in filename or "\\" in filename:
             continue
 
         # Parse: cpython-{version}+{date}-{platform}-{suffix}.{ext}
@@ -103,8 +103,12 @@ def _parse_sha256sums(content, release_date, modes):
             continue
         major_minor = "{}.{}".format(version_parts[0], version_parts[1])
 
-        # Match the complete platform, suffix, and extension.
-        remainder = filename[plus_idx + 1 + len(release_date) + 1:]  # skip "{date}-"
+        # Match the release date and the complete platform, suffix, and extension.
+        after_plus = filename[plus_idx + 1:]
+        date_prefix = release_date + "-"
+        if not after_plus.startswith(date_prefix):
+            continue
+        remainder = after_plus[len(date_prefix):]
         matched_asset = configured_assets.get(remainder)
         if not matched_asset:
             continue
@@ -166,11 +170,20 @@ def _resolve_latest(module_ctx, base_url):
         fail('Could not resolve "latest" release from {}'.format(api_url))
     return tag
 
-def _fetch_release_index(module_ctx, release_date, base_url, build_config, modes, facts):
+def _fetch_release_index(module_ctx, release_date, base_url, build_config, modes, facts, sha256sums = None):
     """Fetch and parse SHA256SUMS for a release, using facts as cache.
+
+    When `sha256sums` is a label, the file is read from the workspace instead
+    of being downloaded, and facts are not consulted.
 
     Returns the parsed index dict for this release date.
     """
+    if sha256sums:
+        index = _parse_sha256sums(module_ctx.read(sha256sums), release_date, modes)
+        if not index:
+            fail("No CPython assets found in {} for release date \"{}\".".format(sha256sums, release_date))
+        return index
+
     facts_key = _release_index_facts_key(release_date, base_url, build_config)
     cached = facts.get(facts_key)
     if cached:
@@ -209,6 +222,7 @@ def _python_interpreters_impl(module_ctx):
     # to carry a configure() for development without breaking downstream users.
     release_dates = []
     release_base_urls = {}  # date -> base_url
+    release_sha256sums = {}  # date -> label of a local SHA256SUMS
     build_config = _DEFAULT_BUILD_CONFIG
     has_configure = False
 
@@ -235,6 +249,10 @@ def _python_interpreters_impl(module_ctx):
                 if date not in release_dates:
                     release_dates.append(date)
                     release_base_urls[date] = base_url
+            release_sha256sums = dict(tag.sha256sums)
+            for date in release_sha256sums:
+                if date not in release_dates:
+                    fail("interpreters.configure(sha256sums) has a key '{}' that is not in releases.".format(date))
 
     if not has_configure:
         release_dates = list(DEFAULT_RELEASE_DATES)
@@ -314,8 +332,13 @@ def _python_interpreters_impl(module_ctx):
 
     for date in release_dates:
         base_url = release_base_urls.get(date, DEFAULT_RELEASE_BASE_URL)
-        index = _fetch_release_index(module_ctx, date, base_url, build_config, modes, facts)
+        index = _fetch_release_index(module_ctx, date, base_url, build_config, modes, facts, release_sha256sums.get(date))
         release_indices[date] = index
+
+        # A local SHA256SUMS is the source of truth and is never cached: its
+        # facts key would claim that this index came from base_url.
+        if date in release_sha256sums:
+            continue
 
         # Cache in facts for next run — but never cache under "latest"
         facts_key = _release_index_facts_key(date, base_url, build_config)
@@ -522,6 +545,22 @@ such that {base_url}/{date}/SHA256SUMS is a valid path.
 Only honored from the root module.
 """,
         ),
+        "sha256sums": attr.string_keyed_label_dict(
+            default = {},
+            allow_files = True,
+            doc = """\
+Map of release date to a SHA256SUMS file in the workspace, e.g.
+{"20260303": "//third_party/pbs:SHA256SUMS.20260303"}. For these releases the
+extension reads the file instead of downloading
+{base_url}/{date}/SHA256SUMS, so the interpreter index needs no network
+access. The file has the format of the upstream SHA256SUMS. Each key must be a
+resolved release date listed in `releases`; when `releases` contains `"latest"`,
+the key must be the resolved date (using `"latest"` as a key fails with
+`not in releases`).
+
+Only honored from the root module.
+""",
+        ),
         "releases": attr.string_list(
             mandatory = True,
             doc = """\
@@ -609,6 +648,7 @@ python_interpreters = module_extension(
 
 # Exposed for unit tests only.
 extension_testlib = struct(
+    fetch_release_index = _fetch_release_index,
     parse_sha256sums = _parse_sha256sums,
     resolve_modes = _resolve_modes,
 )
