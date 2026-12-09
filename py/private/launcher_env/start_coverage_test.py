@@ -10,7 +10,7 @@ import rules_py_launcher_env
 
 
 class StartCoverageTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.coverage = mock.MagicMock()
         modules = {
             "coverage": self.coverage,
@@ -22,7 +22,7 @@ class StartCoverageTest(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.tmpdir = tempfile.mkdtemp(dir=os.environ.get("TEST_TMPDIR"))
 
-    def start_coverage(self, manifest):
+    def start_coverage(self, manifest: str) -> object:
         path = os.path.join(self.tmpdir, "manifest")
         with open(path, "w") as f:
             f.write(manifest)
@@ -31,19 +31,24 @@ class StartCoverageTest(unittest.TestCase):
             os.environ.pop("COVERAGE_RCFILE", None)
             return rules_py_launcher_env.start_coverage(self.tmpdir)
 
-    def test_empty_manifest_skips_coverage(self):
+    def test_empty_manifest_skips_coverage(self) -> None:
         self.assertIsNone(self.start_coverage(""))
         self.coverage.Coverage.assert_not_called()
 
-    def test_blank_lines_manifest_skips_coverage(self):
+    def test_blank_lines_manifest_skips_coverage(self) -> None:
         self.assertIsNone(self.start_coverage("\n  \n\n"))
         self.coverage.Coverage.assert_not_called()
 
-    def test_manifest_entries_start_coverage(self):
-        self.coverage.files.abs_file.side_effect = lambda p: "/abs/" + os.path.basename(p)
+    def test_manifest_entries_start_coverage(self) -> None:
+        self.coverage.files.abs_file.side_effect = lambda p: (
+            "/abs/" + os.path.basename(p)
+        )
         cov = self.start_coverage("pkg/a.py\n\npkg/b.py\n")
         self.assertIs(cov, self.coverage.Coverage.return_value)
-        self.assertEqual(["/abs/a.py", "/abs/b.py"], self.coverage.Coverage.call_args.kwargs["include"])
+        self.assertEqual(
+            ["/abs/a.py", "/abs/b.py"],
+            self.coverage.Coverage.call_args.kwargs["include"],
+        )
         cov.start.assert_called_once_with()
 
 
