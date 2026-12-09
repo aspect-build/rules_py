@@ -48,10 +48,10 @@ def _config_repo_impl(rctx):
         rctx.file("PROJECT.scl", 'project = {"actual": "//:PROJECT.scl"}\n')
     rctx.file("BUILD.bazel", build)
     rctx.file("config.bzl", "PYTHON_VERSION_SCOPE = %r\n" % rctx.attr.python_version_scope)
+    return rctx.repo_metadata(reproducible = True)
 
 _config_repo = repository_rule(
     implementation = _config_repo_impl,
-    configure = True,
     attrs = {"python_version_scope": attr.string()},
 )
 
