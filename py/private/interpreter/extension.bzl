@@ -89,7 +89,7 @@ def _parse_sha256sums(content, release_date, modes):
         sha256 = parts[0].strip()
         filename = parts[1].strip()
 
-        if not filename.startswith("cpython-"):
+        if not filename.startswith("cpython-") or "/" in filename or "\\" in filename:
             continue
 
         # Parse: cpython-{version}+{date}-{platform}-{suffix}.{ext}
@@ -103,8 +103,12 @@ def _parse_sha256sums(content, release_date, modes):
             continue
         major_minor = "{}.{}".format(version_parts[0], version_parts[1])
 
-        # Match the complete platform, suffix, and extension.
-        remainder = filename[plus_idx + 1 + len(release_date) + 1:]  # skip "{date}-"
+        # Match the release date and the complete platform, suffix, and extension.
+        after_plus = filename[plus_idx + 1:]
+        date_prefix = release_date + "-"
+        if not after_plus.startswith(date_prefix):
+            continue
+        remainder = after_plus[len(date_prefix):]
         matched_asset = configured_assets.get(remainder)
         if not matched_asset:
             continue
