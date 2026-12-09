@@ -277,17 +277,17 @@ platform_transition_filegroup(
 `platform_libc` and `platform_version` are Starlark flags, and Bazel carries
 Starlark flags unchanged into exec configurations. Once a target platform sets
 them, every Python tool built with `cfg = "exec"` for that build inherits the
-*target's* values while running on the *execution* machine. The tool's venv
+_target's_ values while running on the _execution_ machine. The tool's venv
 then resolves wheels for the wrong platform: a macOS client building for
 linux/glibc gets `platform_libc=glibc` in its tools, so neither `macosx_*`
 wheels (they need `libsystem`) nor `manylinux_*` wheels (they need `os:linux`)
 match, and the package falls back to its sdist. A Linux client targeting a
 newer glibc is worse: the tool picks `manylinux` wheels the client cannot load.
 
-rules_py resets both flags for the PEP 517 frontends it generates (the
-`pep517_frontend` wrapper), so sdist builds are unaffected. Any other exec
-tool, such as a `py_binary` behind a `cfg = "exec"` attribute of your own
-rules, gets no reset.
+rules_py resets both flags to the host's values for the frontend of every
+native sdist build (the `pep517_frontend` wrapper). The frontend of a pure
+sdist build gets no reset, and neither does any other exec tool, such as a
+`py_binary` behind a `cfg = "exec"` attribute of your own rules.
 
 The fix is to declare the flags on the execution platform as well. A
 platform's `flags` are merged into every configuration that selects it
@@ -302,8 +302,8 @@ platform(
     name = "host_macos",
     parents = ["@platforms//host"],
     flags = [
-        "--@aspect_rules_py//uv/private/constraints/platform:platform_libc=libsystem",
-        "--@aspect_rules_py//uv/private/constraints/platform:platform_version=14.0",
+        "--@rules_py//uv/private/constraints/platform:platform_libc=libsystem",
+        "--@rules_py//uv/private/constraints/platform:platform_version=14.0",
     ],
 )
 
@@ -311,8 +311,8 @@ platform(
     name = "host_linux",
     parents = ["@platforms//host"],
     flags = [
-        "--@aspect_rules_py//uv/private/constraints/platform:platform_libc=glibc",
-        "--@aspect_rules_py//uv/private/constraints/platform:platform_version=2.35",
+        "--@rules_py//uv/private/constraints/platform:platform_libc=glibc",
+        "--@rules_py//uv/private/constraints/platform:platform_version=2.35",
     ],
 )
 ```
