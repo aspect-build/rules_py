@@ -1,11 +1,13 @@
 """Compile one Python source into PEP 552 hash-based bytecode.
 
 Usage: pyc_compile.py --invalidation-mode MODE --expect-version VERSION SRC DFILE OUT
+       pyc_compile.py --invalidation-mode MODE --expect-version VERSION --manifest FILE
 
 MODE is `checked-hash` or `unchecked-hash`. VERSION is the target runtime's
 `MAJOR.MINOR`, or its full version for a prerelease; the compiler refuses to
 emit bytecode the target runtime would reject. DFILE is the source path stored
-in the code objects.
+in the code objects. A manifest holds SRC, DFILE and OUT of each source, one
+per line, so one process compiles many sources.
 """
 
 import argparse
@@ -56,14 +58,22 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--invalidation-mode", choices=sorted(_FLAGS), required=True)
     parser.add_argument("--expect-version", required=True)
-    parser.add_argument("src")
-    parser.add_argument("dfile")
-    parser.add_argument("out")
+    parser.add_argument("--manifest")
+    parser.add_argument("files", nargs="*")
     args = parser.parse_args()
+    if args.manifest:
+        with open(args.manifest) as f:
+            files = f.read().splitlines()
+    else:
+        files = args.files
+    if not files or len(files) % 3:
+        parser.error("expected SRC DFILE OUT triples, got {} paths".format(len(files)))
     check_version(args.expect_version)
-    data = compile_source(args.src, args.dfile, args.invalidation_mode)
-    with open(args.out, "wb") as f:
-        f.write(data)
+    for i in range(0, len(files), 3):
+        src, dfile, out = files[i : i + 3]
+        data = compile_source(src, dfile, args.invalidation_mode)
+        with open(out, "wb") as f:
+            f.write(data)
 
 
 if __name__ == "__main__":

@@ -3,8 +3,8 @@
 This module is the single place in rules_py that declares the files making
 up a Python venv. Both `py_binary` / `py_test` (each with its own internal
 venv, unless `expose_venv = True` routes them to a sibling py_venv) and
-the standalone `py_venv` rule call `assemble_venv` to keep their layouts
-bit-identical.
+the standalone `py_venv` rule call `assemble_venv`. Exposed virtualenvs stay
+physical; private virtualenvs can replace package projections with an index.
 
 The venv shape mirrors what CPython's `python -m venv` + pip install
 produces, so downstream tools (IDEs, `$VIRTUAL_ENV`-aware shells,
@@ -69,8 +69,115 @@ _ADDSITEDIR_LINE = (
 
 _WINDOWS_LONG_PATHS_MODULE = "_rules_py_windows_long_paths"
 
+# Makes wheel-declared console scripts reachable via `subprocess.run("name", ...)`
+# without loading the distutils shim on every interpreter startup.
+_CONSOLE_SCRIPTS_PATH_LINE = (
+    "import os, sys; _venv_bin = os.path.dirname(sys.executable); " +
+    "_path = os.environ.get(\"PATH\", \"\"); " +
+    "os.environ[\"PATH\"] = _path if _venv_bin in _path.split(os.pathsep) " +
+    "else _venv_bin + os.pathsep + _path; del _venv_bin, _path"
+)
+
 def _dict_to_exports(env):
     return ["export %s=\"%s\"" % (k, v) for (k, v) in env.items()]
+
+def _import_name(entry, wheel):
+    """Return the importable top-level name, or None for metadata/data."""
+    if "." not in entry:
+        if entry not in wheel.top_level_dirs and entry not in wheel.namespace_top_levels:
+            return None
+        name = entry
+    elif entry.endswith(".py"):
+        name = entry[:-3]
+    elif entry.endswith(".pyc"):
+        name = entry[:-4]
+    elif entry.endswith(".so") or entry.endswith(".pyd"):
+        name = entry.split(".", 1)[0]
+    else:
+        return None
+    return name if name and "-" not in name else None
+
+def _source_record(source):
+    path = source.short_path
+    if path.startswith("../"):
+        return None
+    if source.is_directory:
+        return "T\t" + path
+    if source.extension not in ("py", "pyc", "so", "pyd") and "/" in path:
+        path = path.rsplit("/", 1)[0] + "/"
+    return "S\t" + path
+
+def _symlink_record(symlink):
+    return ("Q\t" if symlink.target_file.is_directory else "L\t") + symlink.path
+
+def _root_symlink_record(symlink):
+    return ("B\t" if symlink.target_file.is_directory else "A\t") + symlink.path
+
+def _indexed_projection_plan(wheels, wheel_by_site_packages, fully_covered, projections):
+    """Select safe projections and retain existing collision/.pth semantics.
+
+    Returns:
+      (retained, records): the projections that stay physical, and generator
+      input rows for the rest: `W\t<import name>\t<site-packages>` per import
+      entry, `M\t<metadata dir>\t<site-packages>` per metadata directory.
+    """
+    import_spellings = {}
+    projected_pth_sites = set()
+    candidate_entries = {}
+    for entry, site_packages in projections.items():
+        wheel = wheel_by_site_packages.get(site_packages)
+        if wheel == None:
+            continue
+
+        # Metadata entries follow every import entry, so the first one ends
+        # the scan.
+        if entry in wheel.metadata_top_levels:
+            break
+        spelling = entry if "/" not in entry else entry.split("/", 1)[0]
+        name = _import_name(spelling, wheel)
+        if name == None:
+            if spelling.endswith(".pth"):
+                projected_pth_sites.add(site_packages)
+            continue
+        candidate_entries[entry] = name
+        if import_spellings.setdefault(name, spelling) != spelling:
+            import_spellings[name] = None
+
+    # Names a wheel still reaches through sys.path (its .pth fallback, or an
+    # executable .pth it projects) can't be routed to a single owner.
+    for wheel in wheels:
+        site_packages = wheel.site_packages_rfpath
+        if site_packages in fully_covered and site_packages not in projected_pth_sites:
+            continue
+        for entry, _ in wheel.tl_claims:
+            name = _import_name(entry, wheel)
+            if name != None:
+                import_spellings[name] = None
+
+    eligible_wheels = {}
+    for entry, name in candidate_entries.items():
+        site_packages = projections[entry]
+        if site_packages not in fully_covered or import_spellings[name] == None:
+            eligible_wheels[site_packages] = None
+        elif site_packages not in eligible_wheels:
+            eligible_wheels[site_packages] = True
+
+    retained_projections = {}
+    for entry, site_packages in projections.items():
+        if not eligible_wheels.get(site_packages) or (
+            entry not in candidate_entries and
+            ("/" in entry or not (entry.endswith(".dist-info") or entry.endswith(".egg-info")))
+        ):
+            retained_projections[entry] = projections.pop(entry)
+
+    records = []
+    for entry, site_packages in projections.items():
+        name = candidate_entries.get(entry)
+        if name == None:
+            records.append("M\t" + entry + "\t" + site_packages)
+        else:
+            records.append("W\t" + name + "\t" + site_packages)
+    return retained_projections, records
 
 def assemble_venv(
         ctx,
@@ -87,7 +194,8 @@ def assemble_venv(
         site_merge_script_py,
         console_script_tmpl,
         windows_long_paths_py,
-        venv_name):
+        venv_name,
+        indexed_runfiles = None):
     """Declare every file + symlink that makes up a venv for a target.
 
     Args:
@@ -120,6 +228,7 @@ def assemble_venv(
         extension modules from paths longer than MAX_PATH (usually
         `ctx.file._windows_long_paths`). Only installed when `is_windows`.
       venv_name: str — the venv dir basename (e.g. "." + venv_stem).
+      indexed_runfiles: Optional runfiles whose paths seed indexed imports.
 
     Returns:
       struct with:
@@ -131,12 +240,25 @@ def assemble_venv(
         console_scripts: list[File] — `bin/<name>` wrappers.
     """
 
-    top_level_to_site_pkgs, fully_covered_site_pkgs, console_scripts_map, merge_groups, data_file_to_site_pkgs, collisions = resolve_wheel_collisions(
+    resolution = resolve_wheel_collisions(
         ctx,
         wheels,
         console_scripts = console_script_tmpl != None,
     )
-    enforce_collision_policy(collisions, package_collisions)
+    enforce_collision_policy(resolution.collisions, package_collisions)
+    top_level_to_site_pkgs = resolution.top_level_to_site_pkgs
+    fully_covered_site_pkgs = resolution.fully_covered
+    console_scripts_map = resolution.console_scripts_map
+    merge_groups = resolution.merge_groups
+    data_file_to_site_pkgs = resolution.data_file_to_site_pkgs
+    wheel_by_site_packages = resolution.wheel_by_sp
+
+    # Wheels whose top-level layout is known but which stay on the `.pth`
+    # fallback. Their root entries — including any root `.pth` files — were
+    # projected into the venv site-packages, so `_format_imp` emits a plain
+    # path line. Wheels without a known layout (e.g. source-built scripts)
+    # project nothing and must use `site.addsitedir`.
+    known_layout_site_pkgs = resolution.known_layout_site_pkgs
 
     # All toolchain-derived path/flag math (runfiles escape arithmetic,
     # wheel/venv lib-dir names, pyvenv.cfg home, versioned python names,
@@ -152,20 +274,15 @@ def assemble_venv(
     wheel_py_ver = tc.wheel_py_ver
     site_packages_rel = tc.site_packages_rel
 
-    # site_packages_rfpath → install_tree, used only by the regular-package
-    # merge action below. The per-top-level symlinks and .pth lines locate
-    # each wheel by its runfiles path directly, not through this map.
-    tree_by_sp = {w.site_packages_rfpath: w.install_tree for w in wheels}
-
-    # site_packages_rfpath → True for wheels whose top-level layout is known
-    # (they declare `top_levels`), so the per-top-level symlink loop projects
-    # their root entries — including any root `.pth` files — into the venv
-    # site-packages. Wheels that carry only `console_scripts` (e.g. source-built
-    # scripts) leave `top_levels` empty: nothing is projected for them, so their
-    # `.pth` line must use `site.addsitedir` (see `_format_imp`).
-    known_layout_site_pkgs = {w.site_packages_rfpath: True for w in wheels if w.top_levels}
-
     declared = []  # accumulator for all outputs
+    wheel_records = None
+    if indexed_runfiles != None:
+        top_level_to_site_pkgs, wheel_records = _indexed_projection_plan(
+            wheels,
+            wheel_by_site_packages,
+            fully_covered_site_pkgs,
+            top_level_to_site_pkgs,
+        )
 
     # Per-top-level site-packages symlink: a relative symlink escaping from
     # site-packages up to the runfiles root, then down into the owning
@@ -237,7 +354,7 @@ def assemble_venv(
     # The merge runs as a build action under the exec-configuration
     # interpreter (same shape as WhlInstall's unpack action). Every
     # PyWheelsInfo record carries an install_tree (see providers.bzl),
-    # so each contributing wheel resolves in tree_by_sp.
+    # so each contributing wheel resolves in wheel_by_site_packages.
     for group in merge_groups:
         exec_toolchain = ctx.toolchains[EXEC_TOOLS_TOOLCHAIN]
         exec_runtime = exec_toolchain.exec_runtime if exec_toolchain else None
@@ -260,7 +377,7 @@ def assemble_venv(
         arguments.add("--collision-policy", package_collisions)
         trees = []
         for sp in group.site_packages_list:
-            tree = tree_by_sp[sp]
+            tree = wheel_by_site_packages[sp].install_tree
             trees.append(tree)
             arguments.add_all(
                 [tree],
@@ -313,15 +430,12 @@ def assemble_venv(
             ]
         return "{}/{}".format(escape, imp)
 
-    pth_lines = ctx.actions.args()
-    pth_lines.use_param_file("%s", use_always = True)
-    pth_lines.set_param_file_format("multiline")
-    pth_lines.add(escape)
-
-    # Windows can't load an extension module whose path exceeds MAX_PATH, as
-    # a venv's long runfiles paths often do, unless the loader gets an
-    # extended-length path.
+    # Lines that open the .pth in both physical and indexed venvs.
+    startup_pth_lines = []
     if is_windows:
+        # Windows can't load an extension module whose path exceeds MAX_PATH,
+        # as a venv's long runfiles paths often do, unless the loader gets an
+        # extended-length path.
         windows_long_paths_module = ctx.actions.declare_file(
             "{}/{}.py".format(site_packages_rel, _WINDOWS_LONG_PATHS_MODULE),
         )
@@ -331,30 +445,89 @@ def assemble_venv(
             substitutions = {},
         )
         declared.append(windows_long_paths_module)
-        pth_lines.add("import {name}; {name}.install()".format(name = _WINDOWS_LONG_PATHS_MODULE))
-
-    # Make wheel-declared console scripts reachable via `subprocess.run("name", ...)`
-    # without loading the distutils shim on every interpreter startup.
-    pth_lines.add(
-        "import os, sys; _venv_bin = os.path.dirname(sys.executable); " +
-        "_path = os.environ.get(\"PATH\", \"\"); " +
-        "os.environ[\"PATH\"] = _path if _venv_bin in _path.split(os.pathsep) " +
-        "else _venv_bin + os.pathsep + _path; del _venv_bin, _path",
-    )
-
-    # allow_closure lets _format_imp capture fully_covered_site_pkgs /
-    # known_layout_site_pkgs so we don't have to materialise imports_depset
-    # via .to_list().
-    pth_lines.add_all(imports_depset, map_each = _format_imp, allow_closure = True)
+        startup_pth_lines.append("import {name}; {name}.install()".format(name = _WINDOWS_LONG_PATHS_MODULE))
+    startup_pth_lines.append(_CONSOLE_SCRIPTS_PATH_LINE)
 
     site_packages_pth_file = ctx.actions.declare_file(
         "{}/{}.pth".format(site_packages_rel, venv_stem),
     )
-    ctx.actions.write(
-        output = site_packages_pth_file,
-        content = pth_lines,
-    )
     declared.append(site_packages_pth_file)
+
+    if indexed_runfiles != None:
+        index_file = ctx.actions.declare_file(
+            site_packages_prefix + ".aspect_rules_py_import_index",
+        )
+        import_index_shim = ctx.actions.declare_file(
+            site_packages_prefix + "_aspect_rules_py_import_index.py",
+        )
+        declared.extend([index_file, import_index_shim])
+        ctx.actions.expand_template(
+            template = ctx.file._import_index_shim,
+            output = import_index_shim,
+            substitutions = {},
+        )
+
+        records = ctx.actions.args()
+        records.use_param_file("%s", use_always = True)
+        records.set_param_file_format("multiline")
+        records.add_all(startup_pth_lines, format_each = "E\t%s")
+        records.add_all(imports_depset, format_each = "R\t%s")
+        records.add_all(list(fully_covered_site_pkgs), format_each = "C\t%s")
+        records.add_all(list(known_layout_site_pkgs), format_each = "H\t%s")
+        records.add_all(
+            indexed_runfiles.files,
+            map_each = _source_record,
+            expand_directories = False,
+            uniquify = True,
+        )
+        records.add_all(
+            indexed_runfiles.symlinks,
+            map_each = _symlink_record,
+        )
+        records.add_all(
+            indexed_runfiles.root_symlinks,
+            map_each = _root_symlink_record,
+        )
+        records.add_all(wheel_records)
+
+        arguments = ctx.actions.args()
+        arguments.add(ctx.file._import_index_generator)
+        arguments.add(ctx.workspace_name)
+        arguments.add(escape)
+        arguments.add(venv_to_runfiles_escape)
+        arguments.add(index_file)
+        arguments.add(site_packages_pth_file)
+
+        exec_toolchain = ctx.toolchains[EXEC_TOOLS_TOOLCHAIN]
+        exec_runtime = exec_toolchain.exec_runtime if exec_toolchain else None
+        if exec_runtime == None:
+            fail("{}: indexed Python imports require an `{}` execution toolchain".format(
+                ctx.label,
+                EXEC_TOOLS_TOOLCHAIN,
+            ))
+        ctx.actions.run(
+            mnemonic = "PyImportIndex",
+            executable = exec_runtime.interpreter,
+            toolchain = EXEC_TOOLS_TOOLCHAIN,
+            arguments = [arguments, records],
+            inputs = depset(
+                direct = [ctx.file._import_index_generator],
+                transitive = [exec_runtime.files],
+            ),
+            outputs = [index_file, site_packages_pth_file],
+            execution_requirements = {"supports-path-mapping": "1"},
+        )
+    else:
+        pth_lines = ctx.actions.args()
+        pth_lines.use_param_file("%s", use_always = True)
+        pth_lines.set_param_file_format("multiline")
+        pth_lines.add(escape)
+        pth_lines.add_all(startup_pth_lines)
+        pth_lines.add_all(imports_depset, map_each = _format_imp, allow_closure = True)
+        ctx.actions.write(
+            output = site_packages_pth_file,
+            content = pth_lines,
+        )
 
     pyvenv_cfg = ctx.actions.declare_file("{}/pyvenv.cfg".format(venv_name))
     home_line = "home =\n" if tc.pyvenv_home == "" else "home = {}\n".format(tc.pyvenv_home)

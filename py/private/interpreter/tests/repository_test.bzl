@@ -310,10 +310,32 @@ def _has_py_cc_platform_attrs_test_impl(ctx):
 
 has_py_cc_platform_attrs_test = unittest.make(_has_py_cc_platform_attrs_test_impl)
 
+def _stdlib_pyc_test_impl(ctx):
+    env = unittest.begin(ctx)
+
+    for abi_flags, is_windows, stdlib in [("", False, "lib/python3.14"), ("t", False, "lib/python3.14t"), ("", True, "Lib")]:
+        case = "abi_flags={} is_windows={}".format(abi_flags, is_windows)
+        content = _build_file(abi_flags, is_windows = is_windows)
+
+        # The repository lists sources only: the bytecode is a build output,
+        # so the files are the same whichever host fetched the archive.
+        asserts.true(env, 'srcs = glob(["{}/**/*.py"]'.format(stdlib) in _target(content, "stdlib_pyc"), case)
+        asserts.true(env, '"@rules_py//py/private:precompile_pycache": [":stdlib_pyc"]' in _target(content, "runtime"), case)
+
+        # The exec runtime compiles that bytecode, so it must not carry it.
+        exec_runtime = _target(content, "exec_runtime")
+        asserts.true(env, 'files = [":files"],' in exec_runtime, case)
+        asserts.false(env, "stdlib_pyc" in exec_runtime, case)
+
+    return unittest.end(env)
+
+stdlib_pyc_test = unittest.make(_stdlib_pyc_test_impl)
+
 def repository_test_suite():
     unittest.suite(
         "repository_tests",
         feature_filegroups_exclude_pycache_test,
+        stdlib_pyc_test,
         freethreaded_stdlib_excludes_test,
         windows_features_test,
         python_headers_gil_disabled_test,

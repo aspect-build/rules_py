@@ -710,11 +710,25 @@ def resolve_wheel_collisions(ctx, wheels, console_scripts):
 
     Policy-agnostic: collisions are recorded, not reported.  The caller
     must call ``enforce_collision_policy`` to apply error/warning/ignore.
-    ``console_scripts``: False skips console-script resolution, empty map, no collisions.
+
+    Args:
+      ctx: rule context, for labels in failure messages.
+      wheels: list of ``PyWheelsInfo.wheels`` records, in claim order.
+      console_scripts: False skips console-script resolution, leaving an
+        empty map and recording no console-script collisions.
 
     Returns:
-      (top_level_to_site_pkgs, fully_covered, console_scripts_map,
-       merge_groups, data_file_to_site_pkgs, collisions)
+      struct with:
+        top_level_to_site_pkgs: dict — projected entry → owning site-packages.
+        fully_covered: set — site-packages whose every top-level is projected
+            or merged, so they leave the ``.pth`` fallback.
+        known_layout_site_pkgs: set — site-packages left on the ``.pth``
+            fallback whose layout is known (they projected some entries).
+        wheel_by_sp: dict — site_packages_rfpath → wheel.
+        console_scripts_map: dict — console script name → claim.
+        merge_groups: list — ``PySiteMerge`` overlay groups.
+        data_file_to_site_pkgs: dict — PEP 427 data path → owning site-packages.
+        collisions: list — recorded collisions, for ``enforce_collision_policy``.
     """
     collisions = []
     complain = _make_collision_recorder(ctx, collisions)
@@ -764,15 +778,22 @@ def resolve_wheel_collisions(ctx, wheels, console_scripts):
     console_scripts_map = _resolve_console_scripts(cs_claimants, complain)
     data_file_to_site_pkgs = _resolve_data_files(wheels, complain)
     fully_covered = _compute_fully_covered(wheels, state)
+    known_layout_site_pkgs = set([
+        site_packages
+        for site_packages in state.skipped_per_wheel
+        if site_packages not in fully_covered
+    ])
     _resolve_metadata_collisions(metadata_claimants, metadata_duplicates, state, fully_covered, complain, ctx)
 
-    return (
-        state.top_level_to_site_pkgs,
-        fully_covered,
-        console_scripts_map,
-        state.merge_groups,
-        data_file_to_site_pkgs,
-        collisions,
+    return struct(
+        top_level_to_site_pkgs = state.top_level_to_site_pkgs,
+        fully_covered = fully_covered,
+        known_layout_site_pkgs = known_layout_site_pkgs,
+        wheel_by_sp = wheel_by_sp,
+        console_scripts_map = console_scripts_map,
+        merge_groups = state.merge_groups,
+        data_file_to_site_pkgs = data_file_to_site_pkgs,
+        collisions = collisions,
     )
 
 def enforce_collision_policy(collisions, package_collisions):
