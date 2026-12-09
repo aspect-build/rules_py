@@ -30,7 +30,7 @@ load("@bazel_lib//lib:paths.bzl", "BASH_RLOCATION_FUNCTION", "to_rlocation_path"
 load("//py/private:lazy_graph.bzl", "declare_lazy_node")
 load("//py/private:py_library.bzl", _py_library = "py_library_utils")
 load("//py/private:py_semantics.bzl", _py_semantics = "semantics")
-load("//py/private:pyc.bzl", "PYC_ATTRS", "PYC_OUTPUT_GROUP", "PycInfo", "compile_pyc")
+load("//py/private:pyc.bzl", "PRECOMPILE_ATTRS", "PYC_ATTRS", "PYC_OUTPUT_GROUP", "PycInfo", "compile_pyc", "precompile_mode")
 load("//py/private:transitions.bzl", "python_transition")
 load("//py/private/toolchain:types.bzl", "EXEC_TOOLS_TOOLCHAIN", "PY_TOOLCHAIN")
 load(":py_venv_exec.bzl", _py_venv_exec = "py_venv_exec")
@@ -127,12 +127,19 @@ def _assemble_venv_target(ctx, executable, console_scripts):
         console_scripts = depset(venv_only),
     ), venv_only
 
-def _venv_providers(ctx, venv, venv_only, executable = None, include_sources = False):
-    """Providers emitted by both the executable and lib variants."""
+def _venv_providers(ctx, venv, venv_only, executable = None, include_sources = False, precompile = None):
+    """Providers emitted by both the executable and lib variants.
+
+    `precompile` is the executable variant's mode; in `"pycache"` its own
+    runfiles carry the `pyc` output group. The lib variant passes None: the
+    launcher that consumes it decides.
+    """
     runfiles = venv.runtime_runfiles.merge(ctx.runfiles(files = venv_only))
     pyc = compile_pyc(ctx, ctx.files.srcs, ctx.attr.deps + _py_library.resolve_virtuals(ctx).targets)
     if include_sources:
         runfiles = runfiles.merge(ctx.runfiles(transitive_files = venv.transitive_sources))
+    if precompile == "pycache":
+        runfiles = runfiles.merge(ctx.runfiles(transitive_files = pyc.all))
     return [
         DefaultInfo(
             files = depset([executable]) if executable != None else None,
@@ -144,7 +151,14 @@ def _venv_providers(ctx, venv, venv_only, executable = None, include_sources = F
         # The bytecode of the venv's first-party sources and deps; built only
         # when requested, e.g. by a `precompile = "pycache"` consumer.
         OutputGroupInfo(**{PYC_OUTPUT_GROUP: pyc.all}),
-        PycInfo(transitive = pyc.all, own = pyc.own, precompile = None, tag = pyc.tag, runfiles_bytecode = None),
+        PycInfo(
+            transitive = pyc.all,
+            own = pyc.own,
+            precompile = precompile,
+            runfiles_without_pyc = None,
+            tag = pyc.tag,
+            runfiles_bytecode = pyc.all if precompile == "pycache" else None,
+        ),
         # `bazel coverage` finds this by walking the consumer's `venv` attr.
         coverage_common.instrumented_files_info(
             ctx,
@@ -187,7 +201,14 @@ def _py_venv_rule_impl(ctx):
     # overrides with its own absolute value when invoked directly.
     passed_env["VIRTUAL_ENV"] = venv_root(venv.bin_python)
 
-    return _venv_providers(ctx, venv, venv_only, executable = ctx.outputs.executable, include_sources = True) + [
+    return _venv_providers(
+        ctx,
+        venv,
+        venv_only,
+        executable = ctx.outputs.executable,
+        include_sources = True,
+        precompile = precompile_mode(ctx),
+    ) + [
         # Read by the sibling `expose_venv = True` py_binary/py_test;
         # the binary's own `env` wins on key conflicts (py_venv_exec.bzl).
         RunEnvironmentInfo(
@@ -282,7 +303,7 @@ _lib_attrs.update(**PYC_ATTRS)
 
 # Attrs only the executable variant reads — launcher template, REPL
 # flags, env vars forwarded via RunEnvironmentInfo.
-_attrs = _lib_attrs | dict({
+_attrs = _lib_attrs | PRECOMPILE_ATTRS | dict({
     "interpreter_options": attr.string_list(
         doc = "Additional options to pass to the Python interpreter.",
         default = [],
@@ -396,6 +417,9 @@ _SHARED_ATTRS = [
     # the duplicate set is harmless (same keys, same values).
     "env",
     "env_inherit",
+    # Forwarded so `bazel run :name.venv` ships the bytecode exactly when
+    # `bazel run :name` does; unset, both follow --@rules_py//py:precompile.
+    "precompile",
 ]
 
 def _split_kwargs_for_venv(kwargs, expose_venv):
