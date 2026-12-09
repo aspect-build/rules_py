@@ -91,11 +91,12 @@ analysis_failure_test(
     target_under_test = ":mixed_layers",
 )
 
-# An executable venv reports no precompile mode of its own; in an image it
-# counts as `off`, so it combines with an `off` binary.
+# An executable venv and a binary in the same mode share an image, whatever
+# --@rules_py//py:precompile says.
 py_venv(
     name = "venv",
     srcs = ["main.py"],
+    precompile = "off",
     deps = [":plain"],
 )
 
