@@ -6,20 +6,28 @@ Used via ``write_source_files`` so changes to the venv assembly surface
 as a reviewable diff.
 
 The venv is transitioned to a fixed platform (``platform``) so interpreter
-repo names and pyvenv.cfg contents are identical on every host.
+repo names and pyvenv.cfg contents are identical on every host, and to the
+default physical layout so the snapshot ignores
+``--//py:experimental_indexed_imports``.
 """
 
 load("//py/private/py_venv:defs.bzl", "VirtualenvInfo")
 
+_INDEXED_IMPORTS_FLAG = "//py:experimental_indexed_imports"
+
 def _snapshot_platform_transition_impl(_settings, attr):
     return {
         "//command_line_option:platforms": str(attr.platform),
+        _INDEXED_IMPORTS_FLAG: False,
     }
 
 _snapshot_platform_transition = transition(
     implementation = _snapshot_platform_transition_impl,
     inputs = [],
-    outputs = ["//command_line_option:platforms"],
+    outputs = [
+        "//command_line_option:platforms",
+        _INDEXED_IMPORTS_FLAG,
+    ],
 )
 
 def _venv_tree_impl(ctx):
