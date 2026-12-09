@@ -178,3 +178,82 @@ def _merged_pip_targets_test_impl(ctx):
     return analysistest.end(env)
 
 merged_pip_targets_test = analysistest.make(_merged_pip_targets_test_impl)
+
+_LAYER_COMPRESSION = str(Label("//py:layer_compression"))
+
+_GZIP_6 = ["--gzip", "--options", "gzip:!timestamp,gzip:compression-level=6"]
+_GZIP_1 = ["--gzip", "--options", "gzip:!timestamp,gzip:compression-level=1"]
+
+def _unset_flag_impl(ctx):
+    env = analysistest.begin(ctx)
+
+    # Without the flag, untouched groups keep the gzip -6 command line, so
+    # existing layer digests do not move.
+    _assert_tar_flags(env, "_default.tar.gz", _GZIP_6)
+    return analysistest.end(env)
+
+unset_flag_test = analysistest.make(_unset_flag_impl)
+
+def _flag_zstd_impl(ctx):
+    env = analysistest.begin(ctx)
+
+    # The flag recompresses every group the tier leaves alone...
+    _assert_tar_flags(env, "_default.tar.zst", ["--zstd", "--options", "zstd:compression-level=3"])
+
+    # ...and the tier's own `compression` entry still wins for the group it names.
+    _assert_tar_flags(env, "_branding.tar.gz", _GZIP_1)
+    return analysistest.end(env)
+
+flag_zstd_test = analysistest.make(
+    _flag_zstd_impl,
+    config_settings = {_LAYER_COMPRESSION: "zstd:3"},
+)
+
+def _flag_none_impl(ctx):
+    env = analysistest.begin(ctx)
+    _assert_tar_flags(env, "_default.tar", [])
+    action = _tar_action(env, "_default.tar")
+    if action:
+        for flag in ["--gzip", "--zstd", "--options"]:
+            asserts.false(env, flag in action.argv, "none must not pass %s, got %s" % (flag, action.argv))
+    return analysistest.end(env)
+
+flag_none_test = analysistest.make(
+    _flag_none_impl,
+    config_settings = {_LAYER_COMPRESSION: "none"},
+)
+
+def _tier_default_impl(ctx):
+    env = analysistest.begin(ctx)
+
+    # `default_compression` on the tier beats the flag, which asks for none here.
+    _assert_tar_flags(env, "_default.tar.zst", ["--zstd", "--options", "zstd:compression-level=19"])
+    _assert_tar_flags(env, "_branding.tar.gz", _GZIP_1)
+    return analysistest.end(env)
+
+tier_default_test = analysistest.make(
+    _tier_default_impl,
+    config_settings = {_LAYER_COMPRESSION: "none"},
+)
+
+def _non_oci_flag_allowed_impl(ctx):
+    env = analysistest.begin(ctx)
+    _assert_tar_flags(env, "_default.tar.xz", ["--xz"])
+    return analysistest.end(env)
+
+non_oci_flag_allowed_test = analysistest.make(
+    _non_oci_flag_allowed_impl,
+    config_settings = {_LAYER_COMPRESSION: "xz"},
+)
+
+def _non_oci_flag_rejected_impl(ctx):
+    env = analysistest.begin(ctx)
+    asserts.expect_failure(env, "is not an OCI layer format")
+    asserts.expect_failure(env, "--@rules_py//py:layer_compression, or set allow_non_oci_layers = True")
+    return analysistest.end(env)
+
+non_oci_flag_rejected_test = analysistest.make(
+    _non_oci_flag_rejected_impl,
+    expect_failure = True,
+    config_settings = {_LAYER_COMPRESSION: "xz"},
+)

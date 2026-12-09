@@ -199,6 +199,19 @@ def parse_compression(value, attr_path):
         fail("%s must be [algorithm] or [algorithm, level], got %r" % (attr_path, value))
     return make_codec(value[0], value[1] if len(value) == 2 else "", attr_path)
 
+def parse_compression_flag(value, flag_name):
+    """Validate an `algorithm` / `algorithm:level` flag value into a codec.
+
+    Args:
+        value: The flag value, e.g. `zstd` or `zstd:19`.
+        flag_name: The flag `value` came from, named in error messages.
+
+    Returns:
+        A codec struct consumed by `codec_tar_args` / `codec_tools`.
+    """
+    algorithm, _, level = value.partition(":")
+    return make_codec(algorithm, level, flag_name)
+
 def _py_layer_compressor_impl(ctx):
     files_to_run = ctx.attr.tool[DefaultInfo].files_to_run
     if files_to_run == None or files_to_run.executable == None:

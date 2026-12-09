@@ -5,10 +5,16 @@ load(
     ":tests.bzl",
     "codec_table_test",
     "custom_compressor_test",
+    "flag_none_test",
+    "flag_zstd_test",
     "merged_pip_targets_test",
+    "non_oci_flag_allowed_test",
+    "non_oci_flag_rejected_test",
     "oci_compressor_test",
     "rule_attrs_test",
     "tier_compression_test",
+    "tier_default_test",
+    "unset_flag_test",
 )
 
 py_library(
@@ -639,3 +645,107 @@ analysis_failure_test(
 )
 
 codec_table_test(name = "codec_table_test")
+
+################################################################################
+# Default compression: --@rules_py//py:layer_compression and the tier's
+# default_compression, for every group the tier does not name.
+
+py_layer_tier(
+    name = "branding_gzip_tier",
+    compression = {
+        "branding": [
+            "gzip",
+            "1",
+        ],
+        "interpreter": [
+            "gzip",
+            "1",
+        ],
+    },
+    groups = {"//py/tests/image-layer-compression:branding": "branding"},
+    interpreter_group = "interpreter",
+)
+
+py_image_layer(
+    name = "flag_default_layers",
+    binary = ":app",
+    layer_tier = ":branding_gzip_tier",
+)
+
+unset_flag_test(
+    name = "unset_flag_test",
+    target_under_test = ":flag_default_layers",
+)
+
+flag_zstd_test(
+    name = "flag_zstd_test",
+    target_under_test = ":flag_default_layers",
+)
+
+flag_none_test(
+    name = "flag_none_test",
+    target_under_test = ":flag_default_layers",
+)
+
+py_layer_tier(
+    name = "zstd_default_tier",
+    compression = {
+        "branding": [
+            "gzip",
+            "1",
+        ],
+        "interpreter": [
+            "gzip",
+            "1",
+        ],
+    },
+    default_compression = [
+        "zstd",
+        "19",
+    ],
+    groups = {"//py/tests/image-layer-compression:branding": "branding"},
+    interpreter_group = "interpreter",
+)
+
+py_image_layer(
+    name = "tier_default_layers",
+    binary = ":app",
+    layer_tier = ":zstd_default_tier",
+)
+
+tier_default_test(
+    name = "tier_default_test",
+    target_under_test = ":tier_default_layers",
+)
+
+py_layer_tier(
+    name = "non_oci_default_tier",
+    allow_non_oci_layers = True,
+    compression = {"interpreter": [
+        "gzip",
+        "1",
+    ]},
+    interpreter_group = "interpreter",
+)
+
+py_image_layer(
+    name = "non_oci_default_layers",
+    allow_non_oci_layers = True,
+    binary = ":app",
+    layer_tier = ":non_oci_default_tier",
+)
+
+non_oci_flag_allowed_test(
+    name = "non_oci_flag_allowed_test",
+    target_under_test = ":non_oci_default_layers",
+)
+
+py_layer_tier(
+    name = "plain_tier",
+    tags = ["manual"],
+)
+
+non_oci_flag_rejected_test(
+    name = "non_oci_flag_rejected_test",
+    target_under_test = ":plain_tier",
+)
