@@ -113,15 +113,19 @@ done > $@
         toolchains = ["@bsd_tar_toolchains//:resolved_toolchain"],
     )
 
+    # The golden listing records the default physical venv layout, but
+    # `--@rules_py//py:experimental_indexed_imports` replaces it with a
+    # separate index.
+    snapshot_kwargs = dict(kwargs)
+    snapshot_kwargs["tags"] = kwargs.get("tags", []) + ["skip-on-indexed-imports"]
     write_source_file(
         name = name,
         in_file = actual_listing,
         out_file = "snapshots/{}".format(expected),
         testonly = True,
-        **kwargs
+        **snapshot_kwargs
     )
 
-    # Invariant tests below share the snapshot target's test filtering.
     test_kwargs = {k: kwargs[k] for k in ("tags", "size", "timeout") if k in kwargs}
 
     # A missed `covered_files` contribution double-ships bytes without
