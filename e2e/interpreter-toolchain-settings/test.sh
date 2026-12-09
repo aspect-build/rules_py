@@ -16,8 +16,11 @@ check_toolchain() {
     local setting="$2"
     shift 2
 
+    # resolved_* names the interpreter binary (:bin/python3) of the
+    # interpreter repository, which must export it.
     "$BAZEL" build \
         --lockfile_mode=off \
+        --incompatible_no_implicit_file_export \
         "--@rules_py//py:python_version=${version}" \
         --@rules_py//uv/private/constraints/platform:platform_libc=glibc \
         "--define=interpreter_setting=${setting}" \
