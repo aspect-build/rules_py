@@ -59,6 +59,14 @@ config_setting(
     visibility = ["//visibility:public"],
 )
 
+# Read by each provisioned interpreter's runtime, which adds the bytecode of its
+# standard library under --@rules_py//py:precompile=pycache.
+config_setting(
+    name = "precompile_pycache",
+    flag_values = {"//py:precompile": "pycache"},
+    visibility = ["//visibility:public"],
+)
+
 py_layer_tier(
     name = "default_layer_tier",
     visibility = ["//visibility:public"],

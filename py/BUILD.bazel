@@ -11,6 +11,12 @@ exports_files(
     visibility = ["//docs:__pkg__"],
 )
 
+bool_flag(
+    name = "experimental_indexed_imports",
+    build_setting_default = False,
+    visibility = ["//visibility:public"],
+)
+
 # Users can set, e.g. --@rules_py//py:python_version=3.12
 alias(
     name = "python_version",
