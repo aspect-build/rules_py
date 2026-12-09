@@ -1,18 +1,43 @@
 load("@bazel_skylib//lib:selects.bzl", "selects")
-load("@aspect_rules_py//py/private/interpreter:current_py_toolchain.bzl", "current_py_toolchain")
+load("@rules_py//py/private/interpreter:current_py_toolchain.bzl", "current_py_toolchain")
 package(default_visibility = ["//visibility:public"])
+
+# Each python_version_is_* group matches on our own version flag, with
+# rules_python's flag as a fallback: the fallback selects only when our own
+# flag is unset, so setting our flag always wins and rpy's default can't
+# shadow it.
+
+config_setting(
+    name = "_python_version_is_3_12_our_major_minor",
+    flag_values = {"@rules_py//py/private/interpreter:python_version": "3.12"},
+)
+
+config_setting(
+    name = "_python_version_is_3_12_rpy_fallback",
+    flag_values = {
+        "@rules_py//py/private/interpreter:python_version": "",
+        "@rules_python//python/config_settings:python_version": "3.12",
+    },
+)
+
+selects.config_setting_group(
+    name = "python_version_is_3_12",
+    match_any = [
+        ":_python_version_is_3_12_our_major_minor",
+        ":_python_version_is_3_12_rpy_fallback",
+    ],
+)
+
 
 config_setting(
     name = "_python_version_is_3_13_our_major_minor",
-    flag_values = {"@aspect_rules_py//py/private/interpreter:python_version": "3.13"},
+    flag_values = {"@rules_py//py/private/interpreter:python_version": "3.13"},
 )
 
-# rules_python's flag is a fallback: it selects only when our own flag is
-# unset, so setting our flag always wins and rpy's default can't shadow it.
 config_setting(
     name = "_python_version_is_3_13_rpy_fallback",
     flag_values = {
-        "@aspect_rules_py//py/private/interpreter:python_version": "",
+        "@rules_py//py/private/interpreter:python_version": "",
         "@rules_python//python/config_settings:python_version": "3.13",
     },
 )
@@ -28,35 +53,323 @@ selects.config_setting_group(
 
 config_setting(
     name = "freethreaded_is_false",
-    flag_values = {"@aspect_rules_py//py/private/interpreter:freethreaded": "false"},
+    flag_values = {"@rules_py//py/private/interpreter:freethreaded": "false"},
 )
 
 
 config_setting(
     name = "freethreaded_is_true",
-    flag_values = {"@aspect_rules_py//py/private/interpreter:freethreaded": "true"},
+    flag_values = {"@rules_py//py/private/interpreter:freethreaded": "true"},
 )
 
 
 config_setting(
     name = "platform_libc_is_glibc",
-    flag_values = {"@aspect_rules_py//uv/private/constraints/platform:platform_libc": "glibc"},
+    flag_values = {"@rules_py//uv/private/constraints/platform:platform_libc": "glibc"},
 )
 
 
 config_setting(
     name = "platform_libc_is_musl",
-    flag_values = {"@aspect_rules_py//uv/private/constraints/platform:platform_libc": "musl"},
+    flag_values = {"@rules_py//uv/private/constraints/platform:platform_libc": "musl"},
 )
 
 
-# The Python interpreter toolchain has no exec_compatible_with: the interpreter
-# runs on the TARGET platform (inside the virtualenv), not on the exec host.
-# Setting exec_compatible_with = platform_constraints would prevent this
-# toolchain from being selected during cross-compilation (e.g. building an
+# The Python interpreter toolchains have no exec_compatible_with: the
+# interpreter runs on the TARGET platform (inside the virtualenv), not on the
+# exec host. Setting exec_compatible_with = platform_constraints would prevent
+# a toolchain from being selected during cross-compilation (e.g. building an
 # arm64 image on an amd64 host), because the exec platform (amd64) would not
-# satisfy the arm64 exec constraint.  The target_compatible_with constraint is
+# satisfy the arm64 exec constraint. The target_compatible_with constraint is
 # sufficient to pick the right interpreter for the target.
+#
+# The *_exec_tools toolchains are instead selected by exec platform (not
+# target platform) so that build actions using the interpreter (e.g.
+# compileall) get a runnable binary on the build host regardless of the target
+# platform being built for. Version-gated so the exec interpreter follows the
+# version flags.
+
+toolchain(
+    name = "python_3_12_aarch64_apple_darwin",
+    target_compatible_with = ["@platforms//os:macos", "@platforms//cpu:aarch64"],
+    target_settings = [":python_version_is_3_12", ":freethreaded_is_false"],
+    toolchain = "@python_3_12_aarch64_apple_darwin//:runtime",
+    toolchain_type = "@bazel_tools//tools/python:toolchain_type",
+)
+
+toolchain(
+    name = "python_3_12_aarch64_apple_darwin_py_cc",
+    target_compatible_with = ["@platforms//os:macos", "@platforms//cpu:aarch64"],
+    target_settings = [":python_version_is_3_12", ":freethreaded_is_false"],
+    toolchain = "@python_3_12_aarch64_apple_darwin//:py_cc_toolchain",
+    toolchain_type = "@rules_python//python/cc:toolchain_type",
+)
+
+toolchain(
+    name = "python_3_12_aarch64_apple_darwin_pbs_archive",
+    target_compatible_with = ["@platforms//os:macos", "@platforms//cpu:aarch64"],
+    target_settings = [":python_version_is_3_12", ":freethreaded_is_false"],
+    toolchain = "@python_3_12_aarch64_apple_darwin//:pbs_archive",
+    toolchain_type = "@rules_py//py/private/toolchain:pbs_archive_toolchain_type",
+)
+
+toolchain(
+    name = "python_3_12_aarch64_apple_darwin_exec_tools",
+    exec_compatible_with = ["@platforms//os:macos", "@platforms//cpu:aarch64"],
+    target_settings = [":python_version_is_3_12", ":freethreaded_is_false"],
+    toolchain = "@python_3_12_aarch64_apple_darwin//:runtime",
+    toolchain_type = "@rules_py//py/private/toolchain:exec_tools_toolchain_type",
+)
+
+
+toolchain(
+    name = "python_3_12_aarch64_unknown_linux_gnu",
+    target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:aarch64"],
+    target_settings = [":python_version_is_3_12", ":freethreaded_is_false", ":platform_libc_is_glibc"],
+    toolchain = "@python_3_12_aarch64_unknown_linux_gnu//:runtime",
+    toolchain_type = "@bazel_tools//tools/python:toolchain_type",
+)
+
+toolchain(
+    name = "python_3_12_aarch64_unknown_linux_gnu_py_cc",
+    target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:aarch64"],
+    target_settings = [":python_version_is_3_12", ":freethreaded_is_false", ":platform_libc_is_glibc"],
+    toolchain = "@python_3_12_aarch64_unknown_linux_gnu//:py_cc_toolchain",
+    toolchain_type = "@rules_python//python/cc:toolchain_type",
+)
+
+toolchain(
+    name = "python_3_12_aarch64_unknown_linux_gnu_pbs_archive",
+    target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:aarch64"],
+    target_settings = [":python_version_is_3_12", ":freethreaded_is_false", ":platform_libc_is_glibc"],
+    toolchain = "@python_3_12_aarch64_unknown_linux_gnu//:pbs_archive",
+    toolchain_type = "@rules_py//py/private/toolchain:pbs_archive_toolchain_type",
+)
+
+toolchain(
+    name = "python_3_12_aarch64_unknown_linux_gnu_exec_tools",
+    exec_compatible_with = ["@platforms//os:linux", "@platforms//cpu:aarch64"],
+    target_settings = [":python_version_is_3_12", ":freethreaded_is_false"],
+    toolchain = "@python_3_12_aarch64_unknown_linux_gnu//:runtime",
+    toolchain_type = "@rules_py//py/private/toolchain:exec_tools_toolchain_type",
+)
+
+
+toolchain(
+    name = "python_3_12_aarch64_unknown_linux_musl",
+    target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:aarch64"],
+    target_settings = [":python_version_is_3_12", ":freethreaded_is_false", ":platform_libc_is_musl"],
+    toolchain = "@python_3_12_aarch64_unknown_linux_musl//:runtime",
+    toolchain_type = "@bazel_tools//tools/python:toolchain_type",
+)
+
+toolchain(
+    name = "python_3_12_aarch64_unknown_linux_musl_py_cc",
+    target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:aarch64"],
+    target_settings = [":python_version_is_3_12", ":freethreaded_is_false", ":platform_libc_is_musl"],
+    toolchain = "@python_3_12_aarch64_unknown_linux_musl//:py_cc_toolchain",
+    toolchain_type = "@rules_python//python/cc:toolchain_type",
+)
+
+toolchain(
+    name = "python_3_12_aarch64_unknown_linux_musl_pbs_archive",
+    target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:aarch64"],
+    target_settings = [":python_version_is_3_12", ":freethreaded_is_false", ":platform_libc_is_musl"],
+    toolchain = "@python_3_12_aarch64_unknown_linux_musl//:pbs_archive",
+    toolchain_type = "@rules_py//py/private/toolchain:pbs_archive_toolchain_type",
+)
+
+
+toolchain(
+    name = "python_3_12_x86_64_apple_darwin",
+    target_compatible_with = ["@platforms//os:macos", "@platforms//cpu:x86_64"],
+    target_settings = [":python_version_is_3_12", ":freethreaded_is_false"],
+    toolchain = "@python_3_12_x86_64_apple_darwin//:runtime",
+    toolchain_type = "@bazel_tools//tools/python:toolchain_type",
+)
+
+toolchain(
+    name = "python_3_12_x86_64_apple_darwin_py_cc",
+    target_compatible_with = ["@platforms//os:macos", "@platforms//cpu:x86_64"],
+    target_settings = [":python_version_is_3_12", ":freethreaded_is_false"],
+    toolchain = "@python_3_12_x86_64_apple_darwin//:py_cc_toolchain",
+    toolchain_type = "@rules_python//python/cc:toolchain_type",
+)
+
+toolchain(
+    name = "python_3_12_x86_64_apple_darwin_pbs_archive",
+    target_compatible_with = ["@platforms//os:macos", "@platforms//cpu:x86_64"],
+    target_settings = [":python_version_is_3_12", ":freethreaded_is_false"],
+    toolchain = "@python_3_12_x86_64_apple_darwin//:pbs_archive",
+    toolchain_type = "@rules_py//py/private/toolchain:pbs_archive_toolchain_type",
+)
+
+toolchain(
+    name = "python_3_12_x86_64_apple_darwin_exec_tools",
+    exec_compatible_with = ["@platforms//os:macos", "@platforms//cpu:x86_64"],
+    target_settings = [":python_version_is_3_12", ":freethreaded_is_false"],
+    toolchain = "@python_3_12_x86_64_apple_darwin//:runtime",
+    toolchain_type = "@rules_py//py/private/toolchain:exec_tools_toolchain_type",
+)
+
+
+toolchain(
+    name = "python_3_12_x86_64_unknown_linux_gnu",
+    target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:x86_64"],
+    target_settings = [":python_version_is_3_12", ":freethreaded_is_false", ":platform_libc_is_glibc"],
+    toolchain = "@python_3_12_x86_64_unknown_linux_gnu//:runtime",
+    toolchain_type = "@bazel_tools//tools/python:toolchain_type",
+)
+
+toolchain(
+    name = "python_3_12_x86_64_unknown_linux_gnu_py_cc",
+    target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:x86_64"],
+    target_settings = [":python_version_is_3_12", ":freethreaded_is_false", ":platform_libc_is_glibc"],
+    toolchain = "@python_3_12_x86_64_unknown_linux_gnu//:py_cc_toolchain",
+    toolchain_type = "@rules_python//python/cc:toolchain_type",
+)
+
+toolchain(
+    name = "python_3_12_x86_64_unknown_linux_gnu_pbs_archive",
+    target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:x86_64"],
+    target_settings = [":python_version_is_3_12", ":freethreaded_is_false", ":platform_libc_is_glibc"],
+    toolchain = "@python_3_12_x86_64_unknown_linux_gnu//:pbs_archive",
+    toolchain_type = "@rules_py//py/private/toolchain:pbs_archive_toolchain_type",
+)
+
+toolchain(
+    name = "python_3_12_x86_64_unknown_linux_gnu_exec_tools",
+    exec_compatible_with = ["@platforms//os:linux", "@platforms//cpu:x86_64"],
+    target_settings = [":python_version_is_3_12", ":freethreaded_is_false"],
+    toolchain = "@python_3_12_x86_64_unknown_linux_gnu//:runtime",
+    toolchain_type = "@rules_py//py/private/toolchain:exec_tools_toolchain_type",
+)
+
+
+toolchain(
+    name = "python_3_12_x86_64_unknown_linux_musl",
+    target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:x86_64"],
+    target_settings = [":python_version_is_3_12", ":freethreaded_is_false", ":platform_libc_is_musl"],
+    toolchain = "@python_3_12_x86_64_unknown_linux_musl//:runtime",
+    toolchain_type = "@bazel_tools//tools/python:toolchain_type",
+)
+
+toolchain(
+    name = "python_3_12_x86_64_unknown_linux_musl_py_cc",
+    target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:x86_64"],
+    target_settings = [":python_version_is_3_12", ":freethreaded_is_false", ":platform_libc_is_musl"],
+    toolchain = "@python_3_12_x86_64_unknown_linux_musl//:py_cc_toolchain",
+    toolchain_type = "@rules_python//python/cc:toolchain_type",
+)
+
+toolchain(
+    name = "python_3_12_x86_64_unknown_linux_musl_pbs_archive",
+    target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:x86_64"],
+    target_settings = [":python_version_is_3_12", ":freethreaded_is_false", ":platform_libc_is_musl"],
+    toolchain = "@python_3_12_x86_64_unknown_linux_musl//:pbs_archive",
+    toolchain_type = "@rules_py//py/private/toolchain:pbs_archive_toolchain_type",
+)
+
+
+toolchain(
+    name = "python_3_12_x86_64_pc_windows_msvc",
+    target_compatible_with = ["@platforms//os:windows", "@platforms//cpu:x86_64"],
+    target_settings = [":python_version_is_3_12", ":freethreaded_is_false"],
+    toolchain = "@python_3_12_x86_64_pc_windows_msvc//:runtime",
+    toolchain_type = "@bazel_tools//tools/python:toolchain_type",
+)
+
+toolchain(
+    name = "python_3_12_x86_64_pc_windows_msvc_py_cc",
+    target_compatible_with = ["@platforms//os:windows", "@platforms//cpu:x86_64"],
+    target_settings = [":python_version_is_3_12", ":freethreaded_is_false"],
+    toolchain = "@python_3_12_x86_64_pc_windows_msvc//:py_cc_toolchain",
+    toolchain_type = "@rules_python//python/cc:toolchain_type",
+)
+
+toolchain(
+    name = "python_3_12_x86_64_pc_windows_msvc_pbs_archive",
+    target_compatible_with = ["@platforms//os:windows", "@platforms//cpu:x86_64"],
+    target_settings = [":python_version_is_3_12", ":freethreaded_is_false"],
+    toolchain = "@python_3_12_x86_64_pc_windows_msvc//:pbs_archive",
+    toolchain_type = "@rules_py//py/private/toolchain:pbs_archive_toolchain_type",
+)
+
+toolchain(
+    name = "python_3_12_x86_64_pc_windows_msvc_exec_tools",
+    exec_compatible_with = ["@platforms//os:windows", "@platforms//cpu:x86_64"],
+    target_settings = [":python_version_is_3_12", ":freethreaded_is_false"],
+    toolchain = "@python_3_12_x86_64_pc_windows_msvc//:runtime",
+    toolchain_type = "@rules_py//py/private/toolchain:exec_tools_toolchain_type",
+)
+
+
+toolchain(
+    name = "python_3_12_aarch64_pc_windows_msvc",
+    target_compatible_with = ["@platforms//os:windows", "@platforms//cpu:aarch64"],
+    target_settings = [":python_version_is_3_12", ":freethreaded_is_false"],
+    toolchain = "@python_3_12_aarch64_pc_windows_msvc//:runtime",
+    toolchain_type = "@bazel_tools//tools/python:toolchain_type",
+)
+
+toolchain(
+    name = "python_3_12_aarch64_pc_windows_msvc_py_cc",
+    target_compatible_with = ["@platforms//os:windows", "@platforms//cpu:aarch64"],
+    target_settings = [":python_version_is_3_12", ":freethreaded_is_false"],
+    toolchain = "@python_3_12_aarch64_pc_windows_msvc//:py_cc_toolchain",
+    toolchain_type = "@rules_python//python/cc:toolchain_type",
+)
+
+toolchain(
+    name = "python_3_12_aarch64_pc_windows_msvc_pbs_archive",
+    target_compatible_with = ["@platforms//os:windows", "@platforms//cpu:aarch64"],
+    target_settings = [":python_version_is_3_12", ":freethreaded_is_false"],
+    toolchain = "@python_3_12_aarch64_pc_windows_msvc//:pbs_archive",
+    toolchain_type = "@rules_py//py/private/toolchain:pbs_archive_toolchain_type",
+)
+
+toolchain(
+    name = "python_3_12_aarch64_pc_windows_msvc_exec_tools",
+    exec_compatible_with = ["@platforms//os:windows", "@platforms//cpu:aarch64"],
+    target_settings = [":python_version_is_3_12", ":freethreaded_is_false"],
+    toolchain = "@python_3_12_aarch64_pc_windows_msvc//:runtime",
+    toolchain_type = "@rules_py//py/private/toolchain:exec_tools_toolchain_type",
+)
+
+
+toolchain(
+    name = "python_3_12_i686_pc_windows_msvc",
+    target_compatible_with = ["@platforms//os:windows", "@platforms//cpu:x86_32"],
+    target_settings = [":python_version_is_3_12", ":freethreaded_is_false"],
+    toolchain = "@python_3_12_i686_pc_windows_msvc//:runtime",
+    toolchain_type = "@bazel_tools//tools/python:toolchain_type",
+)
+
+toolchain(
+    name = "python_3_12_i686_pc_windows_msvc_py_cc",
+    target_compatible_with = ["@platforms//os:windows", "@platforms//cpu:x86_32"],
+    target_settings = [":python_version_is_3_12", ":freethreaded_is_false"],
+    toolchain = "@python_3_12_i686_pc_windows_msvc//:py_cc_toolchain",
+    toolchain_type = "@rules_python//python/cc:toolchain_type",
+)
+
+toolchain(
+    name = "python_3_12_i686_pc_windows_msvc_pbs_archive",
+    target_compatible_with = ["@platforms//os:windows", "@platforms//cpu:x86_32"],
+    target_settings = [":python_version_is_3_12", ":freethreaded_is_false"],
+    toolchain = "@python_3_12_i686_pc_windows_msvc//:pbs_archive",
+    toolchain_type = "@rules_py//py/private/toolchain:pbs_archive_toolchain_type",
+)
+
+toolchain(
+    name = "python_3_12_i686_pc_windows_msvc_exec_tools",
+    exec_compatible_with = ["@platforms//os:windows", "@platforms//cpu:x86_32"],
+    target_settings = [":python_version_is_3_12", ":freethreaded_is_false"],
+    toolchain = "@python_3_12_i686_pc_windows_msvc//:runtime",
+    toolchain_type = "@rules_py//py/private/toolchain:exec_tools_toolchain_type",
+)
+
+
 toolchain(
     name = "python_3_13_aarch64_apple_darwin",
     target_compatible_with = ["@platforms//os:macos", "@platforms//cpu:aarch64"],
@@ -73,26 +386,23 @@ toolchain(
     toolchain_type = "@rules_python//python/cc:toolchain_type",
 )
 
-# Exec tools toolchain: selected by exec platform (not target platform) so
-# that build actions using the interpreter (e.g. compileall) get a runnable
-# binary on the build host regardless of the target platform being built for.
-# Version-gated so the exec interpreter follows the version flags.
+toolchain(
+    name = "python_3_13_aarch64_apple_darwin_pbs_archive",
+    target_compatible_with = ["@platforms//os:macos", "@platforms//cpu:aarch64"],
+    target_settings = [":python_version_is_3_13", ":freethreaded_is_false"],
+    toolchain = "@python_3_13_aarch64_apple_darwin//:pbs_archive",
+    toolchain_type = "@rules_py//py/private/toolchain:pbs_archive_toolchain_type",
+)
+
 toolchain(
     name = "python_3_13_aarch64_apple_darwin_exec_tools",
     exec_compatible_with = ["@platforms//os:macos", "@platforms//cpu:aarch64"],
-    target_settings = [":python_version_is_3_13"],
+    target_settings = [":python_version_is_3_13", ":freethreaded_is_false"],
     toolchain = "@python_3_13_aarch64_apple_darwin//:runtime",
-    toolchain_type = "@aspect_rules_py//py/private/toolchain:exec_tools_toolchain_type",
+    toolchain_type = "@rules_py//py/private/toolchain:exec_tools_toolchain_type",
 )
 
 
-# The Python interpreter toolchain has no exec_compatible_with: the interpreter
-# runs on the TARGET platform (inside the virtualenv), not on the exec host.
-# Setting exec_compatible_with = platform_constraints would prevent this
-# toolchain from being selected during cross-compilation (e.g. building an
-# arm64 image on an amd64 host), because the exec platform (amd64) would not
-# satisfy the arm64 exec constraint.  The target_compatible_with constraint is
-# sufficient to pick the right interpreter for the target.
 toolchain(
     name = "python_3_13_aarch64_unknown_linux_gnu",
     target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:aarch64"],
@@ -109,26 +419,23 @@ toolchain(
     toolchain_type = "@rules_python//python/cc:toolchain_type",
 )
 
-# Exec tools toolchain: selected by exec platform (not target platform) so
-# that build actions using the interpreter (e.g. compileall) get a runnable
-# binary on the build host regardless of the target platform being built for.
-# Version-gated so the exec interpreter follows the version flags.
+toolchain(
+    name = "python_3_13_aarch64_unknown_linux_gnu_pbs_archive",
+    target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:aarch64"],
+    target_settings = [":python_version_is_3_13", ":freethreaded_is_false", ":platform_libc_is_glibc"],
+    toolchain = "@python_3_13_aarch64_unknown_linux_gnu//:pbs_archive",
+    toolchain_type = "@rules_py//py/private/toolchain:pbs_archive_toolchain_type",
+)
+
 toolchain(
     name = "python_3_13_aarch64_unknown_linux_gnu_exec_tools",
     exec_compatible_with = ["@platforms//os:linux", "@platforms//cpu:aarch64"],
-    target_settings = [":python_version_is_3_13"],
+    target_settings = [":python_version_is_3_13", ":freethreaded_is_false"],
     toolchain = "@python_3_13_aarch64_unknown_linux_gnu//:runtime",
-    toolchain_type = "@aspect_rules_py//py/private/toolchain:exec_tools_toolchain_type",
+    toolchain_type = "@rules_py//py/private/toolchain:exec_tools_toolchain_type",
 )
 
 
-# The Python interpreter toolchain has no exec_compatible_with: the interpreter
-# runs on the TARGET platform (inside the virtualenv), not on the exec host.
-# Setting exec_compatible_with = platform_constraints would prevent this
-# toolchain from being selected during cross-compilation (e.g. building an
-# arm64 image on an amd64 host), because the exec platform (amd64) would not
-# satisfy the arm64 exec constraint.  The target_compatible_with constraint is
-# sufficient to pick the right interpreter for the target.
 toolchain(
     name = "python_3_13_aarch64_unknown_linux_musl",
     target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:aarch64"],
@@ -145,14 +452,15 @@ toolchain(
     toolchain_type = "@rules_python//python/cc:toolchain_type",
 )
 
+toolchain(
+    name = "python_3_13_aarch64_unknown_linux_musl_pbs_archive",
+    target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:aarch64"],
+    target_settings = [":python_version_is_3_13", ":freethreaded_is_false", ":platform_libc_is_musl"],
+    toolchain = "@python_3_13_aarch64_unknown_linux_musl//:pbs_archive",
+    toolchain_type = "@rules_py//py/private/toolchain:pbs_archive_toolchain_type",
+)
 
-# The Python interpreter toolchain has no exec_compatible_with: the interpreter
-# runs on the TARGET platform (inside the virtualenv), not on the exec host.
-# Setting exec_compatible_with = platform_constraints would prevent this
-# toolchain from being selected during cross-compilation (e.g. building an
-# arm64 image on an amd64 host), because the exec platform (amd64) would not
-# satisfy the arm64 exec constraint.  The target_compatible_with constraint is
-# sufficient to pick the right interpreter for the target.
+
 toolchain(
     name = "python_3_13_x86_64_apple_darwin",
     target_compatible_with = ["@platforms//os:macos", "@platforms//cpu:x86_64"],
@@ -169,26 +477,23 @@ toolchain(
     toolchain_type = "@rules_python//python/cc:toolchain_type",
 )
 
-# Exec tools toolchain: selected by exec platform (not target platform) so
-# that build actions using the interpreter (e.g. compileall) get a runnable
-# binary on the build host regardless of the target platform being built for.
-# Version-gated so the exec interpreter follows the version flags.
+toolchain(
+    name = "python_3_13_x86_64_apple_darwin_pbs_archive",
+    target_compatible_with = ["@platforms//os:macos", "@platforms//cpu:x86_64"],
+    target_settings = [":python_version_is_3_13", ":freethreaded_is_false"],
+    toolchain = "@python_3_13_x86_64_apple_darwin//:pbs_archive",
+    toolchain_type = "@rules_py//py/private/toolchain:pbs_archive_toolchain_type",
+)
+
 toolchain(
     name = "python_3_13_x86_64_apple_darwin_exec_tools",
     exec_compatible_with = ["@platforms//os:macos", "@platforms//cpu:x86_64"],
-    target_settings = [":python_version_is_3_13"],
+    target_settings = [":python_version_is_3_13", ":freethreaded_is_false"],
     toolchain = "@python_3_13_x86_64_apple_darwin//:runtime",
-    toolchain_type = "@aspect_rules_py//py/private/toolchain:exec_tools_toolchain_type",
+    toolchain_type = "@rules_py//py/private/toolchain:exec_tools_toolchain_type",
 )
 
 
-# The Python interpreter toolchain has no exec_compatible_with: the interpreter
-# runs on the TARGET platform (inside the virtualenv), not on the exec host.
-# Setting exec_compatible_with = platform_constraints would prevent this
-# toolchain from being selected during cross-compilation (e.g. building an
-# arm64 image on an amd64 host), because the exec platform (amd64) would not
-# satisfy the arm64 exec constraint.  The target_compatible_with constraint is
-# sufficient to pick the right interpreter for the target.
 toolchain(
     name = "python_3_13_x86_64_unknown_linux_gnu",
     target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:x86_64"],
@@ -205,26 +510,23 @@ toolchain(
     toolchain_type = "@rules_python//python/cc:toolchain_type",
 )
 
-# Exec tools toolchain: selected by exec platform (not target platform) so
-# that build actions using the interpreter (e.g. compileall) get a runnable
-# binary on the build host regardless of the target platform being built for.
-# Version-gated so the exec interpreter follows the version flags.
+toolchain(
+    name = "python_3_13_x86_64_unknown_linux_gnu_pbs_archive",
+    target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:x86_64"],
+    target_settings = [":python_version_is_3_13", ":freethreaded_is_false", ":platform_libc_is_glibc"],
+    toolchain = "@python_3_13_x86_64_unknown_linux_gnu//:pbs_archive",
+    toolchain_type = "@rules_py//py/private/toolchain:pbs_archive_toolchain_type",
+)
+
 toolchain(
     name = "python_3_13_x86_64_unknown_linux_gnu_exec_tools",
     exec_compatible_with = ["@platforms//os:linux", "@platforms//cpu:x86_64"],
-    target_settings = [":python_version_is_3_13"],
+    target_settings = [":python_version_is_3_13", ":freethreaded_is_false"],
     toolchain = "@python_3_13_x86_64_unknown_linux_gnu//:runtime",
-    toolchain_type = "@aspect_rules_py//py/private/toolchain:exec_tools_toolchain_type",
+    toolchain_type = "@rules_py//py/private/toolchain:exec_tools_toolchain_type",
 )
 
 
-# The Python interpreter toolchain has no exec_compatible_with: the interpreter
-# runs on the TARGET platform (inside the virtualenv), not on the exec host.
-# Setting exec_compatible_with = platform_constraints would prevent this
-# toolchain from being selected during cross-compilation (e.g. building an
-# arm64 image on an amd64 host), because the exec platform (amd64) would not
-# satisfy the arm64 exec constraint.  The target_compatible_with constraint is
-# sufficient to pick the right interpreter for the target.
 toolchain(
     name = "python_3_13_x86_64_unknown_linux_musl",
     target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:x86_64"],
@@ -241,14 +543,15 @@ toolchain(
     toolchain_type = "@rules_python//python/cc:toolchain_type",
 )
 
+toolchain(
+    name = "python_3_13_x86_64_unknown_linux_musl_pbs_archive",
+    target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:x86_64"],
+    target_settings = [":python_version_is_3_13", ":freethreaded_is_false", ":platform_libc_is_musl"],
+    toolchain = "@python_3_13_x86_64_unknown_linux_musl//:pbs_archive",
+    toolchain_type = "@rules_py//py/private/toolchain:pbs_archive_toolchain_type",
+)
 
-# The Python interpreter toolchain has no exec_compatible_with: the interpreter
-# runs on the TARGET platform (inside the virtualenv), not on the exec host.
-# Setting exec_compatible_with = platform_constraints would prevent this
-# toolchain from being selected during cross-compilation (e.g. building an
-# arm64 image on an amd64 host), because the exec platform (amd64) would not
-# satisfy the arm64 exec constraint.  The target_compatible_with constraint is
-# sufficient to pick the right interpreter for the target.
+
 toolchain(
     name = "python_3_13_x86_64_pc_windows_msvc",
     target_compatible_with = ["@platforms//os:windows", "@platforms//cpu:x86_64"],
@@ -265,26 +568,23 @@ toolchain(
     toolchain_type = "@rules_python//python/cc:toolchain_type",
 )
 
-# Exec tools toolchain: selected by exec platform (not target platform) so
-# that build actions using the interpreter (e.g. compileall) get a runnable
-# binary on the build host regardless of the target platform being built for.
-# Version-gated so the exec interpreter follows the version flags.
+toolchain(
+    name = "python_3_13_x86_64_pc_windows_msvc_pbs_archive",
+    target_compatible_with = ["@platforms//os:windows", "@platforms//cpu:x86_64"],
+    target_settings = [":python_version_is_3_13", ":freethreaded_is_false"],
+    toolchain = "@python_3_13_x86_64_pc_windows_msvc//:pbs_archive",
+    toolchain_type = "@rules_py//py/private/toolchain:pbs_archive_toolchain_type",
+)
+
 toolchain(
     name = "python_3_13_x86_64_pc_windows_msvc_exec_tools",
     exec_compatible_with = ["@platforms//os:windows", "@platforms//cpu:x86_64"],
-    target_settings = [":python_version_is_3_13"],
+    target_settings = [":python_version_is_3_13", ":freethreaded_is_false"],
     toolchain = "@python_3_13_x86_64_pc_windows_msvc//:runtime",
-    toolchain_type = "@aspect_rules_py//py/private/toolchain:exec_tools_toolchain_type",
+    toolchain_type = "@rules_py//py/private/toolchain:exec_tools_toolchain_type",
 )
 
 
-# The Python interpreter toolchain has no exec_compatible_with: the interpreter
-# runs on the TARGET platform (inside the virtualenv), not on the exec host.
-# Setting exec_compatible_with = platform_constraints would prevent this
-# toolchain from being selected during cross-compilation (e.g. building an
-# arm64 image on an amd64 host), because the exec platform (amd64) would not
-# satisfy the arm64 exec constraint.  The target_compatible_with constraint is
-# sufficient to pick the right interpreter for the target.
 toolchain(
     name = "python_3_13_aarch64_pc_windows_msvc",
     target_compatible_with = ["@platforms//os:windows", "@platforms//cpu:aarch64"],
@@ -301,26 +601,23 @@ toolchain(
     toolchain_type = "@rules_python//python/cc:toolchain_type",
 )
 
-# Exec tools toolchain: selected by exec platform (not target platform) so
-# that build actions using the interpreter (e.g. compileall) get a runnable
-# binary on the build host regardless of the target platform being built for.
-# Version-gated so the exec interpreter follows the version flags.
+toolchain(
+    name = "python_3_13_aarch64_pc_windows_msvc_pbs_archive",
+    target_compatible_with = ["@platforms//os:windows", "@platforms//cpu:aarch64"],
+    target_settings = [":python_version_is_3_13", ":freethreaded_is_false"],
+    toolchain = "@python_3_13_aarch64_pc_windows_msvc//:pbs_archive",
+    toolchain_type = "@rules_py//py/private/toolchain:pbs_archive_toolchain_type",
+)
+
 toolchain(
     name = "python_3_13_aarch64_pc_windows_msvc_exec_tools",
     exec_compatible_with = ["@platforms//os:windows", "@platforms//cpu:aarch64"],
-    target_settings = [":python_version_is_3_13"],
+    target_settings = [":python_version_is_3_13", ":freethreaded_is_false"],
     toolchain = "@python_3_13_aarch64_pc_windows_msvc//:runtime",
-    toolchain_type = "@aspect_rules_py//py/private/toolchain:exec_tools_toolchain_type",
+    toolchain_type = "@rules_py//py/private/toolchain:exec_tools_toolchain_type",
 )
 
 
-# The Python interpreter toolchain has no exec_compatible_with: the interpreter
-# runs on the TARGET platform (inside the virtualenv), not on the exec host.
-# Setting exec_compatible_with = platform_constraints would prevent this
-# toolchain from being selected during cross-compilation (e.g. building an
-# arm64 image on an amd64 host), because the exec platform (amd64) would not
-# satisfy the arm64 exec constraint.  The target_compatible_with constraint is
-# sufficient to pick the right interpreter for the target.
 toolchain(
     name = "python_3_13_i686_pc_windows_msvc",
     target_compatible_with = ["@platforms//os:windows", "@platforms//cpu:x86_32"],
@@ -337,26 +634,23 @@ toolchain(
     toolchain_type = "@rules_python//python/cc:toolchain_type",
 )
 
-# Exec tools toolchain: selected by exec platform (not target platform) so
-# that build actions using the interpreter (e.g. compileall) get a runnable
-# binary on the build host regardless of the target platform being built for.
-# Version-gated so the exec interpreter follows the version flags.
+toolchain(
+    name = "python_3_13_i686_pc_windows_msvc_pbs_archive",
+    target_compatible_with = ["@platforms//os:windows", "@platforms//cpu:x86_32"],
+    target_settings = [":python_version_is_3_13", ":freethreaded_is_false"],
+    toolchain = "@python_3_13_i686_pc_windows_msvc//:pbs_archive",
+    toolchain_type = "@rules_py//py/private/toolchain:pbs_archive_toolchain_type",
+)
+
 toolchain(
     name = "python_3_13_i686_pc_windows_msvc_exec_tools",
     exec_compatible_with = ["@platforms//os:windows", "@platforms//cpu:x86_32"],
-    target_settings = [":python_version_is_3_13"],
+    target_settings = [":python_version_is_3_13", ":freethreaded_is_false"],
     toolchain = "@python_3_13_i686_pc_windows_msvc//:runtime",
-    toolchain_type = "@aspect_rules_py//py/private/toolchain:exec_tools_toolchain_type",
+    toolchain_type = "@rules_py//py/private/toolchain:exec_tools_toolchain_type",
 )
 
 
-# The Python interpreter toolchain has no exec_compatible_with: the interpreter
-# runs on the TARGET platform (inside the virtualenv), not on the exec host.
-# Setting exec_compatible_with = platform_constraints would prevent this
-# toolchain from being selected during cross-compilation (e.g. building an
-# arm64 image on an amd64 host), because the exec platform (amd64) would not
-# satisfy the arm64 exec constraint.  The target_compatible_with constraint is
-# sufficient to pick the right interpreter for the target.
 toolchain(
     name = "python_3_13_aarch64_apple_darwin_freethreaded",
     target_compatible_with = ["@platforms//os:macos", "@platforms//cpu:aarch64"],
@@ -373,26 +667,23 @@ toolchain(
     toolchain_type = "@rules_python//python/cc:toolchain_type",
 )
 
-# Exec tools toolchain: selected by exec platform (not target platform) so
-# that build actions using the interpreter (e.g. compileall) get a runnable
-# binary on the build host regardless of the target platform being built for.
-# Version-gated so the exec interpreter follows the version flags.
+toolchain(
+    name = "python_3_13_aarch64_apple_darwin_freethreaded_pbs_archive",
+    target_compatible_with = ["@platforms//os:macos", "@platforms//cpu:aarch64"],
+    target_settings = [":python_version_is_3_13", ":freethreaded_is_true"],
+    toolchain = "@python_3_13_aarch64_apple_darwin_freethreaded//:pbs_archive",
+    toolchain_type = "@rules_py//py/private/toolchain:pbs_archive_toolchain_type",
+)
+
 toolchain(
     name = "python_3_13_aarch64_apple_darwin_freethreaded_exec_tools",
     exec_compatible_with = ["@platforms//os:macos", "@platforms//cpu:aarch64"],
-    target_settings = [":python_version_is_3_13"],
+    target_settings = [":python_version_is_3_13", ":freethreaded_is_true"],
     toolchain = "@python_3_13_aarch64_apple_darwin_freethreaded//:runtime",
-    toolchain_type = "@aspect_rules_py//py/private/toolchain:exec_tools_toolchain_type",
+    toolchain_type = "@rules_py//py/private/toolchain:exec_tools_toolchain_type",
 )
 
 
-# The Python interpreter toolchain has no exec_compatible_with: the interpreter
-# runs on the TARGET platform (inside the virtualenv), not on the exec host.
-# Setting exec_compatible_with = platform_constraints would prevent this
-# toolchain from being selected during cross-compilation (e.g. building an
-# arm64 image on an amd64 host), because the exec platform (amd64) would not
-# satisfy the arm64 exec constraint.  The target_compatible_with constraint is
-# sufficient to pick the right interpreter for the target.
 toolchain(
     name = "python_3_13_aarch64_unknown_linux_gnu_freethreaded",
     target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:aarch64"],
@@ -409,26 +700,23 @@ toolchain(
     toolchain_type = "@rules_python//python/cc:toolchain_type",
 )
 
-# Exec tools toolchain: selected by exec platform (not target platform) so
-# that build actions using the interpreter (e.g. compileall) get a runnable
-# binary on the build host regardless of the target platform being built for.
-# Version-gated so the exec interpreter follows the version flags.
+toolchain(
+    name = "python_3_13_aarch64_unknown_linux_gnu_freethreaded_pbs_archive",
+    target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:aarch64"],
+    target_settings = [":python_version_is_3_13", ":freethreaded_is_true", ":platform_libc_is_glibc"],
+    toolchain = "@python_3_13_aarch64_unknown_linux_gnu_freethreaded//:pbs_archive",
+    toolchain_type = "@rules_py//py/private/toolchain:pbs_archive_toolchain_type",
+)
+
 toolchain(
     name = "python_3_13_aarch64_unknown_linux_gnu_freethreaded_exec_tools",
     exec_compatible_with = ["@platforms//os:linux", "@platforms//cpu:aarch64"],
-    target_settings = [":python_version_is_3_13"],
+    target_settings = [":python_version_is_3_13", ":freethreaded_is_true"],
     toolchain = "@python_3_13_aarch64_unknown_linux_gnu_freethreaded//:runtime",
-    toolchain_type = "@aspect_rules_py//py/private/toolchain:exec_tools_toolchain_type",
+    toolchain_type = "@rules_py//py/private/toolchain:exec_tools_toolchain_type",
 )
 
 
-# The Python interpreter toolchain has no exec_compatible_with: the interpreter
-# runs on the TARGET platform (inside the virtualenv), not on the exec host.
-# Setting exec_compatible_with = platform_constraints would prevent this
-# toolchain from being selected during cross-compilation (e.g. building an
-# arm64 image on an amd64 host), because the exec platform (amd64) would not
-# satisfy the arm64 exec constraint.  The target_compatible_with constraint is
-# sufficient to pick the right interpreter for the target.
 toolchain(
     name = "python_3_13_aarch64_unknown_linux_musl_freethreaded",
     target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:aarch64"],
@@ -445,14 +733,15 @@ toolchain(
     toolchain_type = "@rules_python//python/cc:toolchain_type",
 )
 
+toolchain(
+    name = "python_3_13_aarch64_unknown_linux_musl_freethreaded_pbs_archive",
+    target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:aarch64"],
+    target_settings = [":python_version_is_3_13", ":freethreaded_is_true", ":platform_libc_is_musl"],
+    toolchain = "@python_3_13_aarch64_unknown_linux_musl_freethreaded//:pbs_archive",
+    toolchain_type = "@rules_py//py/private/toolchain:pbs_archive_toolchain_type",
+)
 
-# The Python interpreter toolchain has no exec_compatible_with: the interpreter
-# runs on the TARGET platform (inside the virtualenv), not on the exec host.
-# Setting exec_compatible_with = platform_constraints would prevent this
-# toolchain from being selected during cross-compilation (e.g. building an
-# arm64 image on an amd64 host), because the exec platform (amd64) would not
-# satisfy the arm64 exec constraint.  The target_compatible_with constraint is
-# sufficient to pick the right interpreter for the target.
+
 toolchain(
     name = "python_3_13_x86_64_apple_darwin_freethreaded",
     target_compatible_with = ["@platforms//os:macos", "@platforms//cpu:x86_64"],
@@ -469,26 +758,23 @@ toolchain(
     toolchain_type = "@rules_python//python/cc:toolchain_type",
 )
 
-# Exec tools toolchain: selected by exec platform (not target platform) so
-# that build actions using the interpreter (e.g. compileall) get a runnable
-# binary on the build host regardless of the target platform being built for.
-# Version-gated so the exec interpreter follows the version flags.
+toolchain(
+    name = "python_3_13_x86_64_apple_darwin_freethreaded_pbs_archive",
+    target_compatible_with = ["@platforms//os:macos", "@platforms//cpu:x86_64"],
+    target_settings = [":python_version_is_3_13", ":freethreaded_is_true"],
+    toolchain = "@python_3_13_x86_64_apple_darwin_freethreaded//:pbs_archive",
+    toolchain_type = "@rules_py//py/private/toolchain:pbs_archive_toolchain_type",
+)
+
 toolchain(
     name = "python_3_13_x86_64_apple_darwin_freethreaded_exec_tools",
     exec_compatible_with = ["@platforms//os:macos", "@platforms//cpu:x86_64"],
-    target_settings = [":python_version_is_3_13"],
+    target_settings = [":python_version_is_3_13", ":freethreaded_is_true"],
     toolchain = "@python_3_13_x86_64_apple_darwin_freethreaded//:runtime",
-    toolchain_type = "@aspect_rules_py//py/private/toolchain:exec_tools_toolchain_type",
+    toolchain_type = "@rules_py//py/private/toolchain:exec_tools_toolchain_type",
 )
 
 
-# The Python interpreter toolchain has no exec_compatible_with: the interpreter
-# runs on the TARGET platform (inside the virtualenv), not on the exec host.
-# Setting exec_compatible_with = platform_constraints would prevent this
-# toolchain from being selected during cross-compilation (e.g. building an
-# arm64 image on an amd64 host), because the exec platform (amd64) would not
-# satisfy the arm64 exec constraint.  The target_compatible_with constraint is
-# sufficient to pick the right interpreter for the target.
 toolchain(
     name = "python_3_13_x86_64_unknown_linux_gnu_freethreaded",
     target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:x86_64"],
@@ -505,26 +791,23 @@ toolchain(
     toolchain_type = "@rules_python//python/cc:toolchain_type",
 )
 
-# Exec tools toolchain: selected by exec platform (not target platform) so
-# that build actions using the interpreter (e.g. compileall) get a runnable
-# binary on the build host regardless of the target platform being built for.
-# Version-gated so the exec interpreter follows the version flags.
+toolchain(
+    name = "python_3_13_x86_64_unknown_linux_gnu_freethreaded_pbs_archive",
+    target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:x86_64"],
+    target_settings = [":python_version_is_3_13", ":freethreaded_is_true", ":platform_libc_is_glibc"],
+    toolchain = "@python_3_13_x86_64_unknown_linux_gnu_freethreaded//:pbs_archive",
+    toolchain_type = "@rules_py//py/private/toolchain:pbs_archive_toolchain_type",
+)
+
 toolchain(
     name = "python_3_13_x86_64_unknown_linux_gnu_freethreaded_exec_tools",
     exec_compatible_with = ["@platforms//os:linux", "@platforms//cpu:x86_64"],
-    target_settings = [":python_version_is_3_13"],
+    target_settings = [":python_version_is_3_13", ":freethreaded_is_true"],
     toolchain = "@python_3_13_x86_64_unknown_linux_gnu_freethreaded//:runtime",
-    toolchain_type = "@aspect_rules_py//py/private/toolchain:exec_tools_toolchain_type",
+    toolchain_type = "@rules_py//py/private/toolchain:exec_tools_toolchain_type",
 )
 
 
-# The Python interpreter toolchain has no exec_compatible_with: the interpreter
-# runs on the TARGET platform (inside the virtualenv), not on the exec host.
-# Setting exec_compatible_with = platform_constraints would prevent this
-# toolchain from being selected during cross-compilation (e.g. building an
-# arm64 image on an amd64 host), because the exec platform (amd64) would not
-# satisfy the arm64 exec constraint.  The target_compatible_with constraint is
-# sufficient to pick the right interpreter for the target.
 toolchain(
     name = "python_3_13_x86_64_unknown_linux_musl_freethreaded",
     target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:x86_64"],
@@ -541,14 +824,15 @@ toolchain(
     toolchain_type = "@rules_python//python/cc:toolchain_type",
 )
 
+toolchain(
+    name = "python_3_13_x86_64_unknown_linux_musl_freethreaded_pbs_archive",
+    target_compatible_with = ["@platforms//os:linux", "@platforms//cpu:x86_64"],
+    target_settings = [":python_version_is_3_13", ":freethreaded_is_true", ":platform_libc_is_musl"],
+    toolchain = "@python_3_13_x86_64_unknown_linux_musl_freethreaded//:pbs_archive",
+    toolchain_type = "@rules_py//py/private/toolchain:pbs_archive_toolchain_type",
+)
 
-# The Python interpreter toolchain has no exec_compatible_with: the interpreter
-# runs on the TARGET platform (inside the virtualenv), not on the exec host.
-# Setting exec_compatible_with = platform_constraints would prevent this
-# toolchain from being selected during cross-compilation (e.g. building an
-# arm64 image on an amd64 host), because the exec platform (amd64) would not
-# satisfy the arm64 exec constraint.  The target_compatible_with constraint is
-# sufficient to pick the right interpreter for the target.
+
 toolchain(
     name = "python_3_13_x86_64_pc_windows_msvc_freethreaded",
     target_compatible_with = ["@platforms//os:windows", "@platforms//cpu:x86_64"],
@@ -565,26 +849,23 @@ toolchain(
     toolchain_type = "@rules_python//python/cc:toolchain_type",
 )
 
-# Exec tools toolchain: selected by exec platform (not target platform) so
-# that build actions using the interpreter (e.g. compileall) get a runnable
-# binary on the build host regardless of the target platform being built for.
-# Version-gated so the exec interpreter follows the version flags.
+toolchain(
+    name = "python_3_13_x86_64_pc_windows_msvc_freethreaded_pbs_archive",
+    target_compatible_with = ["@platforms//os:windows", "@platforms//cpu:x86_64"],
+    target_settings = [":python_version_is_3_13", ":freethreaded_is_true"],
+    toolchain = "@python_3_13_x86_64_pc_windows_msvc_freethreaded//:pbs_archive",
+    toolchain_type = "@rules_py//py/private/toolchain:pbs_archive_toolchain_type",
+)
+
 toolchain(
     name = "python_3_13_x86_64_pc_windows_msvc_freethreaded_exec_tools",
     exec_compatible_with = ["@platforms//os:windows", "@platforms//cpu:x86_64"],
-    target_settings = [":python_version_is_3_13"],
+    target_settings = [":python_version_is_3_13", ":freethreaded_is_true"],
     toolchain = "@python_3_13_x86_64_pc_windows_msvc_freethreaded//:runtime",
-    toolchain_type = "@aspect_rules_py//py/private/toolchain:exec_tools_toolchain_type",
+    toolchain_type = "@rules_py//py/private/toolchain:exec_tools_toolchain_type",
 )
 
 
-# The Python interpreter toolchain has no exec_compatible_with: the interpreter
-# runs on the TARGET platform (inside the virtualenv), not on the exec host.
-# Setting exec_compatible_with = platform_constraints would prevent this
-# toolchain from being selected during cross-compilation (e.g. building an
-# arm64 image on an amd64 host), because the exec platform (amd64) would not
-# satisfy the arm64 exec constraint.  The target_compatible_with constraint is
-# sufficient to pick the right interpreter for the target.
 toolchain(
     name = "python_3_13_aarch64_pc_windows_msvc_freethreaded",
     target_compatible_with = ["@platforms//os:windows", "@platforms//cpu:aarch64"],
@@ -601,26 +882,23 @@ toolchain(
     toolchain_type = "@rules_python//python/cc:toolchain_type",
 )
 
-# Exec tools toolchain: selected by exec platform (not target platform) so
-# that build actions using the interpreter (e.g. compileall) get a runnable
-# binary on the build host regardless of the target platform being built for.
-# Version-gated so the exec interpreter follows the version flags.
+toolchain(
+    name = "python_3_13_aarch64_pc_windows_msvc_freethreaded_pbs_archive",
+    target_compatible_with = ["@platforms//os:windows", "@platforms//cpu:aarch64"],
+    target_settings = [":python_version_is_3_13", ":freethreaded_is_true"],
+    toolchain = "@python_3_13_aarch64_pc_windows_msvc_freethreaded//:pbs_archive",
+    toolchain_type = "@rules_py//py/private/toolchain:pbs_archive_toolchain_type",
+)
+
 toolchain(
     name = "python_3_13_aarch64_pc_windows_msvc_freethreaded_exec_tools",
     exec_compatible_with = ["@platforms//os:windows", "@platforms//cpu:aarch64"],
-    target_settings = [":python_version_is_3_13"],
+    target_settings = [":python_version_is_3_13", ":freethreaded_is_true"],
     toolchain = "@python_3_13_aarch64_pc_windows_msvc_freethreaded//:runtime",
-    toolchain_type = "@aspect_rules_py//py/private/toolchain:exec_tools_toolchain_type",
+    toolchain_type = "@rules_py//py/private/toolchain:exec_tools_toolchain_type",
 )
 
 
-# The Python interpreter toolchain has no exec_compatible_with: the interpreter
-# runs on the TARGET platform (inside the virtualenv), not on the exec host.
-# Setting exec_compatible_with = platform_constraints would prevent this
-# toolchain from being selected during cross-compilation (e.g. building an
-# arm64 image on an amd64 host), because the exec platform (amd64) would not
-# satisfy the arm64 exec constraint.  The target_compatible_with constraint is
-# sufficient to pick the right interpreter for the target.
 toolchain(
     name = "python_3_13_i686_pc_windows_msvc_freethreaded",
     target_compatible_with = ["@platforms//os:windows", "@platforms//cpu:x86_32"],
@@ -637,16 +915,20 @@ toolchain(
     toolchain_type = "@rules_python//python/cc:toolchain_type",
 )
 
-# Exec tools toolchain: selected by exec platform (not target platform) so
-# that build actions using the interpreter (e.g. compileall) get a runnable
-# binary on the build host regardless of the target platform being built for.
-# Version-gated so the exec interpreter follows the version flags.
+toolchain(
+    name = "python_3_13_i686_pc_windows_msvc_freethreaded_pbs_archive",
+    target_compatible_with = ["@platforms//os:windows", "@platforms//cpu:x86_32"],
+    target_settings = [":python_version_is_3_13", ":freethreaded_is_true"],
+    toolchain = "@python_3_13_i686_pc_windows_msvc_freethreaded//:pbs_archive",
+    toolchain_type = "@rules_py//py/private/toolchain:pbs_archive_toolchain_type",
+)
+
 toolchain(
     name = "python_3_13_i686_pc_windows_msvc_freethreaded_exec_tools",
     exec_compatible_with = ["@platforms//os:windows", "@platforms//cpu:x86_32"],
-    target_settings = [":python_version_is_3_13"],
+    target_settings = [":python_version_is_3_13", ":freethreaded_is_true"],
     toolchain = "@python_3_13_i686_pc_windows_msvc_freethreaded//:runtime",
-    toolchain_type = "@aspect_rules_py//py/private/toolchain:exec_tools_toolchain_type",
+    toolchain_type = "@rules_py//py/private/toolchain:exec_tools_toolchain_type",
 )
 
 
@@ -654,7 +936,7 @@ toolchain(
     name = "zz_python_3_13_aarch64_apple_darwin_exec_tools_fallback",
     exec_compatible_with = ["@platforms//os:macos", "@platforms//cpu:aarch64"],
     toolchain = "@python_3_13_aarch64_apple_darwin//:runtime",
-    toolchain_type = "@aspect_rules_py//py/private/toolchain:exec_tools_toolchain_type",
+    toolchain_type = "@rules_py//py/private/toolchain:exec_tools_toolchain_type",
 )
 
 
@@ -662,7 +944,7 @@ toolchain(
     name = "zz_python_3_13_aarch64_unknown_linux_gnu_exec_tools_fallback",
     exec_compatible_with = ["@platforms//os:linux", "@platforms//cpu:aarch64"],
     toolchain = "@python_3_13_aarch64_unknown_linux_gnu//:runtime",
-    toolchain_type = "@aspect_rules_py//py/private/toolchain:exec_tools_toolchain_type",
+    toolchain_type = "@rules_py//py/private/toolchain:exec_tools_toolchain_type",
 )
 
 
@@ -670,7 +952,7 @@ toolchain(
     name = "zz_python_3_13_x86_64_apple_darwin_exec_tools_fallback",
     exec_compatible_with = ["@platforms//os:macos", "@platforms//cpu:x86_64"],
     toolchain = "@python_3_13_x86_64_apple_darwin//:runtime",
-    toolchain_type = "@aspect_rules_py//py/private/toolchain:exec_tools_toolchain_type",
+    toolchain_type = "@rules_py//py/private/toolchain:exec_tools_toolchain_type",
 )
 
 
@@ -678,7 +960,7 @@ toolchain(
     name = "zz_python_3_13_x86_64_unknown_linux_gnu_exec_tools_fallback",
     exec_compatible_with = ["@platforms//os:linux", "@platforms//cpu:x86_64"],
     toolchain = "@python_3_13_x86_64_unknown_linux_gnu//:runtime",
-    toolchain_type = "@aspect_rules_py//py/private/toolchain:exec_tools_toolchain_type",
+    toolchain_type = "@rules_py//py/private/toolchain:exec_tools_toolchain_type",
 )
 
 
@@ -686,7 +968,7 @@ toolchain(
     name = "zz_python_3_13_x86_64_pc_windows_msvc_exec_tools_fallback",
     exec_compatible_with = ["@platforms//os:windows", "@platforms//cpu:x86_64"],
     toolchain = "@python_3_13_x86_64_pc_windows_msvc//:runtime",
-    toolchain_type = "@aspect_rules_py//py/private/toolchain:exec_tools_toolchain_type",
+    toolchain_type = "@rules_py//py/private/toolchain:exec_tools_toolchain_type",
 )
 
 
@@ -694,7 +976,7 @@ toolchain(
     name = "zz_python_3_13_aarch64_pc_windows_msvc_exec_tools_fallback",
     exec_compatible_with = ["@platforms//os:windows", "@platforms//cpu:aarch64"],
     toolchain = "@python_3_13_aarch64_pc_windows_msvc//:runtime",
-    toolchain_type = "@aspect_rules_py//py/private/toolchain:exec_tools_toolchain_type",
+    toolchain_type = "@rules_py//py/private/toolchain:exec_tools_toolchain_type",
 )
 
 
@@ -702,7 +984,7 @@ toolchain(
     name = "zz_python_3_13_i686_pc_windows_msvc_exec_tools_fallback",
     exec_compatible_with = ["@platforms//os:windows", "@platforms//cpu:x86_32"],
     toolchain = "@python_3_13_i686_pc_windows_msvc//:runtime",
-    toolchain_type = "@aspect_rules_py//py/private/toolchain:exec_tools_toolchain_type",
+    toolchain_type = "@rules_py//py/private/toolchain:exec_tools_toolchain_type",
 )
 
 

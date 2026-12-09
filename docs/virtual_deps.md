@@ -21,7 +21,7 @@ For example, instead of getting a specific version of Django from
 `deps = ["@pypi//django"]` on a `py_library` target,
 provide the package name with `virtual_deps = ["django"]`.
 
-> Note that any `py_binary` or `py_test` transitively depending on this `py_library` must be loaded from `aspect_rules_py` rather than `rules_python`, as the latter does not have a feature of resolving the virtual dep.
+> Note that any `py_binary` or `py_test` transitively depending on this `py_library` must be loaded from `rules_py` rather than `rules_python`, as the latter does not have a feature of resolving the virtual dep.
 
 ## Resolving to a package installed by rules_python
 
@@ -43,17 +43,36 @@ rules_python writes a `requirements.bzl` file which provides some symbols to wor
 load("@my_deps//:requirements.bzl", "all_whl_requirements_by_package", "requirement")
 ```
 
-These can be used to resolve a virtual dependency. Continuing the Django example above, a binary rule can specify which external repository to resolve to:
+These can be used to resolve a virtual dependency. The `resolutions` attribute is a plain dict
+mapping each virtual dependency's package name to the label of an installed package that provides it.
+Resolution targets must provide a `PyInfo` (rules_py's or rules_python's).
+Continuing the Django example above, a binary rule can specify which external repository to resolve to:
 
 ```
-load("@aspect_rules_py//py:defs.bzl", "resolutions")
-
 py_binary(
     name = "manage",
     srcs = ["manage.py"],
     # Resolve django to the "standard" one from our requirements.txt
-    resolutions = resolutions.from_requirements(all_whl_requirements_by_package, requirement),
+    resolutions = {
+        "django": requirement("django"),
+    },
 )
+```
+
+To resolve everything in the lockfile, build the dict with a comprehension:
+
+```
+py_binary(
+    name = "manage",
+    srcs = ["manage.py"],
+    resolutions = {pkg: requirement(pkg) for pkg in all_whl_requirements_by_package.keys()},
+)
+```
+
+To override a single entry, use the dict union operator:
+
+```
+resolutions = base_resolutions | {"django": ":django_4_2_4"},
 ```
 
 ## Resolving directly to a binary wheel
@@ -76,7 +95,7 @@ http_file(
 Then in a `BUILD` file, extract it to a directory:
 
 ```
-load("@aspect_rules_py//py:defs.bzl", "py_binary", "py_unpacked_wheel")
+load("@rules_py//py:defs.bzl", "py_binary", "py_unpacked_wheel")
 
 # Extract the downloaded wheel to a directory
 py_unpacked_wheel(

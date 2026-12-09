@@ -3,7 +3,7 @@
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
 load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
-load("//uv/private/pep517_whl:rule.bzl", "ALLOWED_LINK_FLAG_SHAPES", "ALLOWED_Z_KEYWORDS")
+load("//uv/private/pep517_whl:cc_deps.bzl", "ALLOWED_LINK_FLAG_SHAPES", "ALLOWED_Z_KEYWORDS")
 
 # Golden copies of the accepted link-flag shapes and -z keywords. Deliberately
 # duplicated: the acceptance assertions in the content test below cover each
@@ -29,18 +29,18 @@ _ALLOWED_Z_KEYWORDS_GOLDEN = (
 )
 
 def assert_allowlist_matches_golden():
-    """Fail at load if rule.bzl's allowlist drifts from the golden copies here."""
+    """Fail at load if cc_deps.bzl's allowlist drifts from the golden copies here."""
     if tuple(ALLOWED_LINK_FLAG_SHAPES) != _ALLOWED_LINK_FLAG_SHAPES_GOLDEN:
         fail(
-            "ALLOWED_LINK_FLAG_SHAPES in rule.bzl no longer matches the golden " +
+            "ALLOWED_LINK_FLAG_SHAPES in cc_deps.bzl no longer matches the golden " +
             "copy in test.bzl. Update both, and the acceptance exemplars below. " +
-            "rule.bzl has: {}".format(list(ALLOWED_LINK_FLAG_SHAPES)),
+            "cc_deps.bzl has: {}".format(list(ALLOWED_LINK_FLAG_SHAPES)),
         )
     if tuple(ALLOWED_Z_KEYWORDS) != _ALLOWED_Z_KEYWORDS_GOLDEN:
         fail(
-            "ALLOWED_Z_KEYWORDS in rule.bzl no longer matches the golden copy " +
+            "ALLOWED_Z_KEYWORDS in cc_deps.bzl no longer matches the golden copy " +
             "in test.bzl. Update both, and the acceptance exemplars below. " +
-            "rule.bzl has: {}".format(list(ALLOWED_Z_KEYWORDS)),
+            "cc_deps.bzl has: {}".format(list(ALLOWED_Z_KEYWORDS)),
         )
 
 # A plain cc_library cannot populate compilation_context.framework_includes on
@@ -132,7 +132,7 @@ def _cc_deps_content_test_impl(ctx):
     write_actions = [
         a
         for a in target.actions
-        if a.mnemonic == "FileWrite" and a.outputs.to_list()[0].basename == "cc_deps_info.json"
+        if a.mnemonic == "FileWrite" and a.outputs.to_list()[0].basename.endswith(".cc_deps_info.json")
     ]
     asserts.equals(
         env,

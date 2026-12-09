@@ -1,7 +1,11 @@
 load("@bazel_lib//lib:testing.bzl", "assert_contains")
 load("@bazel_lib//lib:transitions.bzl", "platform_transition_binary")
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
+load("@bazel_skylib//rules:diff_test.bzl", "diff_test")
 load("//py:defs.bzl", "py_binary", "py_pex_binary", "py_test")
+load(":run_env.bzl", "run_env_json")
+
+package(default_testonly = True)
 
 # Test that both single-file modules (six) and multi-file modules (cowsay) work with py_pex_binary.
 py_binary(
@@ -32,7 +36,28 @@ genrule(
 assert_contains(
     name = "test__print_modules_pex",
     actual = "print_modules_pex.out",
-    expected = "Mooo!,cowsay-6.1/cowsay/__init__.py,six-1.16.0/six.py",
+    expected = "Mooo!,cowsay-6.1-py3-none-any.whl/cowsay/__init__.py,six-1.16.0-py2.py3-none-any.whl/six.py",
+)
+
+# A scie bundles the binary's interpreter, so it runs with no environment at all
+# (no PATH, hence no Python), and still finds its wheels and runfiles.
+py_pex_binary(
+    name = "print_modules_scie",
+    binary = ":print_modules_bin",
+    scie = "eager",
+)
+
+genrule(
+    name = "run_print_modules_scie",
+    outs = ["print_modules_scie.out"],
+    cmd = "env -i HOME=$$PWD/home $(execpath print_modules_scie) >$@",
+    tools = ["print_modules_scie"],
+)
+
+assert_contains(
+    name = "test__print_modules_scie",
+    actual = "print_modules_scie.out",
+    expected = "Mooo!,cowsay-6.1-py3-none-any.whl/cowsay/__init__.py,six-1.16.0-py2.py3-none-any.whl/six.py",
 )
 
 # Assert py_pex_binary attrs land in the built artifact: the shebang line,
@@ -84,6 +109,32 @@ py_test(
     deps = ["@pypi//bazel_runfiles"],
 )
 
+# The pex forwards the binary's RunEnvironmentInfo for `bazel run`, minus
+# VIRTUAL_ENV, with BAZEL_TARGET/BAZEL_TARGET_NAME naming the pex itself.
+py_binary(
+    name = "env_bin",
+    srcs = ["noop.py"],
+    env = {"FOO": "bar"},
+    env_inherit = ["INHERITED_VAR"],
+    main = "noop.py",
+)
+
+py_pex_binary(
+    name = "env_pex",
+    binary = ":env_bin",
+)
+
+run_env_json(
+    name = "env_pex_run_env",
+    target = ":env_pex",
+)
+
+diff_test(
+    name = "test_env_pex_run_env",
+    file1 = ":env_pex_run_env",
+    file2 = "env_pex_run_env.json",
+)
+
 # Verify PEX building works under a platform transition. The PEX builder must
 # use the exec interpreter (cfg=exec), not the target interpreter, because the
 # target interpreter may not be runnable on the build host in cross-builds.
@@ -96,12 +147,52 @@ platform(
         "@platforms//os:linux",
         "@platforms//cpu:x86_64",
     ],
+    # The libc flag defaults to the host's; pin it so the PBS linux-gnu
+    # toolchain matches regardless of host.
+    flags = ["--//uv/private/constraints/platform:platform_libc=glibc"],
 )
 
 platform_transition_binary(
     name = "print_modules_pex_amd64_linux",
     binary = ":print_modules_pex",
     target_platform = ":amd64_linux",
+)
+
+# A scie for another platform than the build host's: science assembles it with
+# the host's scie-jump and embeds the target's.
+platform(
+    name = "arm64_macos",
+    constraint_values = [
+        "@platforms//os:macos",
+        "@platforms//cpu:aarch64",
+    ],
+)
+
+platform_transition_binary(
+    name = "print_modules_scie_arm64_macos",
+    binary = ":print_modules_scie",
+    target_platform = ":arm64_macos",
+)
+
+platform_transition_binary(
+    name = "print_modules_scie_amd64_linux",
+    binary = ":print_modules_scie",
+    target_platform = ":amd64_linux",
+)
+
+py_test(
+    name = "scie_platforms_test",
+    srcs = ["scie_platforms_test.py"],
+    data = [
+        ":print_modules_scie_amd64_linux",
+        ":print_modules_scie_arm64_macos",
+    ],
+    env = {
+        "SCIE_AMD64_LINUX": "$(rlocationpath :print_modules_scie_amd64_linux)",
+        "SCIE_ARM64_MACOS": "$(rlocationpath :print_modules_scie_arm64_macos)",
+    },
+    main = "scie_platforms_test.py",
+    deps = ["@pypi//bazel_runfiles"],
 )
 
 build_test(

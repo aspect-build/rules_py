@@ -1,6 +1,6 @@
-# `aspect_rules_py` Python Interpreters
+# `rules_py` Python Interpreters
 
-`aspect_rules_py` provides its own Python interpreter provisioning, backed by
+`rules_py` provides its own Python interpreter provisioning, backed by
 [python-build-standalone](https://github.com/astral-sh/python-build-standalone)
 (PBS). This replaces the need to use `rules_python`'s `python.toolchain()` for
 interpreter management.
@@ -14,8 +14,10 @@ are discovered automatically from PBS release artifacts and cached in your
 it — no repinning, no manifest regeneration.
 
 **No editorial decisions.** We don't decide which Python versions you can use.
-Any version published in a PBS release is available. Need Python 3.8? Add an
-older release date that includes it.
+Any version published in a PBS release is available. Need a version that newer
+releases dropped? Add an older release date that includes it. Note that the
+rules themselves require Python 3.10 or newer at runtime (see
+[Requirements](../README.md#requirements)).
 
 **Windows and cross-platform support.** 9 platforms are registered out of the
 box, including Windows (x86_64, aarch64, i686), Linux (glibc and musl), and
@@ -31,9 +33,9 @@ by [PEP 803](https://peps.python.org/pep-0803/) is not yet modeled.
 
 ```starlark
 # MODULE.bazel
-bazel_dep(name = "aspect_rules_py", version = "1.6.7")  # Or later
+bazel_dep(name = "rules_py", version = "<version>")  # See https://github.com/aspect-build/rules_py/releases
 
-interpreters = use_extension("@aspect_rules_py//py:extensions.bzl", "python_interpreters")
+interpreters = use_extension("@rules_py//py:extensions.bzl", "python_interpreters")
 interpreters.toolchain(
     python_version = "3.12",
 )
@@ -45,11 +47,11 @@ register_toolchains("@python_interpreters//:all")
 Select the build-wide Python version in `.bazelrc`:
 
 ```text
-common --@aspect_rules_py//py:python_version=3.12
+common --@rules_py//py:python_version=3.12
 ```
 
 That's all you need. The extension uses a set of default PBS release dates that
-cover Python 3.8 through 3.15. The newest available build for each requested
+cover Python 3.10 through 3.15. The newest available build for each requested
 version is selected automatically.
 
 ## Configuring releases
@@ -59,13 +61,13 @@ full range of available Python versions. Use `configure()` to pin to specific
 releases or to include versions that have been dropped from newer releases:
 
 ```starlark
-interpreters = use_extension("@aspect_rules_py//py:extensions.bzl", "python_interpreters")
+interpreters = use_extension("@rules_py//py:extensions.bzl", "python_interpreters")
 interpreters.configure(
     releases = ["20260303", "20241002"],
 )
 
 interpreters.toolchain(python_version = "3.12")
-interpreters.toolchain(python_version = "3.8")  # Resolved from 20241002
+interpreters.toolchain(python_version = "3.10")  # Resolved from 20241002 once newer releases drop it
 
 use_repo(interpreters, "python_interpreters")
 register_toolchains("@python_interpreters//:all")
@@ -127,13 +129,13 @@ There are two layers of version control, from broadest to most specific.
 
 ### 1. A build-wide version (.bazelrc)
 
-Set `--@aspect_rules_py//py:python_version` in `.bazelrc` to lock the
+Set `--@rules_py//py:python_version` in `.bazelrc` to lock the
 entire build to a specific version and keep the selection explicit in version
 control:
 
 ```
 # .bazelrc
-common --@aspect_rules_py//py:python_version=3.12
+common --@rules_py//py:python_version=3.12
 ```
 
 This flag can also be overridden on the command line for one-off testing against
@@ -141,7 +143,7 @@ a different version:
 
 ```sh
 # Quick smoke-test on 3.11 without editing any files
-bazel test //... --@aspect_rules_py//py:python_version=3.11
+bazel test //... --@rules_py//py:python_version=3.11
 ```
 
 ### 2. Per-target overrides (python_version attribute)
@@ -151,7 +153,7 @@ can pin to a specific version using the `python_version` attribute. This takes
 precedence over the flag:
 
 ```starlark
-load("@aspect_rules_py//py:defs.bzl", "py_binary")
+load("@rules_py//py:defs.bzl", "py_binary")
 
 py_binary(
     name = "app",
@@ -177,7 +179,7 @@ versions:
 
 | Mechanism                               | Scope                  | Set by                     |
 | --------------------------------------- | ---------------------- | -------------------------- |
-| `--@aspect_rules_py//py:python_version` | Whole build            | `.bazelrc` or command line |
+| `--@rules_py//py:python_version` | Whole build            | `.bazelrc` or command line |
 | `python_version` attribute              | Single target          | `BUILD.bazel`              |
 
 The target attribute takes precedence over the build-wide flag.
@@ -192,12 +194,38 @@ free-threaded mode with the build setting:
 
 ```shell
 bazel build \
-    --@aspect_rules_py//py/private/interpreter:freethreaded=true \
+    --@rules_py//py/private/interpreter:freethreaded=true \
     //...
 ```
 
 `interpreters.toolchain()` chooses Python versions; the build setting above
 selects runtime mode.
+
+Python terminals can override this setting with `freethreaded = True` or
+`freethreaded = False`, alongside `python_version`. The default (`None`)
+inherits the caller's mode. For example:
+
+```starlark
+py_binary(
+    name = "free_threaded_app",
+    srcs = ["app.py"],
+    python_version = "3.13",
+    freethreaded = True,
+)
+```
+
+The transition keeps Aspect's interpreter setting and rules_python's
+`py_freethreaded` native-extension setting synchronized. When inheriting a
+mode, either flag set to free-threaded selects it, mirroring how
+`python_version` falls back to rules_python's version flag. Runtime `data`
+edges restore the original caller's mode, including across nested terminal
+overrides; Python-dependent native extensions belong in `deps`.
+
+Free-threaded mode requires Python 3.13 or newer. Free-threaded interpreters
+cannot load standard (GIL) native extensions, so wheel selection demands the
+`t` ABI (e.g. `cp313t`) — including for the build requirements of sdists,
+whose PEP 517 backends run under the target interpreter. Each native package
+in the closure needs a free-threaded wheel or an sdist in the lock.
 
 ## Build configuration
 
@@ -271,15 +299,22 @@ This interpreter provisioning is designed to coexist with `rules_python`:
 
 - The standard `@bazel_tools//tools/python:toolchain_type` is used for toolchain
   registration, so these interpreters work with all existing Python rules.
-- The `@rules_python//python/config_settings:python_version` flag is kept in
-  sync with our own version flag via build transitions.
+- The `@rules_python//python/config_settings:python_version` flag follows our
+  own version flag via build transitions. A terminal without a `python_version`
+  override leaves our flag as inherited, so when only rules_python's flag is
+  set (or neither) its subtree stays in the caller's configuration. Setting
+  only our flag still moves the subtree, because rules_python's flag is
+  rewritten to match; set both flags to the same value in `.bazelrc` to avoid
+  that.
+- The `@rules_python//python/config_settings:py_freethreaded` flag is likewise
+  synchronized with Aspect's free-threading setting inside Python terminals.
 - File-based runtimes registered with `rules_python`'s `py_runtime` /
   `py_runtime_pair` remain usable by rules_py rules, which read the runtime
   fields structurally. System interpreters (a `py_runtime` with
   `interpreter_path` rather than an in-build `interpreter` file) are not
   supported; rules_py requires a registered, in-build interpreter.
 - Build actions that run an interpreter (wheel installation, site-packages
-  merging) resolve `@aspect_rules_py//py/private/toolchain:exec_tools_toolchain_type`,
+  merging) resolve `@rules_py//py/private/toolchain:exec_tools_toolchain_type`,
   registered by `interpreters.toolchain()`. The exec interpreter follows the
   Python version flags when the hub provisions that version; otherwise it
   falls back to the hub's highest provisioned version — including the hub
@@ -290,7 +325,7 @@ This interpreter provisioning is designed to coexist with `rules_python`:
 
 Note that runtimes provisioned by `interpreters.toolchain()` carry
 `rules_python`'s public `PyRuntimeInfo` (re-exported from
-`@aspect_rules_py//py:defs.bzl`), so `rules_python`-defined executables and
+`@rules_py//py:defs.bzl`), so `rules_python`-defined executables and
 their downstream consumers (`py_zipapp_binary`, `py_interpreter`) analyze and
 run on them. No coverage tool is bundled, so `rules_python`-rule coverage on
 these runtimes is unavailable.

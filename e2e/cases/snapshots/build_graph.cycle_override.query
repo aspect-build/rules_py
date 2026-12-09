@@ -1,0 +1,5 @@
+//uv-build-graph:override_install
+@@rules_py++uv+project__build_graph_a//private/build_deps:bar
+@@rules_py++uv+project__build_graph_a//private/build_deps:foo
+@@rules_py++uv+project__build_graph_a//private/build_deps/sccs:cycle__bar__foo__entry_0
+@@rules_py++uv+project__build_graph_a//private/build_deps/sccs:cycle__bar__foo__entry_1

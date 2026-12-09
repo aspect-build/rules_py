@@ -15,10 +15,10 @@ import sys
 import tarfile
 import tempfile
 
-import runfiles
+from bazel_tools.tools.python.runfiles import runfiles
 
-_MARKER = "__ASPECT_RULES_PY_EXECROOT__"
-_HELPER = "_main/uv/private/pep517_whl/build_helper.py"
+_MARKER = "__RULES_PY_EXECROOT__"
+_HELPER = "_main/uv/private/pep517_whl/tools/build_helper.py"
 
 
 def main() -> None:
@@ -56,7 +56,7 @@ def main() -> None:
             f,
         )
 
-    outdir = os.path.join(work, "out")
+    out_whl = os.path.join(work, "out.whl")
 
     # Deterministic by construction: a minimal env built from scratch (not a
     # filtered copy of os.environ), so an ambient DIST_EXTRA_CONFIG or
@@ -71,7 +71,7 @@ def main() -> None:
             "--cc-deps-info", info,
             "--execroot-marker", _MARKER,
             sdist,
-            outdir,
+            out_whl,
         ],
         cwd=work,
         env=subprocess_env,

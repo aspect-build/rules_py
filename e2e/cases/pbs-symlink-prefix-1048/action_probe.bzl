@@ -1,6 +1,6 @@
 """Action-level PBS venv regression target."""
 
-load("@aspect_rules_py//py:defs.bzl", "py_binary")
+load("@rules_py//py:defs.bzl", "py_binary")
 
 def pbs_action_probe(name, python_version):
     """Run a PBS-backed binary from a non-runfiles action cwd."""
@@ -39,12 +39,12 @@ def pbs_action_probe(name, python_version):
         ],
     )
 
-def pbs_pyvenv_cfg_snapshot(name, venv):
+def pbs_pyvenv_cfg_snapshot(name, out, venv):
     """Copy a PBS-backed py_venv's generated pyvenv.cfg from its runfiles."""
     native.genrule(
         name = name,
         testonly = True,
-        outs = [name],
+        outs = [out],
         cmd = """
             launcher=$(execpath {venv})
             runfiles="$$launcher".runfiles

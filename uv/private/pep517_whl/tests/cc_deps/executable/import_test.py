@@ -17,28 +17,24 @@ The module is loaded from the freshly extracted wheel (asserted via __file__),
 so a stale ambient build cannot satisfy the test.
 """
 
-import glob
 import os
 import sys
 import zipfile
 
-import runfiles
+from bazel_tools.tools.python.runfiles import runfiles
 
-_WHL_DIR = "_main/uv/private/pep517_whl/tests/cc_deps/executable/whl"
+_WHL_FILE = "_main/uv/private/pep517_whl/tests/cc_deps/executable/whl.whl"
 
 
 def main() -> None:
     r = runfiles.Create()
     assert r is not None, "runfiles unavailable"
 
-    whl_dir = r.Rlocation(_WHL_DIR)
-    assert whl_dir and os.path.isdir(whl_dir), "wheel output dir missing: {}".format(whl_dir)
-
-    wheels = glob.glob(os.path.join(whl_dir, "*.whl"))
-    assert len(wheels) == 1, "expected exactly one wheel, got {}".format(wheels)
+    whl_file = r.Rlocation(_WHL_FILE)
+    assert whl_file and os.path.isfile(whl_file), "wheel output missing: {}".format(whl_file)
 
     extract_dir = os.path.join(os.environ["TEST_TMPDIR"], "wheel_extract")
-    with zipfile.ZipFile(wheels[0]) as archive:
+    with zipfile.ZipFile(whl_file) as archive:
         archive.extractall(extract_dir)
 
     sys.path.insert(0, extract_dir)

@@ -1,19 +1,19 @@
 """Snapshot rule that dumps the full venv tree structure for review diffs.
 
 Produces a deterministic text file listing every symlink (with target)
-and text file (with content) inside a ``py_venv`` target's output tree.
+and text file (with content, unless it is large) inside a ``py_venv`` target's output tree.
 Used via ``write_source_files`` so changes to the venv assembly surface
 as a reviewable diff.
 
-The venv is transitioned to a fixed platform so interpreter repo names
-and pyvenv.cfg contents are identical on every host.
+The venv is transitioned to a fixed platform (``platform``) so interpreter
+repo names and pyvenv.cfg contents are identical on every host.
 """
 
 load("//py/private/py_venv:defs.bzl", "VirtualenvInfo")
 
-def _snapshot_platform_transition_impl(_settings, _attr):
+def _snapshot_platform_transition_impl(_settings, attr):
     return {
-        "//command_line_option:platforms": "//py/private/py_venv/tests:snapshot_platform",
+        "//command_line_option:platforms": str(attr.platform),
     }
 
 _snapshot_platform_transition = transition(
@@ -27,7 +27,7 @@ def _venv_tree_impl(ctx):
     venv = ctx.attr.venv[0]
     bin_python = venv[VirtualenvInfo].bin_python
     ctx.actions.run_shell(
-        inputs = venv[DefaultInfo].default_runfiles.files,
+        inputs = venv[VirtualenvInfo].runtime_files if ctx.attr.runtime else venv[DefaultInfo].default_runfiles.files,
         outputs = [output],
         arguments = [output.path, bin_python.path],
         command = r"""
@@ -47,6 +47,8 @@ def _venv_tree_impl(ctx):
                                     echo "---"
                                     cat "$p"
                                     echo "---"
+                                elif [ -f "$p" ]; then
+                                    echo "FILE ${p#./} (large)"
                                 fi
                                 ;;
                             *)
@@ -58,6 +60,8 @@ def _venv_tree_impl(ctx):
                         echo "---"
                         cat "$p"
                         echo "---"
+                    elif [ -f "$p" ]; then
+                        echo "FILE ${p#./} (large)"
                     fi
                 done
             } > "$OUT"
@@ -73,6 +77,13 @@ venv_tree = rule(
             mandatory = True,
             cfg = _snapshot_platform_transition,
             doc = "A `py_venv` target whose venv tree to snapshot.",
+        ),
+        "platform": attr.label(
+            default = "//py/private/py_venv/tests:snapshot_platform",
+            doc = "The platform to assemble the venv for.",
+        ),
+        "runtime": attr.bool(
+            doc = "Snapshot what a consuming launcher sees (`VirtualenvInfo.runtime_files`) instead of the venv's own runfiles.",
         ),
         "_allowlist_function_transition": attr.label(
             default = "@bazel_tools//tools/allowlists/function_transition_allowlist",

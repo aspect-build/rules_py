@@ -29,10 +29,10 @@ import sys
 import tarfile
 import tempfile
 
-import runfiles
+from bazel_tools.tools.python.runfiles import runfiles
 
-_MARKER = "__ASPECT_RULES_PY_EXECROOT__"
-_HELPER = "_main/uv/private/pep517_whl/build_helper.py"
+_MARKER = "__RULES_PY_EXECROOT__"
+_HELPER = "_main/uv/private/pep517_whl/tools/build_helper.py"
 
 
 def _helper_path() -> str:
@@ -101,9 +101,10 @@ def _run(
     helper: str,
     sdist: str,
     info: str,
-    outdir: str,
+    out_whl: str,
     cwd: str,
     env: dict[str, str],
+    extra_args: list[str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [
@@ -111,8 +112,9 @@ def _run(
             helper,
             "--cc-deps-info", info,
             "--execroot-marker", _MARKER,
+            *(extra_args or []),
             sdist,
-            outdir,
+            out_whl,
         ],
         cwd=cwd,
         env=env,
@@ -290,6 +292,24 @@ def check_setuptools_floor(helper: str) -> None:
     print("ok: sub-floor setuptools rejected")
 
 
+def check_msvc_rejected(helper: str) -> None:
+    """Defensive runtime gate: --msvc + --cc-deps-info must fail fast."""
+    work = _work("g4_msvc")
+    sdist = _setuptools_sdist(work)
+    info = _info(work, link_objects=["{}/gen/libdep.a".format(_MARKER)])
+    proc = _run(
+        helper,
+        sdist,
+        info,
+        os.path.join(work, "out.whl"),
+        cwd=work,
+        env=_env(),
+        extra_args=["--msvc"],
+    )
+    _assert_gate(proc, "not supported with MSVC")
+    print("ok: --msvc rejected with cc_deps")
+
+
 def main() -> None:
     helper = _helper_path()
     check_setup_cfg_replace_merge(helper)
@@ -300,6 +320,7 @@ def main() -> None:
     check_link_flag_whitespace_guard(helper)
     check_marker_survival(helper)
     check_setuptools_floor(helper)
+    check_msvc_rejected(helper)
     print("ok: all cc_deps gate/merge cases fired")
 
 

@@ -15,17 +15,20 @@ def _py_unpacked_wheel_impl(ctx):
     unpack_directory = ctx.actions.declare_directory("{}".format(ctx.attr.name))
 
     args = ctx.actions.args()
+    args.add_all(["-S", "-E", "-s", "-B"])
     args.add(unpack_script)
     args.add_all([unpack_directory], expand_directories = False, before_each = "--into")
     args.add("--wheel", ctx.file.src)
-    args.add("--python-version-major", py_toolchain.interpreter_version_info.major)
-    args.add("--python-version-minor", py_toolchain.interpreter_version_info.minor)
+    args.add("--python-version", "{}.{}".format(
+        py_toolchain.interpreter_version_info.major,
+        py_toolchain.interpreter_version_info.minor,
+    ))
 
     ctx.actions.run(
         outputs = [unpack_directory],
         inputs = depset(
             [ctx.file.src, unpack_script, exec_runtime.interpreter],
-            transitive = [py_toolchain.files, exec_runtime.files],
+            transitive = [exec_runtime.files],
         ),
         executable = exec_runtime.interpreter,
         arguments = [args],
@@ -57,7 +60,7 @@ def _py_unpacked_wheel_impl(ctx):
     # site-packages/, used by downstream rules to compute symlink targets
     # for the top-level names declared in `top_levels`.
     site_packages_rfpath = paths.join(
-        ctx.label.workspace_name if ctx.label.workspace_name else ctx.workspace_name,
+        ctx.label.repo_name or ctx.workspace_name,
         ctx.label.package,
         unpack_directory.basename,
         "lib",
@@ -72,6 +75,7 @@ def _py_unpacked_wheel_impl(ctx):
         ),
         PyInfo(
             imports = imports,
+            transitive_pyi_files = depset(),
             transitive_sources = depset([unpack_directory]),
             virtual_dependencies = depset(),
             virtual_resolutions = depset(),
@@ -85,6 +89,7 @@ def _py_unpacked_wheel_impl(ctx):
             namespace_entries = ctx.attr.namespace_entries,
             site_packages_rfpath = site_packages_rfpath,
             console_scripts = ctx.attr.console_scripts,
+            data_files = ctx.attr.data_files,
             # See whl_install rule for the rationale.
             install_tree = unpack_directory,
         )]),
@@ -123,6 +128,22 @@ venv assembly.
 `py_binary` consumes these via `PyWheelsInfo` to generate executable
 wrappers under `<venv>/bin/<name>`. Typically populated from the wheel's
 `*.dist-info/entry_points.txt` `[console_scripts]` section.
+""",
+        default = [],
+    ),
+    "data_files": attr.string_list(
+        doc = """PEP 427 `.data/data/` prefix-relative install paths (e.g. `share/foo/bar.txt`).
+
+Venv assembly projects these into the venv prefix via `ctx.actions.symlink`.
+Typically populated by the `uv` wheel-install repo rule; hand-written
+`py_unpacked_wheel` targets may set it to expose data files shipped under
+the wheel's `<name>-<version>.data/data/` tree.
+
+Must list the wheel's prefix tree **completely**. Assembly binds a whole
+directory with a single symlink when one wheel owns everything resolved
+beneath it, so an undeclared file sitting next to a declared one is still
+reachable under `sys.prefix` — an under-declared list changes which
+collisions are reported, not what the venv exposes.
 """,
         default = [],
     ),

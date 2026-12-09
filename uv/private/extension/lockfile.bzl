@@ -2,15 +2,39 @@
 Machinery specific to interacting with a uv.lock
 """
 
+load("@bazel_lib//lib:strings.bzl", "ord")
 load("//uv/private:normalize_name.bzl", "normalize_name")
 load("//uv/private:normalize_version.bzl", "normalize_version")
 load("//uv/private:parse_whl_name.bzl", "parse_whl_name")
-load("//uv/private:sha1.bzl", "sha1")
 load("//uv/private/constraints/platform:defs.bzl", "supported_platform")
 load("//uv/private/constraints/python:defs.bzl", "supported_python")
 load("//uv/private/whl_install:repository.bzl", "compatible_python_tags")
 load(":git_utils.bzl", "parse_git_url", "try_git_to_http_archive")
 load(":marker_simplify.bzl", "simplify_extra_marker")
+
+# uv omits `version` for source-tree packages that declare
+# `dynamic = ["version"]`; their lock records are keyed by this placeholder.
+DYNAMIC_VERSION = "0.0.0+dynamic"
+
+def fnv1a_64(s):
+    """FNV-1a 64-bit hash as a 16-character hex string.
+
+    Used only to generate stable, unique-ish suffixes for repository names
+    (e.g. for lockfile distributions that lack a `hash` field). It is not
+    a security or integrity mechanism, so a fast non-cryptographic hash is
+    sufficient; do not "upgrade" this back to a cryptographic hash.
+
+    Args:
+     s: str, the input string (typically a distribution URL).
+
+    Returns:
+     the 64-bit hash as a zero-padded 16-character lowercase hex string.
+    """
+    h = 0xcbf29ce484222325
+    for c in s.elems():
+        h = ((h ^ ord(c)) * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF
+    hex_str = "%x" % h
+    return "0" * (16 - len(hex_str)) + hex_str
 
 def url_basename(url):
     """Returns the trailing file name of a distribution URL.
@@ -39,7 +63,7 @@ def _dist_identifier(dist):
     """
     if "hash" in dist:
         return dist["hash"].split(":")[1][:16]
-    return sha1(dist["url"])[:16]
+    return fnv1a_64(dist["url"])
 
 def normalize_deps(lock_id, lock_data):
     """Normalizes dependency specifications in a lockfile.
@@ -50,6 +74,8 @@ def normalize_deps(lock_id, lock_data):
         is only computed for packages that have a single version in the lockfile.
     2.  It updates all dependency statements within the lockfile to be
         version-disambiguated, using the default versions where necessary.
+
+    Package records without a `version` get `DYNAMIC_VERSION`.
 
     Args:
         lock_id: A unique identifier for the lockfile.
@@ -66,6 +92,8 @@ def normalize_deps(lock_id, lock_data):
     for spec in lock_data.get("package", []):
         # spec: RequirementSpec
         spec["name"] = normalize_name(spec["name"])
+        if "version" not in spec:
+            spec["version"] = DYNAMIC_VERSION
 
         # Collect all the versions first
         package_versions.setdefault(spec["name"], {})[spec["version"]] = 1
@@ -177,7 +205,7 @@ def collect_configurations(lock):
     # files but only a few dozen distinct triples, so parse and expand one
     # representative wheel per triple.
     tag_triples = {}
-    for wheel_name in wheel_files.keys():
+    for wheel_name in wheel_files:
         parts = wheel_name.rsplit("-", 3)
         tag_triples["-".join(parts[1:]) if len(parts) == 4 else wheel_name] = wheel_name
 
@@ -208,9 +236,9 @@ def collect_configurations(lock):
                         configuration = "{}-{}-{}".format(cfg_python_tag, platform_tag, abi_tag)
 
                         configurations[configuration] = [
-                            "@aspect_rules_py//uv/private/constraints/platform:{}".format(platform_tag),
-                            "@aspect_rules_py//uv/private/constraints/abi:{}".format(abi_tag),
-                            "@aspect_rules_py//uv/private/constraints/python:{}".format(cfg_python_tag),
+                            "@rules_py//uv/private/constraints/platform:{}".format(platform_tag),
+                            "@rules_py//uv/private/constraints/abi:{}".format(abi_tag),
+                            "@rules_py//uv/private/constraints/python:{}".format(cfg_python_tag),
                         ]
 
     return configurations
@@ -266,7 +294,7 @@ def collect_sdists(
         elif "git" in package["source"]:
             git_url = package["source"]["git"]
             git_cfg = parse_git_url(git_url)
-            sdist_repo_name = "sdist_git__{}__{}".format(package["name"], sha1(git_url)[:16])
+            sdist_repo_name = "sdist_git__{}__{}".format(package["name"], fnv1a_64(git_url))
 
             sdist_table[k] = "@{}//file".format(sdist_repo_name)
             sdist_cfg = try_git_to_http_archive(git_cfg)

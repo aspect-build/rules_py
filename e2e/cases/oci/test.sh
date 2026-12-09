@@ -45,14 +45,24 @@ if ! "$BAZEL" build --output_groups=_validation -- \
 fi
 
 echo "== remapped destinations must fail validation =="
-if "$BAZEL" build --keep_going --output_groups=_validation -- \
-    "${PKG}:_scalar_strip_collision_layers" \
-    "${PKG}:_scalar_root_collision_layers" >"$output_log" 2>&1; then
-    cat "$output_log" >&2
-    fail "expected remapped destinations to fail validation"
-fi
-expect_diagnostic "py_image_layer runfile collision at ./app.runfiles/_main/oci/py_image_layer/_scalar_strip_collision/data.txt:"
-expect_diagnostic "py_image_layer runfile collision at ./app.runfiles/_main/oci/py_image_layer/server.py:"
+expect_collision() {
+    local target="$1"
+    local destination="$2"
+    if "$BAZEL" build --output_groups=_validation -- \
+        "${PKG}:$target" >"$output_log" 2>&1; then
+        cat "$output_log" >&2
+        fail "expected ${target} to fail validation"
+    fi
+    expect_diagnostic "py_image_layer runfile collision at ${destination}:"
+}
+
+# The launcher's stripped destination shadows its same-named data directory.
+expect_collision _scalar_strip_collision_layers \
+    "./app.runfiles/_main/oci/py_image_layer/_scalar_strip_collision/data.txt"
+
+# The tier root points at a file destination the relocated launcher collides with.
+expect_collision _scalar_root_collision_layers \
+    "./app.runfiles/_main/oci/py_image_layer/server.py"
 
 echo "PASS: expanded and remapped destinations validate correctly"
 
@@ -90,7 +100,8 @@ echo "== source closures must preserve scalar and shared layouts =="
 if ! "$BAZEL" build -- \
     "${PKG}:_scalar_default_sources_listing" \
     "${PKG}:my_app_launchers_sources_listing" \
-    "${PKG}:my_app_shared_sources_listing" >"$output_log" 2>&1; then
+    "${PKG}:my_app_shared_sources_listing" \
+    "${PKG}:my_app_shared_deps_listing" >"$output_log" 2>&1; then
     cat "$output_log" >&2
     fail "expected source-layer listings to build"
 fi
@@ -110,12 +121,13 @@ listing="bazel-bin/oci/py_image_layer/_my_app_shared_sources.listing"
 for suffix in \
     /branding/__init__.py \
     /branding/palette.txt \
-    /lib/python3.11/os.py \
     /custom/bin/my_app_bin \
     /custom/bin/my_app_peer_bin \
     /oci/py_image_layer/my_app_peer_bin/config.json; do
     expect_listing_count "$listing" "$suffix" 1
 done
+expect_listing_count "$listing" "/lib/python3.11/os.py" 0
+expect_listing_count "bazel-bin/oci/py_image_layer/_my_app_shared_deps.listing" "/lib/python3.11/os.py" 1
 
 echo "PASS: scalar and shared source layouts are preserved"
 
@@ -136,3 +148,13 @@ if [[ "${USE_BAZEL_VERSION:-}" != 9* ]]; then
     fi
     echo "PASS: nested launcher prefixes share the same runfiles layout"
 fi
+
+echo "== images build unchanged under coverage =="
+# The listing test pins the layer contents, so a coverage build that
+# instrumented the wrapped binaries fails it rather than the build.
+if ! "$BAZEL" test --collect_code_coverage \
+    //oci/py_venv_image_layer:my_app_amd64_layers_test >"$output_log" 2>&1; then
+    cat "$output_log" >&2
+    fail "expected the image listing test to pass under coverage"
+fi
+echo "PASS: coverage does not alter image contents"

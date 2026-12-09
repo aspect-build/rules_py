@@ -11,7 +11,7 @@ executable cc_deps regression lives in-repo under
 //uv/private/pep517_whl/tests/cc_deps.
 """
 
-uv = use_extension("@aspect_rules_py//uv:extensions.bzl", "uv")
+uv = use_extension("@rules_py//uv:extensions.bzl", "uv")
 uv.declare_hub(hub_name = "pypi_uv_sdist_cc_deps")
 uv.project(
     default_build_dependencies = [

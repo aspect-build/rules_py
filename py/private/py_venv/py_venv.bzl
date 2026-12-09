@@ -27,8 +27,10 @@ layout details.
 
 load("@bazel_lib//lib:expand_make_vars.bzl", "expand_locations", "expand_variables")
 load("@bazel_lib//lib:paths.bzl", "BASH_RLOCATION_FUNCTION", "to_rlocation_path")
+load("//py/private:lazy_graph.bzl", "declare_lazy_node")
 load("//py/private:py_library.bzl", _py_library = "py_library_utils")
 load("//py/private:py_semantics.bzl", _py_semantics = "semantics")
+load("//py/private:pyc.bzl", "PYC_ATTRS", "PYC_OUTPUT_GROUP", "PycInfo", "compile_pyc")
 load("//py/private:transitions.bzl", "python_transition")
 load("//py/private/toolchain:types.bzl", "EXEC_TOOLS_TOOLCHAIN", "PY_TOOLCHAIN")
 load(":py_venv_exec.bzl", _py_venv_exec = "py_venv_exec")
@@ -46,9 +48,12 @@ def _interpreter_flags(ctx):
 
     return args
 
-def _assemble_shared(ctx):
-    """Resolve the py toolchain, virtual deps, imports depset — then run
-    the shared venv-assembly helper.
+def _assemble_venv_target(ctx, executable, console_scripts):
+    """Assemble a venv and its provider-facing runtime metadata.
+
+    Returns (VirtualenvInfo, venv_only): `venv_only` lists the `bin/` entries
+    kept out of `runtime_runfiles` — present for `bazel run` on the venv
+    itself, opt-in for consuming launchers.
     """
     py_toolchain = _py_semantics.resolve_toolchain(ctx)
     virtual_resolution = _py_library.resolve_virtuals(ctx)
@@ -63,12 +68,13 @@ def _assemble_shared(ctx):
         "BAZEL_TARGET_NAME": ctx.attr.name,
     }
 
-    safe_name = ctx.attr.name.replace("/", "_")
-
-    venv = assemble_venv(
+    venv_stem = ctx.attr.name.replace("/", "_")
+    wheels = _py_library.make_wheels_depset(ctx).to_list()
+    assembled = assemble_venv(
         ctx,
-        safe_name = safe_name,
+        venv_stem = venv_stem,
         py_toolchain = py_toolchain,
+        wheels = wheels,
         imports_depset = imports_depset,
         is_windows = ctx.target_platform_has_constraint(
             ctx.attr._windows_constraint[platform_common.ConstraintValueInfo],
@@ -76,48 +82,69 @@ def _assemble_shared(ctx):
         package_collisions = ctx.attr.package_collisions,
         include_system_site_packages = ctx.attr.include_system_site_packages,
         default_env = default_env,
-        venv_activate_tmpl = ctx.file._venv_activate_tmpl,
-        virtualenv_shim_py = ctx.file._virtualenv_shim,
+        venv_activate_tmpl = ctx.file._venv_activate_tmpl if executable else None,
         site_merge_script_py = ctx.file._site_merge_script,
-        console_script_tmpl = ctx.file._console_script_tmpl,
-        venv_name = ".{}".format(safe_name),
+        console_script_tmpl = ctx.file._console_script_tmpl if console_scripts else None,
+        windows_long_paths_py = ctx.file._windows_long_paths,
+        venv_name = ".{}".format(venv_stem),
     )
+    venv_only = assembled.console_scripts + ([assembled.activate] if assembled.activate != None else [])
 
-    srcs_depset = _py_library.make_srcs_depset(ctx)
+    srcs_depset = _py_library.make_srcs_depset(
+        ctx,
+        extra_depsets = virtual_resolution.srcs,
+    )
+    pyi_depset = _py_library.make_pyi_depset(
+        ctx,
+        extra_depsets = virtual_resolution.pyi_files,
+    )
+    runtime_files = depset(
+        direct = assembled.declared_outputs,
+        transitive = [
+            ctx.attr._runfiles_lib[DefaultInfo].default_runfiles.files,
+        ],
+    )
     runfiles = _py_library.make_merged_runfiles(
         ctx,
-        extra_depsets = [
-            py_toolchain.files,
-            srcs_depset,
-        ] + virtual_resolution.srcs + virtual_resolution.runfiles,
-        extra_runfiles = venv.all_files,
+        extra_depsets = [py_toolchain.files] + virtual_resolution.runfiles,
+        extra_runfiles = assembled.declared_outputs,
         extra_runfiles_depsets = [
             ctx.attr._runfiles_lib[DefaultInfo].default_runfiles,
         ],
     )
 
-    return struct(
-        py_toolchain = py_toolchain,
-        venv = venv,
-        runfiles = runfiles,
-        imports_depset = imports_depset,
-        srcs_depset = srcs_depset,
-    )
+    return VirtualenvInfo(
+        bin_python = assembled.bin_python,
+        imports = imports_depset,
+        pyi_imports = _py_library.make_pyi_imports_depset(
+            ctx,
+            extra_depsets = virtual_resolution.pyi_imports,
+        ),
+        runtime_runfiles = runfiles,
+        transitive_pyi_files = pyi_depset,
+        transitive_sources = srcs_depset,
+        runtime_files = runtime_files,
+        console_scripts = depset(venv_only),
+    ), venv_only
 
-def _common_providers(ctx, shared, executable = None):
+def _venv_providers(ctx, venv, venv_only, executable = None, include_sources = False):
     """Providers emitted by both the executable and lib variants."""
+    runfiles = venv.runtime_runfiles.merge(ctx.runfiles(files = venv_only))
+    pyc = compile_pyc(ctx, ctx.files.srcs, ctx.attr.deps + _py_library.resolve_virtuals(ctx).targets)
+    if include_sources:
+        runfiles = runfiles.merge(ctx.runfiles(transitive_files = venv.transitive_sources))
     return [
         DefaultInfo(
             files = depset([executable]) if executable != None else None,
             executable = executable,
-            runfiles = shared.runfiles,
+            runfiles = runfiles,
         ),
         # Deliberately no PyInfo: a venv is a terminal artifact, not a source of imports.
-        VirtualenvInfo(
-            bin_python = shared.venv.bin_python,
-            imports = shared.imports_depset,
-            transitive_sources = shared.srcs_depset,
-        ),
+        venv,
+        # The bytecode of the venv's first-party sources and deps; built only
+        # when requested, e.g. by a `precompile = "pycache"` consumer.
+        OutputGroupInfo(**{PYC_OUTPUT_GROUP: pyc.all}),
+        PycInfo(transitive = pyc.all, own = pyc.own, precompile = None, tag = pyc.tag, runfiles_bytecode = None),
         # `bazel coverage` finds this by walking the consumer's `venv` attr.
         coverage_common.instrumented_files_info(
             ctx,
@@ -131,7 +158,7 @@ def _py_venv_rule_impl(ctx):
     """A virtualenv target whose own executable activates the venv and
     exec's the interpreter — a `bazel run :name`-able venv."""
 
-    shared = _assemble_shared(ctx)
+    venv, venv_only = _assemble_venv_target(ctx, executable = True, console_scripts = True)
 
     ctx.actions.expand_template(
         template = ctx.file._run_tmpl,
@@ -139,7 +166,7 @@ def _py_venv_rule_impl(ctx):
         substitutions = {
             "{{BASH_RLOCATION_FN}}": BASH_RLOCATION_FUNCTION.strip(),
             "{{INTERPRETER_FLAGS}}": " ".join(_interpreter_flags(ctx)),
-            "{{ARG_VENV_PYTHON}}": to_rlocation_path(ctx, shared.venv.bin_python),
+            "{{ARG_VENV_PYTHON}}": to_rlocation_path(ctx, venv.bin_python),
             "{{DEBUG}}": str(ctx.attr.debug).lower(),
         },
         is_executable = True,
@@ -158,9 +185,9 @@ def _py_venv_rule_impl(ctx):
 
     # `VIRTUAL_ENV` as the venv root's rootpath. `venv.tmpl.sh`
     # overrides with its own absolute value when invoked directly.
-    passed_env["VIRTUAL_ENV"] = venv_root(shared.venv.bin_python)
+    passed_env["VIRTUAL_ENV"] = venv_root(venv.bin_python)
 
-    return _common_providers(ctx, shared, executable = ctx.outputs.executable) + [
+    return _venv_providers(ctx, venv, venv_only, executable = ctx.outputs.executable, include_sources = True) + [
         # Read by the sibling `expose_venv = True` py_binary/py_test;
         # the binary's own `env` wins on key conflicts (py_venv_exec.bzl).
         RunEnvironmentInfo(
@@ -183,17 +210,28 @@ Only works with the Aspect rules_py uv machinery.
     "python_version": attr.string(
         doc = """Whether to build this target and its transitive deps for a specific python version.""",
     ),
+    "freethreaded": attr.string(
+        default = "",
+        values = ["", "false", "true"],
+        doc = """Select the free-threaded interpreter and native-extension ABI.
+
+"true" enables free threading, "false" disables it, and the default empty
+string inherits the caller's mode. The py_binary/py_test/py_venv macros take
+this as True/False/None instead; a configurable value must be a select() over
+the string form. Runtime data edges restore the caller's mode.
+""",
+    ),
     "package_collisions": attr.string(
         doc = """What to do when metadata-resolved wheel contents collide.
 
 See `py_binary`'s attribute of the same name for full semantics — the two rules
 share the underlying collision detector. PEP 420 namespace top-levels merge.
-Ordinary directory-valued top-levels and regular-package spans overlay in
-the postorder wheel sequence. Other ordinary top-levels, exact namespace
-entries, and console scripts select the last distinct claimant; incompatible
-namespace prefixes retain the shallower entry. Wheels not represented in
-`PyWheelsInfo` remain on the `.pth` fallback. A duplicate dependency edge
-does not reinsert a wheel.
+Ordinary directory-valued top-levels and regular-package spans overlay in the
+postorder wheel sequence; an overlay collides only on paths the wheels ship
+differently. Other ordinary top-levels, exact namespace entries, and console
+scripts select the last distinct claimant; incompatible namespace prefixes
+retain the shallower entry. Wheels not represented in `PyWheelsInfo` remain on
+the `.pth` fallback. A duplicate dependency edge does not reinsert a wheel.
 
 * "error": Fail analysis or the physical merge action.
 * "warning" (default): Print a warning and apply the permissive behavior above.
@@ -205,6 +243,10 @@ does not reinsert a wheel.
     "include_system_site_packages": attr.bool(
         default = False,
         doc = """`pyvenv.cfg` feature flag for the `include-system-site-packages` key.""",
+    ),
+    "_console_script_tmpl": attr.label(
+        allow_single_file = True,
+        default = "//py/private/py_venv:templates/console_script.tmpl.sh",
     ),
     # Required for py_version attribute
     "_allowlist_function_transition": attr.label(
@@ -218,15 +260,6 @@ does not reinsert a wheel.
     "_freethreaded_flag": attr.label(
         default = "//py/private/interpreter:freethreaded",
     ),
-    # Shared with py_binary via the venv-assembly helper.
-    "_venv_activate_tmpl": attr.label(
-        allow_single_file = True,
-        default = "//py/private/py_venv:templates/venv_activate.tmpl.sh",
-    ),
-    "_virtualenv_shim": attr.label(
-        allow_single_file = True,
-        default = "//py/private/py_venv:templates/_virtualenv.py",
-    ),
     "_windows_constraint": attr.label(
         default = "@platforms//os:windows",
     ),
@@ -238,13 +271,14 @@ does not reinsert a wheel.
         allow_single_file = True,
         default = "//py/tools/site_merge:site_merge.py",
     ),
-    "_console_script_tmpl": attr.label(
+    "_windows_long_paths": attr.label(
         allow_single_file = True,
-        default = "//py/private/py_venv:templates/console_script.tmpl.sh",
+        default = "//py/private/py_venv:templates/windows_long_paths.py",
     ),
 })
 
 _lib_attrs.update(**_py_library.attrs)
+_lib_attrs.update(**PYC_ATTRS)
 
 # Attrs only the executable variant reads — launcher template, REPL
 # flags, env vars forwarded via RunEnvironmentInfo.
@@ -272,22 +306,29 @@ environment. Forwarded to the sibling py_binary/py_test consumer
         allow_single_file = True,
         default = "//py/private/py_venv:templates/venv.tmpl.sh",
     ),
+    "_venv_activate_tmpl": attr.label(
+        allow_single_file = True,
+        default = "//py/private/py_venv:templates/venv_activate.tmpl.sh",
+    ),
 })
+
+_venv_toolchains = [
+    PY_TOOLCHAIN,
+    # Optional: only consulted when a regular package needs a physical merge
+    # and assemble_venv needs an exec-config interpreter to run the
+    # site_merge action. Optional so venvs keep analyzing in setups
+    # that never registered rules_py's exec-tools toolchain.
+    config_common.toolchain_type(EXEC_TOOLS_TOOLCHAIN, mandatory = False),
+]
 
 _py_venv = rule(
     doc = """Build a Python virtual environment and execute its interpreter.""",
     implementation = _py_venv_rule_impl,
     attrs = _attrs,
-    toolchains = [
-        PY_TOOLCHAIN,
-        # Optional: only consulted when a regular package needs a physical merge
-        # and assemble_venv needs an exec-config interpreter to run the
-        # site_merge action. Optional so venvs keep analyzing in setups
-        # that never registered rules_py's exec-tools toolchain.
-        config_common.toolchain_type(EXEC_TOOLS_TOOLCHAIN, mandatory = False),
-    ],
+    toolchains = _venv_toolchains,
     executable = True,
     cfg = python_transition,
+    provides = [DefaultInfo, VirtualenvInfo, PycInfo],
 )
 
 def _py_venv_lib_rule_impl(ctx):
@@ -295,26 +336,30 @@ def _py_venv_lib_rule_impl(ctx):
     launcher and no RunEnvironmentInfo (Bazel rejects it on
     non-executable targets; py_venv_exec.bzl gates its read on
     `if RunEnvironmentInfo in venv`)."""
-    shared = _assemble_shared(ctx)
-    return _common_providers(ctx, shared)
+    venv, venv_only = _assemble_venv_target(ctx, executable = False, console_scripts = ctx.attr.include_console_scripts)
+    return _venv_providers(ctx, venv, venv_only)
 
 # Internal-only non-executable variant. Uses `_lib_attrs` — the
 # launcher-only attrs (`debug`, `interpreter_options`, `_run_tmpl`,
 # `env`, `env_inherit`) aren't part of its rule contract.
 _py_venv_lib = rule(
     implementation = _py_venv_lib_rule_impl,
-    attrs = _lib_attrs,
-    toolchains = [
-        PY_TOOLCHAIN,
-        # Same optional exec-tools dependency as `_py_venv`: assemble_venv
-        # needs it to run the site_merge action when a package needs a merge.
-        config_common.toolchain_type(EXEC_TOOLS_TOOLCHAIN, mandatory = False),
-    ],
+    attrs = _lib_attrs | {
+        "include_console_scripts": attr.bool(default = False),
+    },
+    toolchains = _venv_toolchains,
     cfg = python_transition,
+    provides = [DefaultInfo, VirtualenvInfo, PycInfo],
 )
 
 def _wrap_with_debug(rule):
-    def helper(**kwargs):
+    # Macro callers pass freethreaded as None/True/False; the rule attr is a
+    # string tri-state ("" inherits) whose values reject anything else.
+    def helper(freethreaded = None, **kwargs):
+        if type(freethreaded) == "bool":
+            freethreaded = "true" if freethreaded else "false"
+        if freethreaded != None:
+            kwargs["freethreaded"] = freethreaded
         kwargs["debug"] = select({
             Label(":debug_venv_setting"): True,
             "//conditions:default": False,
@@ -330,6 +375,7 @@ py_venv = _wrap_with_debug(_py_venv)
 # shared (copied into venv kwargs but kept in kwargs so they also reach
 # the launcher rule).
 _VENV_ONLY_ATTRS = [
+    "pyi_deps",
     "resolutions",
     "virtual_deps",
     "package_collisions",
@@ -368,7 +414,7 @@ def _split_kwargs_for_venv(kwargs, expose_venv):
                 venv_kwargs[name] = kwargs[name]
     return venv_kwargs
 
-def py_binary_with_venv(py_rule, name, main, srcs = [], deps = [], data = [], imports = [], tags = None, testonly = None, visibility = None, isolated = True, expose_venv = None, expose_venv_link = False, **kwargs):
+def py_binary_with_venv(py_rule, name, main, srcs = [], pyi_srcs = [], deps = [], data = [], imports = [], tags = None, testonly = None, visibility = None, isolated = True, expose_venv = None, expose_venv_link = False, freethreaded = None, **kwargs):
     """Split `py_rule(name, ...)` into a sibling py_venv target + a
     `py_rule` call routed at it via the internal `venv` rule
     attribute. Called for every `py_binary` / `py_test` macro invocation.
@@ -399,7 +445,14 @@ def py_binary_with_venv(py_rule, name, main, srcs = [], deps = [], data = [], im
         expose_venv = bool(expose_venv)
 
     venv_kwargs = _split_kwargs_for_venv(kwargs, expose_venv)
+    if not expose_venv:
+        venv_kwargs["include_console_scripts"] = kwargs.get("include_console_scripts", False)
+    if type(freethreaded) == "bool":
+        freethreaded = "true" if freethreaded else "false"
+    if freethreaded != None:
+        venv_kwargs["freethreaded"] = freethreaded
     venv_kwargs["srcs"] = srcs
+    venv_kwargs["pyi_srcs"] = pyi_srcs
     venv_kwargs["deps"] = deps
     venv_kwargs["imports"] = imports
     venv_kwargs["data"] = data
@@ -435,6 +488,10 @@ def py_binary_with_venv(py_rule, name, main, srcs = [], deps = [], data = [], im
             visibility = visibility,
         )
 
+    # `deps` may name a binary or test, so it summarizes the lazy graph of
+    # its own deps the way a library does.
+    declare_lazy_node(name, deps, visibility = visibility, testonly = testonly)
+
     py_rule(
         name = name,
         main = main,
@@ -445,6 +502,8 @@ def py_binary_with_venv(py_rule, name, main, srcs = [], deps = [], data = [], im
         # and the coverage walk can resolve the label (srcs are kept on
         # the launcher for the same reason).
         data = data,
+        # Kept on the launcher, like `srcs`, so aspects visiting it see the stubs.
+        pyi_srcs = pyi_srcs,
         tags = tags,
         testonly = testonly,
         visibility = visibility,
@@ -463,6 +522,11 @@ def py_venv_link(name, venv, link_name = None, **kwargs):
     valid for Python and IDEs. This requires directory-based runfiles; a
     manifest alone cannot expose a runfiles tree.
 
+    The linked tree is a developer environment, so `include_console_scripts`
+    defaults to `True` here, unlike on binaries: the link carries the venv's
+    console-script wrappers and its `bin/activate`. Pass
+    `include_console_scripts = False` to link the interpreter alone.
+
     Args:
         name: Runnable target name. `bazel run :<name>` materialises
             the runfiles symlink.
@@ -476,6 +540,7 @@ def py_venv_link(name, venv, link_name = None, **kwargs):
         **kwargs: Forwarded to the underlying `py_binary`.
     """
     link_script = str(Label("//py/private/py_venv:templates/link.py"))
+    kwargs.setdefault("include_console_scripts", True)
     _py_venv_exec(
         name = name,
         main = link_script,

@@ -1,7 +1,7 @@
 load("@bazel_lib//:bzl_library.bzl", "bzl_library")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_cc//cc:defs.bzl", "cc_import", "cc_library")
-load("//uv/private/pep517_whl:rule.bzl", "pep517_native_whl")
+load("//uv/private/pep517_whl:pep517_native_whl.bzl", "pep517_native_whl")
 load(
     ":test.bzl",
     "assert_allowlist_matches_golden",
@@ -11,7 +11,7 @@ load(
     "pep517_native_whl_cc_deps_test",
 )
 
-# Fails the package at load time if rule.bzl's allowed link-flag shapes or -z
+# Fails the package at load time if cc_deps.bzl's allowed link-flag shapes or -z
 # keywords drift from the golden copies in test.bzl, so an entry removed
 # upstream cannot quietly drop the acceptance coverage below.
 assert_allowlist_matches_golden()
@@ -22,7 +22,7 @@ bzl_library(
     srcs = ["test.bzl"],
     visibility = ["//uv:__subpackages__"],
     deps = [
-        "//uv/private/pep517_whl:rule",
+        "//uv/private/pep517_whl:cc_deps",
         "@bazel_skylib//lib:unittest",
         "@rules_cc//cc/common",
     ],
@@ -166,14 +166,14 @@ cc_framework_shim(
 pep517_native_whl(
     name = "cc_deps_fixture",
     testonly = True,
-    src = "//uv/private/pep517_whl:__stub_sdist",
+    src = "//uv/private/pep517_whl/tests:__stub_sdist",
     cc_deps = [
         ":cc_dep",
         ":cc_framework_dep",
         ":chain_dep",
     ],
     tags = ["manual"],
-    tool = "//uv/private/pep517_whl:__stub_tool",
+    tool = "//uv/private/pep517_whl/tests:__stub_tool",
     version = "0.0.1",
 )
 
@@ -205,10 +205,10 @@ cc_import(
 pep517_native_whl(
     name = "cc_deps_dynamic_only_fixture",
     testonly = True,
-    src = "//uv/private/pep517_whl:__stub_sdist",
+    src = "//uv/private/pep517_whl/tests:__stub_sdist",
     cc_deps = [":cc_dynamic_only_dep"],
     tags = ["manual"],
-    tool = "//uv/private/pep517_whl:__stub_tool",
+    tool = "//uv/private/pep517_whl/tests:__stub_tool",
     version = "0.0.1",
 )
 
@@ -231,10 +231,10 @@ cc_library(
 pep517_native_whl(
     name = "cc_deps_alwayslink_fixture",
     testonly = True,
-    src = "//uv/private/pep517_whl:__stub_sdist",
+    src = "//uv/private/pep517_whl/tests:__stub_sdist",
     cc_deps = [":cc_alwayslink_dep"],
     tags = ["manual"],
-    tool = "//uv/private/pep517_whl:__stub_tool",
+    tool = "//uv/private/pep517_whl/tests:__stub_tool",
     version = "0.0.1",
 )
 
@@ -268,10 +268,10 @@ cc_library(
 pep517_native_whl(
     name = "cc_deps_reject_group_fixture",
     testonly = True,
-    src = "//uv/private/pep517_whl:__stub_sdist",
+    src = "//uv/private/pep517_whl/tests:__stub_sdist",
     cc_deps = [":cc_reject_group_dep"],
     tags = ["manual"],
-    tool = "//uv/private/pep517_whl:__stub_tool",
+    tool = "//uv/private/pep517_whl/tests:__stub_tool",
     version = "0.0.1",
 )
 
@@ -293,10 +293,10 @@ cc_library(
 pep517_native_whl(
     name = "cc_deps_reject_unknown_fixture",
     testonly = True,
-    src = "//uv/private/pep517_whl:__stub_sdist",
+    src = "//uv/private/pep517_whl/tests:__stub_sdist",
     cc_deps = [":cc_reject_unknown_dep"],
     tags = ["manual"],
-    tool = "//uv/private/pep517_whl:__stub_tool",
+    tool = "//uv/private/pep517_whl/tests:__stub_tool",
     version = "0.0.1",
 )
 
@@ -320,10 +320,10 @@ cc_library(
 pep517_native_whl(
     name = "cc_deps_reject_bare_fixture",
     testonly = True,
-    src = "//uv/private/pep517_whl:__stub_sdist",
+    src = "//uv/private/pep517_whl/tests:__stub_sdist",
     cc_deps = [":cc_reject_bare_dep"],
     tags = ["manual"],
-    tool = "//uv/private/pep517_whl:__stub_tool",
+    tool = "//uv/private/pep517_whl/tests:__stub_tool",
     version = "0.0.1",
 )
 
@@ -348,10 +348,10 @@ cc_library(
 pep517_native_whl(
     name = "cc_deps_reject_smuggle_fixture",
     testonly = True,
-    src = "//uv/private/pep517_whl:__stub_sdist",
+    src = "//uv/private/pep517_whl/tests:__stub_sdist",
     cc_deps = [":cc_reject_smuggle_dep"],
     tags = ["manual"],
-    tool = "//uv/private/pep517_whl:__stub_tool",
+    tool = "//uv/private/pep517_whl/tests:__stub_tool",
     version = "0.0.1",
 )
 
@@ -380,10 +380,10 @@ cc_library(
 pep517_native_whl(
     name = "cc_deps_reject_framework_fixture",
     testonly = True,
-    src = "//uv/private/pep517_whl:__stub_sdist",
+    src = "//uv/private/pep517_whl/tests:__stub_sdist",
     cc_deps = [":cc_reject_framework_dep"],
     tags = ["manual"],
-    tool = "//uv/private/pep517_whl:__stub_tool",
+    tool = "//uv/private/pep517_whl/tests:__stub_tool",
     version = "0.0.1",
 )
 
@@ -408,10 +408,10 @@ cc_library(
 pep517_native_whl(
     name = "cc_deps_reject_z_keyword_fixture",
     testonly = True,
-    src = "//uv/private/pep517_whl:__stub_sdist",
+    src = "//uv/private/pep517_whl/tests:__stub_sdist",
     cc_deps = [":cc_reject_z_keyword_dep"],
     tags = ["manual"],
-    tool = "//uv/private/pep517_whl:__stub_tool",
+    tool = "//uv/private/pep517_whl/tests:__stub_tool",
     version = "0.0.1",
 )
 

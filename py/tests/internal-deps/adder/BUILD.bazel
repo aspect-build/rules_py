@@ -1,10 +1,13 @@
 """Cross-module first-party fixtures for OCI image-layer tests.
 
 The library covers external source dependencies; the launcher covers external
-runfiles paths. Keep both in the @aspect_rules_py module.
+runfiles paths. Keep both in the @rules_py module.
 """
 
 load("//py:defs.bzl", "py_binary", "py_library")
+
+# No `default_testonly`: e2e/cases/oci consumes these fixtures from
+# non-testonly targets in another module.
 
 py_library(
     name = "adder",
@@ -22,6 +25,5 @@ py_binary(
     visibility = ["//visibility:public"],
     deps = [
         ":adder",
-        "@rules_python//python/runfiles",
     ],
 )

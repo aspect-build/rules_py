@@ -2,7 +2,7 @@ load("@rules_cc//cc:defs.bzl", "cc_library")
 load("@tar.bzl//tar:mtree.bzl", "mtree_mutate", "mtree_spec")
 load("@tar.bzl//tar:tar.bzl", "tar_rule")
 load("//py:defs.bzl", "py_test")
-load("//uv/private/pep517_whl:rule.bzl", "pep517_native_whl")
+load("//uv/private/pep517_whl:pep517_native_whl.bzl", "pep517_native_whl")
 
 # The executable cc_deps regression lives in its own package: each successful
 # pep517_native_whl target declares a `whl` output directory, so it cannot share
@@ -92,7 +92,7 @@ pep517_native_whl(
     src = ":sdist",
     cc_deps = [":dep"],
     tags = ["manual"],
-    tool = "//uv/private/pep517_whl:__build_helper_setuptools",
+    tool = "//uv/private/pep517_whl/tests:__build_helper_setuptools",
     version = "0.0.1",
 )
 
@@ -106,14 +106,14 @@ py_test(
     # archives are linked into a shared object, so gate on Linux like the geohash
     # native-import regression.
     target_compatible_with = ["@platforms//os:linux"],
-    deps = ["@pypi//bazel_runfiles"],
+    deps = ["@bazel_tools//tools/python/runfiles"],
 )
 
 # build_helper.py prefers stdlib tomllib and only falls back to tomli below
 # Python 3.11; the tomli dep is dead on a >=3.11 toolchain and lives only for the
 # cp39 rules_py default toolchain these helper subprocesses run under.
 _HELPER_SUBPROCESS_DEPS = [
-    "@pypi//bazel_runfiles",
+    "@bazel_tools//tools/python/runfiles",
     "@pypi//tomli",
 ]
 
@@ -123,7 +123,7 @@ _HELPER_SUBPROCESS_DEPS = [
 py_test(
     name = "backend_gate_test",
     srcs = ["backend_gate_test.py"],
-    data = ["//uv/private/pep517_whl:build_helper.py"],
+    data = ["//uv/private/pep517_whl/tools:build_helper.py"],
     main = "backend_gate_test.py",
     deps = _HELPER_SUBPROCESS_DEPS,
 )
@@ -134,7 +134,7 @@ py_test(
 py_test(
     name = "gates_test",
     srcs = ["gates_test.py"],
-    data = ["//uv/private/pep517_whl:build_helper.py"],
+    data = ["//uv/private/pep517_whl/tools:build_helper.py"],
     main = "gates_test.py",
     deps = _HELPER_SUBPROCESS_DEPS,
 )

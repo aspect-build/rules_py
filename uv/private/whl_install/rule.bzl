@@ -9,10 +9,8 @@ load("//py/private/toolchain:types.bzl", "EXEC_TOOLS_TOOLCHAIN", "PY_TOOLCHAIN")
 # the built wheel; source_built_wheel consumes it below (unless overridden).
 load("//uv/private:source_built_wheel.bzl", "SourceBuiltWheelInfo")
 
-# exclude_glob: whl_dist extraction is exclude-agnostic, so when a package
-# declares exclusions the selected wheel's retained RECORD paths are filtered
-# and the layout is RE-DERIVED here at analysis time (matching pre-derivation
-# semantics — an excluded initializer reclassifies namespace/regular).
+# Wheels shared by consumers with different exclusions require analysis-time
+# layout derivation; all other layouts are derived by the wheel repository.
 load(":metadata.bzl", "derive_layout", "parse_exclude_glob", "record_path_excluded")
 
 PyWheelMetadataInfo = provider(
@@ -38,7 +36,8 @@ PyWheelMetadataInfo = provider(
         "regular_roots": "Minimal `__init__.py`-carrying directories under the namespace top-levels.",
         "native_roots": "Collision roots containing native-library RECORD entries.",
         "console_scripts": "`[console_scripts]` entry points encoded as name=module:object.",
-        "record_paths": "Retained site-packages RECORD paths, for re-deriving the layout after exclude_glob. Empty unless a consuming package declares exclusions.",
+        "record_paths": "Unfiltered site-packages RECORD paths. Empty unless consumers of this wheel declare different exclude_glob values.",
+        "data_files": "PEP 427 `.data/data/` prefix-relative install paths (e.g. `share/...`), projected into the venv prefix.",
     },
 )
 
@@ -55,6 +54,7 @@ def _whl_dist_impl(ctx):
             native_roots = tuple(ctx.attr.native_roots),
             console_scripts = tuple(ctx.attr.console_scripts),
             record_paths = tuple(ctx.attr.record_paths),
+            data_files = tuple(ctx.attr.data_files),
         ),
     ]
 
@@ -82,6 +82,7 @@ being fetched.
         "native_roots": attr.string_list(),
         "console_scripts": attr.string_list(),
         "record_paths": attr.string_list(),
+        "data_files": attr.string_list(),
     },
     provides = [PyWheelMetadataInfo],
 )
@@ -100,6 +101,11 @@ def _source_built_wheel_impl(ctx):
         # (unknown → .pth-based resolution); only console scripts are known —
         # either declared (override) or detected by the pep517 builder and
         # forwarded here via SourceBuiltWheelInfo.
+        #
+        # `data_files` has no such recovery: entry points are readable from the
+        # sdist metadata, prefix data paths are not, and `sys.prefix` has no
+        # `.pth` analogue. Source-built data files stay in the install tree and
+        # are never projected into the prefix.
         PyWheelMetadataInfo(
             top_levels = (),
             top_level_dirs = (),
@@ -110,6 +116,7 @@ def _source_built_wheel_impl(ctx):
             native_roots = (),
             console_scripts = tuple(console_scripts),
             record_paths = (),
+            data_files = (),
         ),
     ]
 
@@ -118,7 +125,7 @@ source_built_wheel = rule(
     doc = "Mark a wheel target as source-built and attach declared metadata.",
     attrs = {
         "src": attr.label(
-            allow_single_file = True,
+            allow_single_file = [".whl"],
             mandatory = True,
         ),
         "console_scripts": attr.string_list(),
@@ -166,63 +173,56 @@ def _whl_install(ctx):
     # reclassifies a package regular→namespace, and removing the last file under
     # a top-level drops it, so venv assembly never projects a dangling symlink
     # or mis-merges. console_scripts live under bin/, so exclusions never touch
-    # them. record_paths is carried only for wheels of excluding packages; a
-    # source-built wheel has none, and its layout is already empty.
+    # them. record_paths is carried only when this wheel's consumers disagree on
+    # exclusions; otherwise whl_dist already derived the filtered layout.
+    layout = meta
     if ctx.attr.exclude_glob and meta.record_paths:
         patterns = [parse_exclude_glob(pattern) for pattern in ctx.attr.exclude_glob]
-        retained = [
-            path.split("/")
-            for path in meta.record_paths
-            if not record_path_excluded(path.split("/"), patterns)
-        ]
+        retained = []
+        for path in meta.record_paths:
+            segments = path.split("/")
+            if not record_path_excluded(segments, patterns):
+                retained.append(segments)
         layout = derive_layout(retained)
-        top_levels = layout.top_levels
-        top_level_dirs = layout.top_level_dirs
-        namespace_top_levels = layout.namespace_top_levels
-        namespace_entries = layout.namespace_entries
-        namespace_dirs = layout.namespace_dirs
-        regular_roots = layout.regular_roots
-        native_roots = layout.native_roots
-    else:
-        top_levels = meta.top_levels
-        top_level_dirs = meta.top_level_dirs
-        namespace_top_levels = meta.namespace_top_levels
-        namespace_entries = meta.namespace_entries
-        namespace_dirs = meta.namespace_dirs
-        regular_roots = meta.regular_roots
-        native_roots = meta.native_roots
-    console_scripts = meta.console_scripts
+
+    # Prefix data files (`.data/data/`) are unaffected by exclude_glob (it only
+    # removes site-packages files).
+    data_files = meta.data_files
 
     arguments = ctx.actions.args()
+    arguments.add_all(["-S", "-E", "-s", "-B"])
     arguments.add(unpack_script)
     arguments.add_all([install_dir], expand_directories = False, before_each = "--into")
-    arguments.add_all([archive], expand_directories = False, before_each = "--wheel")
-    arguments.add("--python-version-major", py_toolchain.interpreter_version_info.major)
-    arguments.add("--python-version-minor", py_toolchain.interpreter_version_info.minor)
+    arguments.add("--wheel", archive)
+    arguments.add("--python-version", "{}.{}".format(
+        py_toolchain.interpreter_version_info.major,
+        py_toolchain.interpreter_version_info.minor,
+    ))
 
     transitive_inputs = [
         depset([archive, unpack_script, exec_runtime.interpreter]),
         exec_runtime.files,
     ]
     if ctx.attr.exclude_glob:
-        arguments.add_all(ctx.attr.exclude_glob, format_each = "--exclude-glob=%s")
+        arguments.add_all(ctx.attr.exclude_glob, before_each = "--exclude-glob")
         transitive_inputs.append(depset([ctx.file._exclude_glob_script]))
 
     # Patch application (happens before pyc compilation).
-    patch_files = [f for t in ctx.attr.patches for f in t[DefaultInfo].files.to_list()]
+    patch_files = [target[DefaultInfo].files for target in ctx.attr.patches]
     if patch_files:
         arguments.add("--patch-strip", str(ctx.attr.patch_strip))
-        arguments.add_all(patch_files, before_each = "--patch")
-        preserve_paths = {path: None for path in top_levels}
-        for path in namespace_entries + namespace_dirs + regular_roots:
+        for files in patch_files:
+            arguments.add_all(files, before_each = "--patch")
+        preserve_paths = set(layout.top_levels)
+        for path in layout.namespace_entries + layout.namespace_dirs + layout.regular_roots:
             root = path.split("/")[0]
             if not root.endswith(".dist-info") and not root.endswith(".egg-info"):
-                preserve_paths[path] = None
+                preserve_paths.add(path)
         arguments.add_all(
             sorted(preserve_paths),
             before_each = "--preserve-path",
         )
-        transitive_inputs.append(depset(patch_files))
+        transitive_inputs.extend(patch_files)
 
     # Optional .pyc pre-compilation (runs after patching).
     # Use the exec-configured interpreter from the exec-tools toolchain so cross-arch
@@ -236,9 +236,8 @@ def _whl_install(ctx):
         py_toolchain.interpreter_version_info,
     )
     if ctx.attr.compile_pyc and exec_matches_target:
-        arguments.add("--compile-pyc")
+        arguments.add("--compile-pyc", exec_runtime.interpreter)
         arguments.add("--pyc-invalidation-mode", ctx.attr.pyc_invalidation_mode)
-        arguments.add("--python", exec_runtime.interpreter)
 
     ctx.actions.run(
         mnemonic = "WhlInstall",
@@ -287,6 +286,7 @@ def _whl_install(ctx):
             transitive_sources = depset([
                 install_dir,
             ]),
+            transitive_pyi_files = depset(),
             imports = depset([site_packages_rfpath]),
             virtual_dependencies = depset(),
             virtual_resolutions = depset(),
@@ -300,15 +300,18 @@ def _whl_install(ctx):
         # venv assembly's per-top-level symlinks reference each wheel by
         # its natural runfiles path rather than through this File.
         wheels = depset(direct = [make_wheel_record(
-            top_levels = top_levels,
-            top_level_dirs = top_level_dirs,
-            namespace_top_levels = namespace_top_levels,
-            namespace_entries = namespace_entries,
-            namespace_dirs = namespace_dirs,
-            regular_roots = regular_roots,
-            native_roots = native_roots,
+            top_levels = layout.top_levels,
+            top_level_dirs = layout.top_level_dirs,
+            namespace_top_levels = layout.namespace_top_levels,
+            namespace_entries = layout.namespace_entries,
+            namespace_dirs = layout.namespace_dirs,
+            regular_roots = layout.regular_roots,
+            native_roots = layout.native_roots,
             site_packages_rfpath = site_packages_rfpath,
-            console_scripts = console_scripts,
+            console_scripts = meta.console_scripts,
+            # unpack.py's data-file manifest guard (above) fails the build if a
+            # patch alters the data set, so this list always matches the tree.
+            data_files = data_files,
             install_tree = install_dir,
         )]),
     ))
@@ -318,7 +321,7 @@ def _whl_install(ctx):
 whl_install = rule(
     implementation = _whl_install,
     doc = """
-Private implementation detail of aspect_rules_py//uv.
+Private implementation detail of rules_py//uv.
 
 Installing wheels as a Bazel build action, rather than a repo step.
 
@@ -337,16 +340,16 @@ lighter weight since the toolchain's files aren't inputs.
             allow_single_file = True,
         ),
         "src": attr.label(
-            allow_single_file = True,
+            allow_single_file = [".whl"],
             doc = "The wheel to install. Must provide PyWheelMetadataInfo (a `whl_dist` or `source_built_wheel` target); its metadata drives the installed layout.",
         ),
         "patches": attr.label_list(
             default = [],
             allow_files = [".patch", ".diff"],
-            doc = "Patch files to apply after installation, in order.",
+            doc = "Patch files to apply after installation, in order. Paths are site-packages-relative.",
         ),
         "patch_strip": attr.int(
-            default = 0,
+            default = 1,
             doc = "Strip count for patches (-p flag).",
         ),
         "exclude_glob": attr.string_list(
@@ -358,9 +361,9 @@ lighter weight since the toolchain's files aren't inputs.
             doc = "Pre-compile .pyc bytecode after unpacking and patching.",
         ),
         "pyc_invalidation_mode": attr.string(
-            default = "checked-hash",
+            default = "unchecked-hash",
             values = ["checked-hash", "unchecked-hash", "timestamp"],
-            doc = "PEP 552 invalidation mode for pre-compiled .pyc files.",
+            doc = "PEP 552 invalidation mode for .pyc files compiled by whl_install.",
         ),
     },
     toolchains = [

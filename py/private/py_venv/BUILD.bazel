@@ -4,11 +4,11 @@ load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
 package(default_visibility = ["//py:__subpackages__"])
 
 exports_files([
-    "templates/_virtualenv.py",
     "templates/console_script.tmpl.sh",
     "templates/link.py",
     "templates/venv.tmpl.sh",
     "templates/venv_activate.tmpl.sh",
+    "templates/windows_long_paths.py",
 ])
 
 bool_flag(
@@ -47,7 +47,6 @@ bzl_library(
     deps = [
         ":toolchains_resolver",
         ":virtuals_resolvers",
-        "//py/private:py_library",
     ],
 )
 
@@ -65,6 +64,7 @@ bzl_library(
         "//py/private:py_info",
         "//py/private:py_library",
         "//py/private:py_semantics",
+        "//py/private:pyc",
         "//py/private:transitions",
         "@bazel_lib//lib:expand_make_vars",
         "@bazel_lib//lib:paths",
@@ -79,8 +79,10 @@ bzl_library(
         ":py_venv_exec",
         ":types",
         ":venv",
+        "//py/private:lazy_graph",
         "//py/private:py_library",
         "//py/private:py_semantics",
+        "//py/private:pyc",
         "//py/private:transitions",
         "//py/private/toolchain:types",
         "@bazel_lib//lib:expand_make_vars",

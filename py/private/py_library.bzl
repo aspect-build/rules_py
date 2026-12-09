@@ -4,13 +4,23 @@ Supports "virtual" dependencies with a `virtual_deps` attribute, which lists pac
 without binding them to a particular version of that package.
 """
 
-load("@bazel_skylib//lib:new_sets.bzl", "sets")
+load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load("//py/private:providers.bzl", "PyWheelsInfo")
 load("//py/private:pth.bzl", "make_imports_depset")
 load("//py/private:py_info.bzl", "PyInfo")
-load("//py/private:py_info_interop.bzl", "RulesPythonPyInfo", "get_py_info", "has_py_info")
+load("//py/private:py_info_interop.bzl", "RulesPythonPyInfo", "get_py_info", "get_pyi_imports", "get_transitive_pyi_files", "get_transitive_sources", "has_py_info")
+load("//py/private:pyc.bzl", "PYC_ATTRS", "PYC_OUTPUT_GROUP", "PYC_TOOLCHAINS", "PycInfo", "compile_pyc")
 load("//py/private:transitions.bzl", "reset_python_flags_transition")
+
+def _is_type_stub(file):
+    return file.extension == "pyi"
+
+def _type_stubs(files):
+    return [file for file in files if _is_type_stub(file)]
+
+def _runtime_sources(files):
+    return [file for file in files if not _is_type_stub(file)]
 
 def _make_instrumented_files_info(ctx):
     return coverage_common.instrumented_files_info(
@@ -20,18 +30,53 @@ def _make_instrumented_files_info(ctx):
         extensions = ["py"],
     )
 
-def _make_srcs_depset(ctx):
+def _make_srcs_depset(ctx, extra_depsets = []):
     # `deps` may carry rules_py's PyInfo or native @rules_python's; both expose
     # `transitive_sources`. See py_info_interop.bzl.
     return depset(
         order = "postorder",
-        direct = ctx.files.srcs,
+        direct = _runtime_sources(ctx.files.srcs),
         transitive = [
-            get_py_info(target).transitive_sources
+            get_transitive_sources(target)
             for target in ctx.attr.deps
             if has_py_info(target)
-        ],
+        ] + extra_depsets,
     )
+
+def _direct_type_stubs(ctx):
+    # Stubs may sit in `srcs` beside their modules or in `pyi_srcs`, which
+    # mirrors rules_python's attribute. Rules that reuse these helpers without
+    # declaring `pyi_srcs` simply contribute none.
+    return _type_stubs(ctx.files.srcs) + getattr(ctx.files, "pyi_srcs", [])
+
+def _make_pyi_depset(ctx, extra_depsets = []):
+    # Stubs are partitioned out of `transitive_sources` to match rules_python's
+    # PyInfo shape, where `.pyi` files never count as runtime sources.
+    # `pyi_deps` contribute their whole closure here and nowhere else, so a
+    # type checker sees them while runfiles, imports and wheels do not.
+    pyi_deps = getattr(ctx.attr, "pyi_deps", [])
+    return depset(
+        order = "postorder",
+        direct = _direct_type_stubs(ctx),
+        transitive = [
+            get_transitive_pyi_files(target)
+            for target in ctx.attr.deps
+        ] + [
+            depset(transitive = [get_transitive_sources(target), get_transitive_pyi_files(target)])
+            for target in pyi_deps
+        ] + extra_depsets,
+    )
+
+def _make_pyi_imports_depset(ctx, extra_depsets = []):
+    """Import roots only type checkers need; never written to a `.pth`."""
+    pyi_deps = getattr(ctx.attr, "pyi_deps", [])
+    return depset(transitive = extra_depsets + [
+        get_pyi_imports(target)
+        for target in getattr(ctx.attr, "deps", [])
+    ] + [
+        depset(transitive = [get_py_info(target).imports, get_pyi_imports(target)])
+        for target in pyi_deps
+    ])
 
 def _make_virtual_depset(ctx):
     return depset(
@@ -45,21 +90,16 @@ def _make_virtual_depset(ctx):
     )
 
 def _make_resolved_virtual_depset(target):
-    transitive = [target[DefaultInfo].files]
-    info = get_py_info(target)
-    if info:
-        transitive.append(info.transitive_sources)
-
-    return depset(
-        order = "postorder",
-        transitive = transitive,
-    )
+    # Default outputs stand in for sources only when the target has no PyInfo.
+    if has_py_info(target):
+        return get_transitive_sources(target)
+    return target[DefaultInfo].files
 
 def _make_virtual_resolutions_depset(ctx):
     return depset(
         order = "postorder",
         direct = [
-            struct(virtual = v, target = k)
+            struct(virtual = k, target = v)
             for k, v in ctx.attr.resolutions.items()
         ],
         transitive = [
@@ -76,6 +116,8 @@ def _resolve_virtuals(ctx):
     # Check for duplicate virtual dependency names. Those that map to the same resolution target would have been merged by the depset for us.
     seen = {}
     v_srcs = []
+    v_pyi_files = []
+    v_pyi_imports = []
     v_runfiles = []
     v_imports = []
 
@@ -84,32 +126,49 @@ def _resolve_virtuals(ctx):
             conflicts_with = resolutions[seen[resolution.virtual]].target
             fail("Conflict in virtual dependency resolutions while resolving '{}'. Dependency is resolved by {} and {}".format(resolution.virtual, str(resolution.target), str(conflicts_with)))
 
-        seen.update([[resolution.virtual, i]])
+        seen[resolution.virtual] = i
 
         v_srcs.append(_make_resolved_virtual_depset(resolution.target))
+        v_pyi_files.append(get_transitive_pyi_files(resolution.target))
+        v_pyi_imports.append(get_pyi_imports(resolution.target))
         v_runfiles.append(resolution.target[DefaultInfo].default_runfiles.files)
 
         info = get_py_info(resolution.target)
         if info:
             v_imports.append(info.imports)
 
-    missing = sets.to_list(sets.difference(sets.make(virtual), sets.make(seen.keys())))
+    missing = [v for v in virtual if v not in seen]
     if len(missing) > 0:
         fail("The following dependencies were marked as virtual, but no concrete label providing them was given: {}".format(", ".join(missing)))
 
     return struct(
+        targets = [resolution.target for resolution in resolutions],
         srcs = v_srcs,
+        pyi_files = v_pyi_files,
+        pyi_imports = v_pyi_imports,
         runfiles = v_runfiles,
         imports = v_imports,
     )
 
 def _make_imports_depset(ctx, extra_imports_depsets = []):
+    deps = getattr(ctx.attr, "deps", [])
     return make_imports_depset(
-        deps = getattr(ctx.attr, "deps", []),
+        deps = deps,
         imports = getattr(ctx.attr, "imports", []),
         workspace_name = ctx.workspace_name,
         label = ctx.label,
         extra_imports_depsets = extra_imports_depsets,
+        # A library with neither sources nor data puts nothing at its
+        # repository's root, and Python 3.15 reports every `.pth` path that does
+        # not exist. Data can hold an importable file, such as a prebuilt
+        # extension module, and a dep without rules_py's PyInfo (such as a
+        # @rules_python target or a cc_library) does not add its repo root to
+        # `imports`, so a wrapper over it must keep it.
+        include_repo_root = bool(
+            getattr(ctx.attr, "srcs", []) or
+            getattr(ctx.attr, "data", []) or
+            any([PyInfo not in target for target in deps]),
+        ),
     )
 
 def _make_wheels_depset(ctx):
@@ -129,7 +188,7 @@ def _make_wheels_depset(ctx):
         for target in getattr(ctx.attr, "deps", [])
         if PyWheelsInfo in target
     ]
-    for target in getattr(ctx.attr, "resolutions", {}).keys():
+    for target in getattr(ctx.attr, "resolutions", {}).values():
         if PyWheelsInfo in target:
             transitive.append(target[PyWheelsInfo].wheels)
     return depset(order = "postorder", transitive = transitive)
@@ -152,21 +211,25 @@ def _make_merged_runfiles(ctx, extra_depsets = [], extra_runfiles = [], extra_ru
 
 def _py_library_impl(ctx):
     transitive_srcs = _make_srcs_depset(ctx)
+    transitive_pyi_files = _make_pyi_depset(ctx)
     imports = _make_imports_depset(ctx)
+    pyi_imports = _make_pyi_imports_depset(ctx)
     virtuals = _make_virtual_depset(ctx)
     resolutions = _make_virtual_resolutions_depset(ctx)
-    runfiles = _make_merged_runfiles(ctx, extra_runfiles = ctx.files.srcs)
+    runfiles = _make_merged_runfiles(ctx)
     instrumented_files_info = _make_instrumented_files_info(ctx)
     wheels = _make_wheels_depset(ctx)
 
-    return [
+    providers = [
         DefaultInfo(
-            files = depset(direct = ctx.files.srcs),
+            files = depset(direct = ctx.files.srcs + ctx.files.pyi_srcs),
             default_runfiles = runfiles,
         ),
         PyInfo(
             imports = imports,
+            pyi_imports = pyi_imports,
             transitive_sources = transitive_srcs,
+            transitive_pyi_files = transitive_pyi_files,
             virtual_dependencies = virtuals,
             virtual_resolutions = resolutions,
         ),
@@ -176,9 +239,41 @@ def _py_library_impl(ctx):
         instrumented_files_info,
     ]
 
+    pyc = compile_pyc(ctx, ctx.files.srcs, ctx.attr.deps)
+    providers.append(OutputGroupInfo(**{PYC_OUTPUT_GROUP: pyc.all}))
+    providers.append(PycInfo(transitive = pyc.all, own = pyc.own, precompile = None, tag = pyc.tag, runfiles_bytecode = None))
+
+    if getattr(ctx.attr, "_emit_rules_python_providers", None) and ctx.attr._emit_rules_python_providers[BuildSettingInfo].value:
+        # Compatibility shim for trees mid-migration: keeps not-yet-converted
+        # @rules_python py_* targets able to depend on this library.
+        # Only the fields rules_py models are populated; virtual deps are
+        # unrepresentable, so a @rules_python consumer never sees them.
+        # `pyi_deps` import roots are merged in as rules_python does, so a
+        # type-check aspect reading this provider resolves them.
+        providers.append(RulesPythonPyInfo(
+            imports = depset(transitive = [imports, pyi_imports]),
+            transitive_sources = transitive_srcs,
+            direct_pyi_files = depset(_direct_type_stubs(ctx)),
+            transitive_pyi_files = transitive_pyi_files,
+        ))
+
+    return providers
+
 _attrs = dict({
     "srcs": attr.label_list(
-        doc = "Python source files.",
+        doc = """Python source files.
+
+        `.pyi` type stubs listed here are carried as `PyInfo.transitive_pyi_files`
+        rather than as runtime sources.""",
+        allow_files = True,
+    ),
+    "pyi_srcs": attr.label_list(
+        doc = """Type definition files, typically `.pyi` stubs, for this target's modules.
+
+        Like stubs listed in `srcs`, they are carried as `PyInfo.transitive_pyi_files`
+        and never enter runfiles. Use this attribute when the runtime module comes from
+        another rule, such as a native extension or generated code, or when a target
+        ships only stubs. Matches rules_python's attribute of the same name.""",
         allow_files = True,
     ),
     "deps": attr.label_list(
@@ -187,8 +282,19 @@ _attrs = dict({
         # public surface that supports rules_python interop: a dep may carry
         # rules_py's PyInfo, or native @rules_python's PyInfo (e.g. a
         # py_proto_library). Reads go through py_info_interop.bzl's accessors;
-        # rules_py never emits RulesPythonPyInfo.
+        # rules_py emits @rules_python providers only under the
+        # migration-only //py:emit_rules_python_providers flag.
         providers = [[PyInfo], [RulesPythonPyInfo], [CcInfo]],
+    ),
+    "pyi_deps": attr.label_list(
+        doc = """Dependencies needed only for type checking.
+
+        These satisfy imports guarded by `typing.TYPE_CHECKING`. Their sources,
+        stubs and wheels are carried in `PyInfo.transitive_pyi_files` for type
+        checkers, but never become part of a runnable program: they are left
+        out of runfiles, `sys.path`, the venv's site-packages, image layers, and
+        pex files.""",
+        providers = [[PyInfo], [RulesPythonPyInfo]],
     ),
     "data": attr.label_list(
         doc = """Runtime dependencies of the program.
@@ -206,16 +312,18 @@ _attrs = dict({
         doc = "List of import directories to be added to the PYTHONPATH.",
         default = [],
     ),
-    "resolutions": attr.label_keyed_string_dict(
+    "resolutions": attr.string_keyed_label_dict(
         doc = """Satisfy a virtual_dep with a mapping from external package name to the label of an installed package that provides it.
         See virtual_deps.
         """,
+        providers = [[PyInfo], [RulesPythonPyInfo]],
     ),
 })
 
 _providers = [
     DefaultInfo,
     PyInfo,
+    PycInfo,
 ]
 
 py_library_utils = struct(
@@ -224,6 +332,8 @@ py_library_utils = struct(
     implementation = _py_library_impl,
     make_imports_depset = _make_imports_depset,
     make_merged_runfiles = _make_merged_runfiles,
+    make_pyi_depset = _make_pyi_depset,
+    make_pyi_imports_depset = _make_pyi_imports_depset,
     make_srcs_depset = _make_srcs_depset,
     make_wheels_depset = _make_wheels_depset,
     py_library_providers = _providers,
@@ -234,6 +344,8 @@ py_library = rule(
     implementation = py_library_utils.implementation,
     attrs = dict({
         "virtual_deps": attr.string_list(allow_empty = True, default = []),
-    }, **py_library_utils.attrs),
+        "_emit_rules_python_providers": attr.label(default = "//py/private:emit_rules_python_providers"),
+    }, **dict(py_library_utils.attrs, **PYC_ATTRS)),
     provides = py_library_utils.py_library_providers,
+    toolchains = PYC_TOOLCHAINS,
 )

@@ -1,20 +1,47 @@
 """Analysis and validation fixtures for multi-launcher image layers."""
 
-load("@aspect_rules_py//py:defs.bzl", "py_binary", "py_image_layer", "py_layer_tier")
 load("@bazel_features//:features.bzl", "bazel_features")
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
+load("@rules_py//py:defs.bzl", "py_binary", "py_image_layer", "py_layer_tier", "py_library")
+load("@rules_py//py/tests:analysis_failure_test.bzl", "analysis_failure_test")
 
 _PY_TOOLCHAIN = "@bazel_tools//tools/python:toolchain_type"
 
-def _expected_failure_impl(ctx):
+def _opaque_runtime_impl(ctx):
+    output = ctx.actions.declare_file(ctx.label.name + ".txt")
+    ctx.actions.write(output, "outer runtime data\n")
+    return [DefaultInfo(
+        files = depset([output]),
+        default_runfiles = ctx.runfiles(
+            files = [output],
+            transitive_files = ctx.attr.nested[DefaultInfo].files,
+        ),
+    )]
+
+_opaque_runtime = rule(
+    implementation = _opaque_runtime_impl,
+    attrs = {"nested": attr.label(mandatory = True)},
+)
+
+def _source_mtree_excludes_wheel_impl(ctx):
     env = analysistest.begin(ctx)
-    asserts.expect_failure(env, ctx.attr.expected_error)
+    actions = [
+        action
+        for action in analysistest.target_actions(env)
+        if action.mnemonic == "PyImageLayerMtree" and
+           action.outputs.to_list()[0].basename.endswith("_default.tar.gz.mtree")
+    ]
+    asserts.equals(env, 1, len(actions), "expected one default source mtree action")
+    inputs = [f.path for f in actions[0].inputs.to_list()]
+    asserts.false(
+        env,
+        any(["whl_install__" in path and "actual_install.install" in path for path in inputs]),
+        "default source mtree must not take wheel install trees as inputs",
+    )
     return analysistest.end(env)
 
-_expected_failure_test = analysistest.make(
-    _expected_failure_impl,
-    attrs = {"expected_error": attr.string(mandatory = True)},
-    expect_failure = True,
+_source_mtree_excludes_wheel_test = analysistest.make(
+    _source_mtree_excludes_wheel_impl,
 )
 
 def _target_file_symlink_impl(ctx):
@@ -53,13 +80,94 @@ _relative_symlink = rule(
 def _image_layer_failure(name, expected_error, **kwargs):
     target = "_{}_layers".format(name)
     py_image_layer(name = target, **kwargs)
-    _expected_failure_test(
+    analysis_failure_test(
         name = name + "_test",
         expected_error = expected_error,
         target_under_test = ":" + target,
     )
 
 def image_layer_analysis_test_suite():
+    _source_mtree_excludes_wheel_test(
+        name = "source_mtree_excludes_wheel_test",
+        target_under_test = ":my_app_layers",
+    )
+
+    # An opaque data rule exposes only its direct file through DefaultInfo.files
+    # and carries the nested payload through default_runfiles. The image must
+    # retain both when it stops walking the binary's full runfiles closure.
+    native.genrule(
+        name = "_opaque_runtime_nested",
+        outs = ["opaque_runtime/nested.txt"],
+        cmd = "printf nested-runtime-data > $@",
+    )
+    _opaque_runtime(
+        name = "_opaque_runtime",
+        nested = ":_opaque_runtime_nested",
+    )
+    py_binary(
+        name = "_opaque_runtime_bin",
+        srcs = ["server.py"],
+        data = [":_opaque_runtime"],
+    )
+    py_image_layer(
+        name = "_opaque_runtime_layers",
+        binary = ":_opaque_runtime_bin",
+    )
+
+    # The binary launcher owns only its selected main file; image assembly
+    # must also retain the venv's other direct source files.
+    py_binary(
+        name = "_multi_source_bin",
+        srcs = [
+            "server.py",
+            "direct_source_helper.py",
+        ],
+        main = "server.py",
+    )
+    py_image_layer(
+        name = "_multi_source_layers",
+        binary = ":_multi_source_bin",
+    )
+
+    # A virtual-resolution edge is not a normal deps/data edge. Its runtime
+    # data verifies that the image aspect traverses `resolutions` explicitly.
+    py_library(
+        name = "_virtual_runtime",
+        data = [":_opaque_runtime"],
+    )
+    py_library(
+        name = "_virtual_consumer",
+        virtual_deps = ["runtime"],
+        resolutions = {"runtime": ":_virtual_runtime"},
+    )
+    py_binary(
+        name = "_virtual_runtime_bin",
+        srcs = ["server.py"],
+        deps = [":_virtual_consumer"],
+    )
+    py_image_layer(
+        name = "_virtual_runtime_layers",
+        binary = ":_virtual_runtime_bin",
+    )
+
+    # A wheel reached only through a resolution must get a pip layer, not
+    # ride the default source layer.
+    py_library(
+        name = "_resolved_wheel_consumer",
+        virtual_deps = ["colorama"],
+    )
+    py_binary(
+        name = "_resolved_wheel_bin",
+        srcs = ["server.py"],
+        dep_group = "images",
+        resolutions = {"colorama": "@pypi_oci_py_image_layer//colorama"},
+        deps = [":_resolved_wheel_consumer"],
+    )
+    py_image_layer(
+        name = "_resolved_wheel_layers",
+        binary = ":_resolved_wheel_bin",
+    )
+
     _image_layer_failure(
         name = "relative_launcher_dir",
         expected_error = "py_image_layer.launcher_dir must be an absolute image path",
@@ -78,9 +186,22 @@ def image_layer_analysis_test_suite():
         launcher_dir = "////",
     )
 
+    # A testonly tier used to fail deep in the aspect, on unrelated third-party
+    # targets in the binary's closure.
+    py_layer_tier(
+        name = "_testonly_tier",
+        testonly = True,
+        tags = ["manual"],
+    )
+    analysis_failure_test(
+        name = "testonly_tier_test",
+        expected_error = "py_layer_tier targets cannot be testonly",
+        target_under_test = ":_testonly_tier",
+    )
+
     native.config_setting(
         name = "_python_3_11",
-        flag_values = {"@aspect_rules_py//py/private/interpreter:python_version": "3.11"},
+        flag_values = {"@rules_py//py/private/interpreter:python_version": "3.11"},
     )
 
     for prefix, package in [("wheel_scripts", "build"), ("pure_wheel", "colorama")]:
@@ -145,7 +266,7 @@ def image_layer_analysis_test_suite():
         root = "/srv",
         strip_prefix = "oci/py_image_layer",
     )
-    external_launcher = Label("@aspect_rules_py//py/tests/internal-deps/adder:external_launcher")
+    external_launcher = Label("@rules_py//py/tests/internal-deps/adder:external_launcher")
     py_layer_tier(
         name = "_external_scalar_tier",
         strip_prefix = "../{}/{}".format(external_launcher.workspace_name, external_launcher.package),
@@ -190,7 +311,7 @@ touch $@
         binaries = [
             ":_repo_mapping_images_bin",
             ":_repo_mapping_venv_bin",
-            "@aspect_rules_py//py/tests/internal-deps/adder:external_launcher",
+            "@rules_py//py/tests/internal-deps/adder:external_launcher",
         ],
         launcher_dir = "/app/bin",
         layer_tier = ":_repo_mapping_tier",
@@ -390,6 +511,28 @@ touch $@
         layer_tier = ":_scalar_strip_collision_tier",
     )
 
+    # strip_prefix remapping onto the natural runfiles paths is an identity:
+    # the launcher keeps its stripped destination, not the tier root.
+    py_binary(
+        name = "_scalar_strip_identity",
+        srcs = ["server.py"],
+        data = ["my_app_peer_bin/config.json"],
+    )
+    py_layer_tier(
+        name = "_scalar_strip_identity_tier",
+        root = "/app.runfiles/_main/oci/py_image_layer",
+        strip_prefix = "oci/py_image_layer",
+    )
+    py_image_layer(
+        name = "_scalar_strip_identity_layers",
+        binary = ":_scalar_strip_identity",
+        layer_tier = ":_scalar_strip_identity_tier",
+    )
+    py_image_layer(
+        name = "_scalar_data_layers",
+        binary = ":_scalar_strip_collision",
+    )
+
     py_layer_tier(
         name = "_scalar_default_tier",
         interpreter_group = "interpreter",
@@ -504,6 +647,17 @@ printf '%s\\n' "$$scalar" > "$@"
             cmd = "for f in $(SRCS); do $(BSDTAR_BIN) -tf $$f; done > $@",
             toolchains = ["@bsd_tar_toolchains//:resolved_toolchain"],
         )
+
+    py_layer_tier(
+        name = "_named_owner_tier",
+        owner = "nobody",
+        tags = ["manual"],
+    )
+    analysis_failure_test(
+        name = "named_owner_test",
+        expected_error = "py_layer_tier.owner must be a numeric id, got \"nobody\"",
+        target_under_test = ":_named_owner_tier",
+    )
 
     _image_layer_failure(
         name = "interpreter_group_collision",
