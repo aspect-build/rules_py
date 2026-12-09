@@ -27,10 +27,20 @@ string_flag(
 ]
 """
 
+def _parse_bazel_major_minor(bazel_version):
+    parts = bazel_version.split(".")
+    if len(parts) < 2:
+        return None
+    major_str = parts[0].split("-")[0]
+    minor_str = parts[1].split("-")[0]
+    if not major_str.isdigit() or not minor_str.isdigit():
+        return None
+    return (int(major_str), int(minor_str))
+
 def _config_repo_impl(rctx):
     if rctx.attr.python_version_scope == "project" and native.bazel_version:
-        version = native.bazel_version.split(".")
-        if (int(version[0]), int(version[1])) < (9, 2):
+        parsed = _parse_bazel_major_minor(native.bazel_version)
+        if parsed != None and parsed < (9, 2):
             fail("Python version project scope requires Bazel 9.2 or later")
     build = 'exports_files(["config.bzl"])\n'
     if rctx.attr.python_version_scope == "project":
