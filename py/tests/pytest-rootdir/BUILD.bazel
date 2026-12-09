@@ -12,16 +12,12 @@ py_pytest_test(
     deps = ["@pypi//pytest"],
 )
 
-# Passing pytest flags drops --verbose and -p no:cacheprovider (#469), but must
-# keep --rootdir so pytest stays rooted in the runfiles tree (#1711).
+# Passing verbosity flags drops --verbose (#469), but must keep --rootdir so
+# pytest stays rooted in the runfiles tree (#1711).
 py_pytest_test(
     name = "pytest_rootdir_with_args_test",
     srcs = ["pytest_rootdir_test.py"],
     data = ["pytest.ini"],
-    pytest_args = [
-        "-q",
-        "-o",
-        "cache_dir=$TEST_TMPDIR/pytest_cache",
-    ],
+    pytest_args = ["-q"],
     deps = ["@pypi//pytest"],
 )

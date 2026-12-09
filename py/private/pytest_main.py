@@ -28,6 +28,85 @@ except ModuleNotFoundError as e:
 
 from pytest_shard import ShardPlugin
 
+# Short options in pytest that consume the next argument (or the remainder of
+# their own token when attached, e.g. `-kverbose`). Used to avoid mistaking a
+# flag's value for a verbosity or cacheprovider flag.
+_VALUE_SHORT_FLAGS = frozenset({"-k", "-m", "-o", "-p", "-r", "-c", "-W"})
+
+# Short boolean/count options in pytest that can be bundled before `-v`/`-q`
+# (e.g. `-xq`, `-sv`). Any other letter starts a value-taking option.
+_BOOL_SHORT_OPTS = frozenset({"s", "x", "l", "h", "V"})
+
+# Flags registered by pytest's `cacheprovider` and `stepwise` plugins that
+# require `cacheprovider` to stay loaded.
+_CACHEPROVIDER_EXACT_FLAGS = frozenset({
+    "--lf",
+    "--last-failed",
+    "--ff",
+    "--failed-first",
+    "--nf",
+    "--new-first",
+    "--cache-clear",
+    "--sw",
+    "--stepwise",
+    "--sw-skip",
+    "--stepwise-skip",
+    "--sw-reset",
+    "--stepwise-reset",
+})
+
+_CACHEPROVIDER_VALUE_FLAGS = (
+    "--cache-show",
+    "--lfnf",
+    "--last-failed-no-failures",
+)
+
+
+def _has_verbosity_flag(caller_args: list[str]) -> bool:
+    i = 0
+    while i < len(caller_args):
+        arg = caller_args[i]
+        if arg == "--":
+            break
+        if arg in _VALUE_SHORT_FLAGS:
+            i += 2
+            continue
+        if arg in ("--verbose", "--quiet", "--verbosity") or arg.startswith("--verbosity="):
+            return True
+        if arg.startswith("-") and not arg.startswith("--") and len(arg) > 1:
+            for ch in arg[1:]:
+                if ch in ("v", "q"):
+                    return True
+                if ch not in _BOOL_SHORT_OPTS:
+                    break
+        i += 1
+    return False
+
+
+def _needs_cacheprovider(caller_args: list[str]) -> bool:
+    i = 0
+    while i < len(caller_args):
+        arg = caller_args[i]
+        if arg == "--":
+            break
+        if arg == "-p":
+            if i + 1 < len(caller_args) and caller_args[i + 1] == "cacheprovider":
+                return True
+            i += 2
+            continue
+        if arg == "-pcacheprovider":
+            return True
+        if arg in _VALUE_SHORT_FLAGS:
+            i += 2
+            continue
+        if arg in _CACHEPROVIDER_EXACT_FLAGS:
+            return True
+        if any(arg == flag or arg.startswith(flag + "=") for flag in _CACHEPROVIDER_VALUE_FLAGS):
+            return True
+        i += 1
+    return False
+
+
 def main() -> int:
     # Resolve the explicit test files from the .pytest_paths file written by the
     # pytest_paths rule before any chdir: the file and the paths it lists are
@@ -67,21 +146,19 @@ def main() -> int:
     plugins: list[ShardPlugin] = []
     args: list[str] = []
 
-    # The default flags are only applied when the caller passes no pytest
-    # flags of its own (neither baked `pytest_args` nor command line args), so
-    # that a call site can fully override them, e.g. to drop `--verbose` or to
-    # keep the "cacheprovider" plugin for `--lf`/`--ff` (#469). Positional
-    # args (test paths, node ids) are not flags and keep the defaults.
+    # Apply each default only when the caller has not passed a flag that
+    # controls it (#469), so unrelated flags (e.g. `-x`, `-k`, `-s`, `-o`)
+    # preserve both defaults while `-q`/`-v`/`--verbosity` can override
+    # verbosity and `--lf`/`--ff`/`-p cacheprovider` can re-enable the cache.
     # This list will be replaced if the user provides args to bake in
     user_args: list[str] = []
     cli_args = sys.argv[1:]
-    if not any(arg.startswith("-") for arg in user_args + cli_args):
-        args.extend([
-            "--verbose",
-            # Avoid loading of the plugin "cacheprovider".
-            "-p",
-            "no:cacheprovider",
-        ])
+    caller_args = user_args + cli_args
+    if not _has_verbosity_flag(caller_args):
+        args.append("--verbose")
+    if not _needs_cacheprovider(caller_args):
+        # Avoid loading of the plugin "cacheprovider".
+        args.extend(["-p", "no:cacheprovider"])
 
     # Root pytest in the runfiles tree. Otherwise a config file found above
     # it (e.g. a symlinked repo-root pyproject.toml) can pull the rootdir up
