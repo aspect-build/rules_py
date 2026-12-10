@@ -2,3 +2,6 @@ root-invalid-python
 root-invalid-release
 dependency-invalid-python
 dependency-invalid-release
+local-sha256sums
+root-invalid-sha256sums-key
+python-version-scope

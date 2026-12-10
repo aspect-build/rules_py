@@ -1,5 +1,5 @@
 load("@bazel_lib//:bzl_library.bzl", "bzl_library")
-load("@bazel_skylib//rules:common_settings.bzl", "string_flag")
+load("@bazel_skylib//rules:common_settings.bzl", "bool_flag", "string_flag")
 load("//py/private:lazy_graph.bzl", "py_lazy_graph_leaf")
 load("//py/private:pyc.bzl", "PRECOMPILE_MODES", "PYC_MODES")
 load("//py/private/interpreter:launcher.bzl", "py_interpreter_launcher")
@@ -9,6 +9,12 @@ load("//py/private/interpreter:launcher.bzl", "py_interpreter_launcher")
 exports_files(
     ["defs.bzl"],
     visibility = ["//docs:__pkg__"],
+)
+
+bool_flag(
+    name = "experimental_indexed_imports",
+    build_setting_default = False,
+    visibility = ["//visibility:public"],
 )
 
 # Users can set, e.g. --@rules_py//py:python_version=3.12
@@ -63,6 +69,20 @@ alias(
 alias(
     name = "emit_rules_python_providers",
     actual = "//py/private:emit_rules_python_providers",
+    visibility = ["//visibility:public"],
+)
+
+# --@rules_py//py:type_check turns type checking on everywhere; it's off by default.
+alias(
+    name = "type_check",
+    actual = "//py/private/type_check:type_check_flag",
+    visibility = ["//visibility:public"],
+)
+
+# --@rules_py//py:type_check_config=//:ty.toml sets ty's configuration file.
+alias(
+    name = "type_check_config",
+    actual = "//py/private/type_check:config",
     visibility = ["//visibility:public"],
 )
 
@@ -143,6 +163,7 @@ bzl_library(
     deps = [
         ":toolchains",
         "//py/private/interpreter:extension",
+        "//py/private/toolchain:ty_versions",
     ],
 )
 
@@ -154,7 +175,15 @@ bzl_library(
         "//py/private:scie",
         "//py/private/toolchain:repo",
         "//py/private/toolchain:tools",
+        "//py/private/toolchain:ty",
+        "//py/private/toolchain:ty_versions",
         "@bazel_lib//lib:repositories",
         "@bazel_tools//tools/build_defs/repo:http.bzl",
     ],
+)
+
+bzl_library(
+    name = "config",
+    srcs = ["config.bzl"],
+    visibility = ["//visibility:public"],
 )

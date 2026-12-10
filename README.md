@@ -20,6 +20,7 @@ It provides drop-in replacements for `py_binary`, `py_library`, and `py_test` th
 - **Idiomatic Python layouts** using standard `site-packages` symlink trees
 - **Seamless IDE compatibility** via virtualenv-native structures
 - **Production-ready containers** with optimized OCI image layers
+- **Built-in type checking** with [ty](https://github.com/astral-sh/ty)
 
 `rules_py` optimizes for modern Python development workflows, large-scale monorepos, and Remote Build Execution (
 RBE) environments.
@@ -95,6 +96,22 @@ using symlink trees:
 - Matches standard Python expectations—tools just work
 - Native IDE compatibility: VSCode, PyCharm, and language servers resolve jump-to-definition correctly into the Bazel
   sandbox
+
+### Experimental Indexed Imports
+
+Large repositories can avoid creating a separate wheel-package symlink for every Python binary and test:
+
+```text
+# .bazelrc
+common --@rules_py//py:experimental_indexed_imports=true
+```
+
+When enabled, each private runtime virtual environment registers an import finder backed by a small ownership index.
+Packages with executable `.pth` files, native-layout requirements, or ambiguous ownership keep their physical
+projections. Public virtual environments remain physical so IDEs and other filesystem-based tools continue to work.
+
+Individual binaries and tests can opt out with `indexed_imports = False` when a tool must inspect the complete physical
+package tree or pass its `sys.path` to another Python interpreter.
 
 ### Strict Sandbox Isolation
 
@@ -570,7 +587,9 @@ For detailed migration guidance, see [docs/migrating.md](docs/migrating.md).
 
 - [Dependency resolution with `uv`](docs/uv.md)
 - [Virtual dependencies](docs/virtual_deps.md)
+- [Type checking](docs/type-checking.md)
 - [Interpreter configuration](docs/interpreter.md)
+- [Python version project scoping (experimental)](docs/python-version-project-scope.md)
 - [Migration guide](docs/migrating.md)
 - [Contributing](CONTRIBUTING.md)
 

@@ -398,7 +398,7 @@ Build and run a Python binary.
 
 Splits the call into a sibling `py_venv` (which carries srcs / deps
 / pyi_deps / imports / virtual_deps / resolutions / package_collisions /
-include_*_site_packages / interpreter_options) plus a thin launcher
+include_*_site_packages / indexed_imports / interpreter_options) plus a thin launcher
 rule that exec's that venv's interpreter. Set `expose_venv = True`
 to make the sibling a first-class `:{name}.venv` target — runnable
 (`bazel run :{name}.venv` drops into the hermetic interpreter) and
@@ -515,7 +515,7 @@ the node of the library it stands for, or to `@rules_py//py:no_lazy_graph`.
 | :------------- | :------------- | :------------- |
 | <a id="py_library-name"></a>name |  Name of the library.   |  none |
 | <a id="py_library-lazy_deps"></a>lazy_deps |  Libraries imported inside function bodies, which may form cycles with this one. Until materialization can follow one lazy edge to the next, list the transitive closure: if `:b` lazily imports `:c`, a library that lazily imports `:b` lists both.   |  `[]` |
-| <a id="py_library-kwargs"></a>kwargs |  Attributes of the `py_library` rule: `srcs`, `deps`, `pyi_deps`, `pyi_srcs`, `data`, `imports`, `resolutions`, `virtual_deps` and the common attributes.   |  none |
+| <a id="py_library-kwargs"></a>kwargs |  Attributes of the `py_library` rule: `srcs`, `deps`, `pyi_deps`, `pyi_srcs`, `data`, `imports`, `resolutions`, `type_check`, `virtual_deps` and the common attributes.   |  none |
 
 
 <a id="py_pytest_main"></a>

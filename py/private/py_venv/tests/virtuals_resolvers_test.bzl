@@ -72,7 +72,11 @@ def _single_wheel_test_impl(ctx):
             top_levels = ["foo"],
         ),
     ]
-    top_level, fully_covered, cs_map, merge_groups, _data_files, _collisions = resolve_wheel_collisions(mock_ctx, wheels, console_scripts = True)
+    result = resolve_wheel_collisions(mock_ctx, wheels, console_scripts = True)
+    top_level = result.top_level_to_site_pkgs
+    fully_covered = result.fully_covered
+    cs_map = result.console_scripts_map
+    merge_groups = result.merge_groups
     asserts.equals(env, "external/pypi_foo/site-packages", top_level["foo"])
     asserts.true(env, "external/pypi_foo/site-packages" in fully_covered)
     asserts.equals(env, "foo.cli", cs_map["foo-cli"].module)
@@ -105,7 +109,9 @@ def _namespace_merge_test_impl(ctx):
             top_levels = ["ns"],
         ),
     ]
-    top_level, fully_covered, cs_map, merge_groups, _data_files, _collisions = resolve_wheel_collisions(mock_ctx, wheels, console_scripts = True)
+    result = resolve_wheel_collisions(mock_ctx, wheels, console_scripts = True)
+    top_level = result.top_level_to_site_pkgs
+    merge_groups = result.merge_groups
     asserts.equals(env, sp_a, top_level["ns/sub_a"])
     asserts.equals(env, sp_b, top_level["ns/sub_b"])
     asserts.equals(env, 0, len(merge_groups))
@@ -132,11 +138,15 @@ def _console_script_collision_test_impl(ctx):
             top_levels = [],
         ),
     ]
-    _, _, cs_map, _, _, collisions = resolve_wheel_collisions(mock_ctx, wheels, console_scripts = True)
+    result = resolve_wheel_collisions(mock_ctx, wheels, console_scripts = True)
+    cs_map = result.console_scripts_map
+    collisions = result.collisions
     asserts.equals(env, "pkg_b.cli", cs_map["tool"].module)
     asserts.equals(env, ["console script"], [c.what for c in collisions])
 
-    _, _, cs_map, _, _, collisions = resolve_wheel_collisions(mock_ctx, wheels, console_scripts = False)
+    result = resolve_wheel_collisions(mock_ctx, wheels, console_scripts = False)
+    cs_map = result.console_scripts_map
+    collisions = result.collisions
     asserts.equals(env, {}, cs_map)
     asserts.equals(env, [], collisions)
     return unittest.end(env)
@@ -171,7 +181,9 @@ def _regular_collision_keeps_fallback_test_impl(ctx):
             top_levels = ["mod.py"],
         ),
     ]
-    top_level, fully_covered, _, _, _, _ = resolve_wheel_collisions(mock_ctx, wheels, console_scripts = True)
+    result = resolve_wheel_collisions(mock_ctx, wheels, console_scripts = True)
+    top_level = result.top_level_to_site_pkgs
+    fully_covered = result.fully_covered
 
     # Last distinct claimant wins the contested name.
     asserts.equals(env, sp_b, top_level["mod.py"])
@@ -210,7 +222,8 @@ def _entryless_namespace_keeps_fallback_test_impl(ctx):
             top_levels = ["ns"],
         ),
     ]
-    _, fully_covered, _, _, _, _ = resolve_wheel_collisions(mock_ctx, wheels, console_scripts = True)
+    result = resolve_wheel_collisions(mock_ctx, wheels, console_scripts = True)
+    fully_covered = result.fully_covered
 
     asserts.false(env, sp_a in fully_covered, "entryless namespace must keep its fallback")
     asserts.false(env, sp_b in fully_covered, "entryless namespace must keep its fallback")
@@ -233,7 +246,9 @@ def _data_file_collision_test_impl(ctx):
             top_levels = ["pkg_b"],
         ),
     ]
-    _, _, _, _, data_files, _collisions = resolve_wheel_collisions(mock_ctx, wheels, console_scripts = True)
+    result = resolve_wheel_collisions(mock_ctx, wheels, console_scripts = True)
+    data_files = result.data_file_to_site_pkgs
+    _collisions = result.collisions
 
     # Disjoint files map to their own wheel; the shared path resolves to the
     # last distinct claimant; the shared path collides exactly once.
@@ -274,7 +289,9 @@ def _data_file_reserved_path_test_impl(ctx):
             top_levels = ["pkg_b"],
         ),
     ]
-    _, _, _, _, data_files, collisions = resolve_wheel_collisions(mock_ctx, wheels, console_scripts = True)
+    result = resolve_wheel_collisions(mock_ctx, wheels, console_scripts = True)
+    data_files = result.data_file_to_site_pkgs
+    collisions = result.collisions
 
     # Every venv-owned root is dropped whether it matches a declared output
     # exactly, nests under one, or contains one; each drop is reported so
@@ -307,7 +324,9 @@ def _data_file_nesting_test_impl(ctx):
             top_levels = ["pkg_b"],
         ),
     ]
-    _, _, _, _, data_files, collisions = resolve_wheel_collisions(mock_ctx, wheels, console_scripts = True)
+    result = resolve_wheel_collisions(mock_ctx, wheels, console_scripts = True)
+    data_files = result.data_file_to_site_pkgs
+    collisions = result.collisions
 
     # One wheel's file is another's directory: keep the shallower claim, the
     # deeper one would nest an output inside a declared symlink.
@@ -347,7 +366,9 @@ def _data_file_collapse_test_impl(ctx):
             top_levels = ["pkg_b"],
         ),
     ]
-    _, _, _, _, data_files, collisions = resolve_wheel_collisions(mock_ctx, wheels, console_scripts = True)
+    result = resolve_wheel_collisions(mock_ctx, wheels, console_scripts = True)
+    data_files = result.data_file_to_site_pkgs
+    collisions = result.collisions
 
     # Six files become four projections. `share/` and `share/jupyter/` are
     # shared, so resolution descends through them; below that each directory has
@@ -417,7 +438,10 @@ def _namespace_entry_collapse_test_impl(ctx):
             top_levels = ["nvidia"],
         ),
     ]
-    top_level, _, _, merge_groups, _, collisions = resolve_wheel_collisions(mock_ctx, wheels, console_scripts = True)
+    result = resolve_wheel_collisions(mock_ctx, wheels, console_scripts = True)
+    top_level = result.top_level_to_site_pkgs
+    merge_groups = result.merge_groups
+    collisions = result.collisions
 
     # Six per-file symlinks become four directory symlinks. `nvidia/cu13` and
     # `nvidia/cu13/include` are shared, so resolution descends through them;
@@ -483,7 +507,9 @@ def _namespace_entry_collapse_respects_losers_test_impl(ctx):
             top_levels = ["ns"],
         ),
     ]
-    top_level, _, _, _, _, collisions = resolve_wheel_collisions(mock_ctx, wheels, console_scripts = True)
+    result = resolve_wheel_collisions(mock_ctx, wheels, console_scripts = True)
+    top_level = result.top_level_to_site_pkgs
+    collisions = result.collisions
 
     asserts.equals(env, {
         "ns/pkg/mod.py": sp_b,
@@ -557,7 +583,10 @@ def _namespace_entry_collapse_skips_entryless_dirs_test_impl(ctx):
             top_levels = ["azure"],
         ),
     ]
-    top_level, _, _, merge_groups, _, collisions = resolve_wheel_collisions(mock_ctx, wheels, console_scripts = True)
+    result = resolve_wheel_collisions(mock_ctx, wheels, console_scripts = True)
+    top_level = result.top_level_to_site_pkgs
+    merge_groups = result.merge_groups
+    collisions = result.collisions
 
     # The sibling entry projects; nothing may be declared at or below the
     # merge root, `azure/core/tracing` included.
@@ -591,7 +620,10 @@ def _metadata_duplicates_test_impl(ctx):
 
     a = wheel(sp_a, "only_a")
     wheels = [a, wheel(sp_b, "only_b"), wheel(sp_c, "only_c"), a]
-    top_level, fully_covered, _, _, _, collisions = resolve_wheel_collisions(mock_ctx, wheels, console_scripts = True)
+    result = resolve_wheel_collisions(mock_ctx, wheels, console_scripts = True)
+    top_level = result.top_level_to_site_pkgs
+    fully_covered = result.fully_covered
+    collisions = result.collisions
 
     asserts.equals(env, sp_c, top_level[dist_info])
     asserts.equals(env, [sp_a, sp_b, sp_c], sorted([sp for sp in fully_covered]))
@@ -631,30 +663,30 @@ def _directory_collision_reporting_test_impl(ctx):
 
     reported = [("top-level", "pkg", sp_a, sp_b)]
 
-    top_level, _, _, merge_groups, _, collisions = resolve(_claim(sp_b, is_dir = True))
-    asserts.equals(env, [], collisions)
-    asserts.equals(env, [("pkg", [sp_a, sp_b])], [(g.root, g.site_packages_list) for g in merge_groups])
-    asserts.false(env, "pkg" in top_level, "a merged directory must not also be projected")
+    result = resolve(_claim(sp_b, is_dir = True))
+    asserts.equals(env, [], result.collisions)
+    asserts.equals(env, [("pkg", [sp_a, sp_b])], [(g.root, g.site_packages_list) for g in result.merge_groups])
+    asserts.false(env, "pkg" in result.top_level_to_site_pkgs, "a merged directory must not also be projected")
 
     # A namespace portion merging with a regular package is still a merge.
-    _, _, _, merge_groups, _, collisions = resolve(_claim(sp_b, is_ns = True, is_dir = True))
-    asserts.equals(env, [], collisions)
-    asserts.equals(env, 1, len(merge_groups))
+    result = resolve(_claim(sp_b, is_ns = True, is_dir = True))
+    asserts.equals(env, [], result.collisions)
+    asserts.equals(env, 1, len(result.merge_groups))
 
     # A claim not known to be a directory may be a file the merge skips.
-    _, _, _, merge_groups, _, collisions = resolve(_claim(sp_b, is_ns = True))
-    asserts.equals(env, reported, [(c.what, c.name, c.a, c.b) for c in collisions])
-    asserts.equals(env, 1, len(merge_groups))
+    result = resolve(_claim(sp_b, is_ns = True))
+    asserts.equals(env, reported, [(c.what, c.name, c.a, c.b) for c in result.collisions])
+    asserts.equals(env, 1, len(result.merge_groups))
 
-    top_level, _, _, merge_groups, _, collisions = resolve(_claim(sp_b, is_dir = True, is_native = True))
-    asserts.equals(env, reported, [(c.what, c.name, c.a, c.b) for c in collisions])
-    asserts.equals(env, [], merge_groups)
-    asserts.equals(env, sp_b, top_level["pkg"])
+    result = resolve(_claim(sp_b, is_dir = True, is_native = True))
+    asserts.equals(env, reported, [(c.what, c.name, c.a, c.b) for c in result.collisions])
+    asserts.equals(env, [], result.merge_groups)
+    asserts.equals(env, sp_b, result.top_level_to_site_pkgs["pkg"])
 
-    top_level, _, _, merge_groups, _, collisions = resolve(_claim(sp_b))
-    asserts.equals(env, reported, [(c.what, c.name, c.a, c.b) for c in collisions])
-    asserts.equals(env, [], merge_groups)
-    asserts.equals(env, sp_b, top_level["pkg"])
+    result = resolve(_claim(sp_b))
+    asserts.equals(env, reported, [(c.what, c.name, c.a, c.b) for c in result.collisions])
+    asserts.equals(env, [], result.merge_groups)
+    asserts.equals(env, sp_b, result.top_level_to_site_pkgs["pkg"])
     return unittest.end(env)
 
 _single_wheel_test = unittest.make(_single_wheel_test_impl)
