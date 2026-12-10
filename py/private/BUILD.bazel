@@ -53,6 +53,14 @@ _py_test_rule(
     main = "py_image_layer_validator_test.py",
 )
 
+# Read by each provisioned interpreter's runtime, which adds the bytecode of its
+# standard library under --@rules_py//py:precompile=pycache.
+config_setting(
+    name = "precompile_pycache",
+    flag_values = {"//py:precompile": "pycache"},
+    visibility = ["//visibility:public"],
+)
+
 py_layer_tier(
     name = "default_layer_tier",
     visibility = ["//visibility:public"],
@@ -182,6 +190,7 @@ bzl_library(
     deps = [
         ":providers",
         ":py_info",
+        ":pyc",
         ":scie",
         "//py/private/py_venv:types",
         "//py/private/toolchain:types",

@@ -25,8 +25,9 @@ layer aspect) can put each `.pyc` wherever it puts the source beside it.""",
         "transitive": "depset[File]: bytecode of this target's sources and of its deps.",
         "own": "depset[File]: bytecode of this target's own first-party sources.",
         "precompile": "The precompile mode of an executable, `\"off\"` or `\"pycache\"`; None for a library.",
+        "runfiles_without_pyc": "depset[File] | None: an executable's runfiles files without the bytecode it ships in `pycache` mode, for consumers that package sources alone (`py_pex_binary`); None for a library or venv.",
         "tag": "The cache tag (`cpython-313`) of the interpreter this target's bytecode is for; None without a Python toolchain.",
-        "runfiles_bytecode": "depset[File] | None: the bytecode an executable ships in its runfiles, its `data`'s included; the image ships exactly this. None for a library or venv.",
+        "runfiles_bytecode": "depset[File] | None: the bytecode an executable ships in its runfiles, its `data`'s included; the image ships exactly this. None for a library or a venv that ships none.",
     },
 )
 
@@ -61,7 +62,10 @@ PRECOMPILE_ATTRS = {
 instead of compiling. `"off"` ships sources alone. Unset (`""`) defers to
 `--@rules_py//py:precompile`, which defaults to `"off"`. The bytecode is
 compiled by the libraries themselves, so the mode never changes their
-configuration.
+configuration. The standard library's bytecode comes with the interpreter
+only under `--@rules_py//py:precompile=pycache`; this attribute cannot
+change the toolchain's configuration, so `"pycache"` here with the flag
+`off` leaves the standard library uncompiled.
 """,
     ),
     "_precompile_flag": attr.label(
@@ -124,6 +128,17 @@ def _expected_version(version_info):
         _PRERELEASE_ABBREVS.get(level, level),
         getattr(version_info, "serial", None) or 0,
     )
+
+def pyc_version(version_info):
+    """The version `pyc_compile.py --expect-version` takes for a runtime.
+
+    Args:
+        version_info: `interpreter_version_info` of the runtime.
+
+    Returns:
+        `MAJOR.MINOR`, or the full version of a prerelease.
+    """
+    return _expected_version(version_info)
 
 def pyc_compatible(target_version_info, exec_version_info):
     """Whether bytecode compiled by the exec interpreter loads on the target runtime.

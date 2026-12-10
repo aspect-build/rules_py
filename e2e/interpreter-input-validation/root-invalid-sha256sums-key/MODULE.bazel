@@ -1,0 +1,15 @@
+module(name = "root_invalid_sha256sums_key")
+
+bazel_dep(name = "rules_py")
+local_path_override(
+    module_name = "rules_py",
+    path = "../../..",
+)
+
+interpreters = use_extension("@rules_py//py:extensions.bzl", "python_interpreters")
+interpreters.configure(
+    releases = ["20260303"],
+    sha256sums = {"20260101": "//:SHA256SUMS"},
+)
+interpreters.toolchain(python_version = "3.14")
+use_repo(interpreters, "python_interpreters")

@@ -27,10 +27,12 @@ layout details.
 
 load("@bazel_lib//lib:expand_make_vars.bzl", "expand_locations", "expand_variables")
 load("@bazel_lib//lib:paths.bzl", "BASH_RLOCATION_FUNCTION", "to_rlocation_path")
+load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("//py/private:lazy_graph.bzl", "declare_lazy_node")
+load("//py/private:py_info_interop.bzl", "get_transitive_sources", "has_py_info")
 load("//py/private:py_library.bzl", _py_library = "py_library_utils")
 load("//py/private:py_semantics.bzl", _py_semantics = "semantics")
-load("//py/private:pyc.bzl", "PYC_ATTRS", "PYC_OUTPUT_GROUP", "PycInfo", "compile_pyc")
+load("//py/private:pyc.bzl", "PRECOMPILE_ATTRS", "PYC_ATTRS", "PYC_OUTPUT_GROUP", "PycInfo", "compile_pyc", "precompile_mode")
 load("//py/private:transitions.bzl", "python_transition")
 load("//py/private/toolchain:types.bzl", "EXEC_TOOLS_TOOLCHAIN", "PY_TOOLCHAIN")
 load(":py_venv_exec.bzl", _py_venv_exec = "py_venv_exec")
@@ -61,6 +63,27 @@ def _assemble_venv_target(ctx, executable, console_scripts):
         ctx,
         extra_imports_depsets = virtual_resolution.imports,
     )
+    srcs_depset = _py_library.make_srcs_depset(
+        ctx,
+        extra_depsets = virtual_resolution.srcs,
+    )
+
+    indexed_runfiles = None
+    if (
+        ctx.attr.indexed_imports and
+        hasattr(ctx.attr, "_indexed_imports") and
+        ctx.attr._indexed_imports[BuildSettingInfo].value
+    ):
+        indexed_runfiles = _py_library.make_merged_runfiles(
+            ctx,
+            # The terminal adds `data` targets' Python sources to runfiles
+            # (see py_venv_exec), so their modules need index entries too.
+            extra_depsets = [srcs_depset] + virtual_resolution.runfiles + [
+                get_transitive_sources(target)
+                for target in ctx.attr.data
+                if has_py_info(target)
+            ],
+        )
 
     default_env = {
         "BAZEL_TARGET": str(ctx.label).lstrip("@"),
@@ -87,13 +110,10 @@ def _assemble_venv_target(ctx, executable, console_scripts):
         console_script_tmpl = ctx.file._console_script_tmpl if console_scripts else None,
         windows_long_paths_py = ctx.file._windows_long_paths,
         venv_name = ".{}".format(venv_stem),
+        indexed_runfiles = indexed_runfiles,
     )
     venv_only = assembled.console_scripts + ([assembled.activate] if assembled.activate != None else [])
 
-    srcs_depset = _py_library.make_srcs_depset(
-        ctx,
-        extra_depsets = virtual_resolution.srcs,
-    )
     pyi_depset = _py_library.make_pyi_depset(
         ctx,
         extra_depsets = virtual_resolution.pyi_files,
@@ -127,12 +147,19 @@ def _assemble_venv_target(ctx, executable, console_scripts):
         console_scripts = depset(venv_only),
     ), venv_only
 
-def _venv_providers(ctx, venv, venv_only, executable = None, include_sources = False):
-    """Providers emitted by both the executable and lib variants."""
+def _venv_providers(ctx, venv, venv_only, executable = None, include_sources = False, precompile = None):
+    """Providers emitted by both the executable and lib variants.
+
+    `precompile` is the executable variant's mode; in `"pycache"` its own
+    runfiles carry the `pyc` output group. The lib variant passes None: the
+    launcher that consumes it decides.
+    """
     runfiles = venv.runtime_runfiles.merge(ctx.runfiles(files = venv_only))
     pyc = compile_pyc(ctx, ctx.files.srcs, ctx.attr.deps + _py_library.resolve_virtuals(ctx).targets)
     if include_sources:
         runfiles = runfiles.merge(ctx.runfiles(transitive_files = venv.transitive_sources))
+    if precompile == "pycache":
+        runfiles = runfiles.merge(ctx.runfiles(transitive_files = pyc.all))
     return [
         DefaultInfo(
             files = depset([executable]) if executable != None else None,
@@ -144,7 +171,14 @@ def _venv_providers(ctx, venv, venv_only, executable = None, include_sources = F
         # The bytecode of the venv's first-party sources and deps; built only
         # when requested, e.g. by a `precompile = "pycache"` consumer.
         OutputGroupInfo(**{PYC_OUTPUT_GROUP: pyc.all}),
-        PycInfo(transitive = pyc.all, own = pyc.own, precompile = None, tag = pyc.tag, runfiles_bytecode = None),
+        PycInfo(
+            transitive = pyc.all,
+            own = pyc.own,
+            precompile = precompile,
+            runfiles_without_pyc = None,
+            tag = pyc.tag,
+            runfiles_bytecode = pyc.all if precompile == "pycache" else None,
+        ),
         # `bazel coverage` finds this by walking the consumer's `venv` attr.
         coverage_common.instrumented_files_info(
             ctx,
@@ -187,7 +221,14 @@ def _py_venv_rule_impl(ctx):
     # overrides with its own absolute value when invoked directly.
     passed_env["VIRTUAL_ENV"] = venv_root(venv.bin_python)
 
-    return _venv_providers(ctx, venv, venv_only, executable = ctx.outputs.executable, include_sources = True) + [
+    return _venv_providers(
+        ctx,
+        venv,
+        venv_only,
+        executable = ctx.outputs.executable,
+        include_sources = True,
+        precompile = precompile_mode(ctx),
+    ) + [
         # Read by the sibling `expose_venv = True` py_binary/py_test;
         # the binary's own `env` wins on key conflicts (py_venv_exec.bzl).
         RunEnvironmentInfo(
@@ -248,6 +289,16 @@ the `.pth` fallback. A duplicate dependency edge does not reinsert a wheel.
         allow_single_file = True,
         default = "//py/private/py_venv:templates/console_script.tmpl.sh",
     ),
+    "indexed_imports": attr.bool(
+        default = True,
+        doc = """Whether this target's private venv may use indexed imports.
+
+Takes effect only with `--@rules_py//py:experimental_indexed_imports`,
+and only for the private venv that `py_binary` and `py_test` generate. A
+`py_venv` (including the `.venv` target from `expose_venv`) is always
+physical, so IDEs can read it, and ignores this attribute.
+""",
+    ),
     # Required for py_version attribute
     "_allowlist_function_transition": attr.label(
         default = "@bazel_tools//tools/allowlists/function_transition_allowlist",
@@ -282,7 +333,7 @@ _lib_attrs.update(**PYC_ATTRS)
 
 # Attrs only the executable variant reads — launcher template, REPL
 # flags, env vars forwarded via RunEnvironmentInfo.
-_attrs = _lib_attrs | dict({
+_attrs = _lib_attrs | PRECOMPILE_ATTRS | dict({
     "interpreter_options": attr.string_list(
         doc = "Additional options to pass to the Python interpreter.",
         default = [],
@@ -346,6 +397,17 @@ _py_venv_lib = rule(
     implementation = _py_venv_lib_rule_impl,
     attrs = _lib_attrs | {
         "include_console_scripts": attr.bool(default = False),
+        "_indexed_imports": attr.label(
+            default = "//py:experimental_indexed_imports",
+        ),
+        "_import_index_shim": attr.label(
+            allow_single_file = True,
+            default = "//py/private/py_venv:templates/_aspect_rules_py_import_index.py",
+        ),
+        "_import_index_generator": attr.label(
+            allow_single_file = True,
+            default = "//py/private/py_venv:import_index.py",
+        ),
     },
     toolchains = _venv_toolchains,
     cfg = python_transition,
@@ -380,6 +442,7 @@ _VENV_ONLY_ATTRS = [
     "virtual_deps",
     "package_collisions",
     "include_system_site_packages",
+    "indexed_imports",
     "python_version",
     "dep_group",
 ]
@@ -396,6 +459,9 @@ _SHARED_ATTRS = [
     # the duplicate set is harmless (same keys, same values).
     "env",
     "env_inherit",
+    # Forwarded so `bazel run :name.venv` ships the bytecode exactly when
+    # `bazel run :name` does; unset, both follow --@rules_py//py:precompile.
+    "precompile",
 ]
 
 def _split_kwargs_for_venv(kwargs, expose_venv):

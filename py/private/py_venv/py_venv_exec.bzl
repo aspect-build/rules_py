@@ -150,6 +150,7 @@ def _py_venv_exec_impl(ctx):
     tag = venv[PycInfo].tag
     data_pyc = data_pyc_of(ctx.attr.data, tag)
     precompile = precompile_mode(ctx)
+    runfiles_without_pyc = depset([executable_launcher], transitive = [runfiles.files])
     if precompile == "pycache":
         runfiles = runfiles.merge(ctx.runfiles(transitive_files = depset(transitive = [pyc, data_pyc])))
 
@@ -189,6 +190,7 @@ def _py_venv_exec_impl(ctx):
             transitive = pyc,
             own = depset(),
             precompile = precompile,
+            runfiles_without_pyc = runfiles_without_pyc,
             tag = tag,
             runfiles_bytecode = depset(transitive = [pyc, data_pyc]) if precompile == "pycache" else depset(),
         ),
@@ -321,6 +323,15 @@ _test_attrs = dict({
     # see https://github.com/aspect-build/rules_py/pull/520#pullrequestreview-2579076197
     "_lcov_merger": attr.label(
         default = configuration_field(fragment = "coverage", name = "output_generator"),
+        executable = True,
+        cfg = "exec",
+    ),
+    # Magic attribute that makes Bazel run its C/C++ coverage collector after
+    # the test, so profiles written by instrumented native code the test loads
+    # (e.g. extension modules) end up in coverage.dat, as for cc_test.
+    # See TestActionBuilder.java; rules_python's py_test sets the same.
+    "_collect_cc_coverage": attr.label(
+        default = "@bazel_tools//tools/test:collect_cc_coverage",
         executable = True,
         cfg = "exec",
     ),

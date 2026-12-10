@@ -24,6 +24,7 @@ load("@bazel_lib//lib:paths.bzl", "to_rlocation_path")
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("//py/private:providers.bzl", "PyWheelsInfo")
 load("//py/private:py_info.bzl", "PyInfo")
+load("//py/private:pyc.bzl", "PycInfo")
 load("//py/private:scie.bzl", "scie_platform_for_triple")
 load("//py/private/py_venv:types.bzl", "PY_VENV_KINDS", "VirtualenvInfo", "venv_root")
 load("//py/private/py_venv:virtuals_resolvers.bzl", "VENV_OWNED_ROOTS")
@@ -289,7 +290,11 @@ def _py_python_pex_impl(ctx):
 
     wheels = closure.wheels
     wheels_list = wheels.to_list()
-    runfiles = binary_default.data_runfiles
+
+    # The binary's runfiles without the bytecode a `pycache` binary ships, so
+    # the pex neither waits for nor hashes files it never packages.
+    pyc_info = binary[PycInfo] if PycInfo in binary else None
+    runfiles_files = pyc_info.runfiles_without_pyc if pyc_info and pyc_info.runfiles_without_pyc != None else binary_default.data_runfiles.files
 
     # --source packages everything in runfiles except what is packaged another
     # way: wheel trees go out as --dependency; the interpreter repos and venv
@@ -340,6 +345,12 @@ def _py_python_pex_impl(ctx):
 
     def _map_source(f):
         sp = f.short_path
+
+        # Bytecode a `precompile = "pycache"` binary carries in its runfiles
+        # is built for the binary's own interpreter; a PEX runs under the
+        # ambient one, which compiles on import, so it never ships.
+        if f.extension == "pyc" and "/__pycache__/" in "/" + sp:
+            return []
         for prefix in interpreter_prefixes:
             if sp.startswith(prefix):
                 return []
@@ -354,7 +365,7 @@ def _py_python_pex_impl(ctx):
         return ["--source={}={}".format(p, _runfiles_path(f, workspace_name))]
 
     args.add_all(
-        runfiles.files,
+        runfiles_files,
         map_each = _map_source,
         allow_closure = True,
     )
@@ -400,7 +411,7 @@ def _py_python_pex_impl(ctx):
     ctx.actions.run(
         executable = ctx.executable._pex,
         toolchain = None,
-        inputs = depset(tools, transitive = [runfiles.files]),
+        inputs = depset(tools, transitive = [runfiles_files]),
         arguments = [args],
         outputs = outputs,
         mnemonic = "PyPex",

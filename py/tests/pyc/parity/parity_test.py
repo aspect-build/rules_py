@@ -24,6 +24,13 @@ def _image_bytecode(layers: list[str]) -> set[str]:
     return found
 
 
+class VenvParityTest(unittest.TestCase):
+    def test_a_venv_image_ships_the_bytecode_of_its_runfiles(self) -> None:
+        runfiles = _runfiles_bytecode(sys.argv[2])
+        self.assertTrue(runfiles)
+        self.assertEqual(_image_bytecode(sys.argv[3:]), runfiles)
+
+
 class ParityTest(unittest.TestCase):
     def setUp(self) -> None:
         self.runfiles = _runfiles_bytecode(sys.argv[1])
@@ -45,4 +52,5 @@ class ParityTest(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main(argv=sys.argv[:1])
+    case = VenvParityTest if sys.argv[1:2] == ["--venv"] else ParityTest
+    unittest.main(argv=sys.argv[:1], defaultTest=case.__name__)

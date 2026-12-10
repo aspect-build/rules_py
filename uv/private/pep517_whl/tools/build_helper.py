@@ -10,7 +10,11 @@ from __future__ import annotations
 
 from argparse import ArgumentParser
 from collections.abc import Mapping
+import base64
+import csv
+import hashlib
 import importlib
+import io
 import os
 import platform as _platform
 import re
@@ -18,9 +22,11 @@ import shlex
 import shutil
 import sys
 import textwrap
+import zipfile
 from os import chmod, defpath, listdir, makedirs, path, pathsep
 from subprocess import CalledProcessError, check_call, check_output, STDOUT, run
 from tempfile import TemporaryFile
+from urllib.parse import quote
 
 try:
     tomllib = importlib.import_module("tomllib")
@@ -958,8 +964,17 @@ _RUSTC_WRAPPER = """#!/usr/bin/env python3
 import os
 import sys
 
-os.execv({rustc!r}, [{rustc!r}, "--sysroot", {sysroot!r}] + sys.argv[1:])
+os.execv({rustc!r}, [{rustc!r}] + {args!r} + sys.argv[1:])
 """
+
+
+def _wrap_rustc(env: dict[str, str], wrapper_dir: str, args: list[str]) -> None:
+    """Point RUSTC at a wrapper that passes args before the caller's."""
+    env["RUSTC"] = _write_generated_file(
+        path.join(wrapper_dir, "rustc"),
+        _RUSTC_WRAPPER.format(rustc=env["RUSTC"], args=args),
+        executable=True,
+    )
 
 
 def _merge_rust_sysroot(tmpdir: str, target_rustc: str, host_sysroot: str) -> str:
@@ -1022,11 +1037,7 @@ def _configure_cargo_cross_env(build_env: dict[str, str], tmpdir: str, target_os
     host_sysroot = build_env.get("RULES_PY_RUST_HOST_SYSROOT")
     if host_sysroot:
         merged_sysroot = _merge_rust_sysroot(tmpdir, build_env["RUSTC"], host_sysroot)
-        build_env["RUSTC"] = _write_generated_file(
-            path.join(tmpdir, ".rules_py_rustc", "rustc"),
-            _RUSTC_WRAPPER.format(rustc=build_env["RUSTC"], sysroot=merged_sysroot),
-            executable=True,
-        )
+        _wrap_rustc(build_env, path.join(tmpdir, ".rules_py_rustc"), ["--sysroot", merged_sysroot])
 
     # In cross mode maturin name-parses its -i interpreter argument for a
     # "pythonX.Y"-shaped basename instead of executing it; our venv's
@@ -1037,6 +1048,67 @@ def _configure_cargo_cross_env(build_env: dict[str, str], tmpdir: str, target_os
     interpreter_arg = "--interpreter python{}.{}".format(sys.version_info.major, sys.version_info.minor)
     existing = build_env.get("MATURIN_PEP517_ARGS", "")
     build_env["MATURIN_PEP517_ARGS"] = (interpreter_arg + " " + existing).strip()
+
+
+def _remap_rust_paths(env: dict[str, str], tmpdir: str, execroot: str) -> None:
+    """Map the per-action execroot out of the paths rustc embeds."""
+    # A wrapper rather than a rustflags variable, which would replace the
+    # package's own rustflags. Windows can't run the script wrapper.
+    if env.get("RUSTC") and os.name != "nt":
+        _wrap_rustc(env, path.join(tmpdir, ".rules_py_rustc_remap"), ["--remap-path-prefix=" + execroot + "=."])
+
+
+def _sbom_source_url(source_root: str) -> str:
+    """The file URL Cargo records for a package under source_root."""
+    root = source_root.replace("\\", "/")
+    if not root.startswith("/"):
+        root = "/" + root
+    return "file://" + quote(root, safe="/:!$&'()*+,;=@[]^|")
+
+
+def _stabilize_sboms(wheel: str, source_root: str) -> None:
+    """Replace the per-sandbox source root that maturin's SBOMs record with its basename."""
+    # Remove once https://github.com/PyO3/maturin/issues/3385 is fixed.
+    old = _sbom_source_url(source_root).encode()
+    new = _sbom_source_url(path.basename(source_root)).encode()
+    with zipfile.ZipFile(wheel) as zin:
+        infos = zin.infolist()
+        changed = {}
+        for info in infos:
+            parts = info.filename.split("/")
+            if len(parts) == 3 and parts[0].endswith(".dist-info") and parts[1] == "sboms":
+                data = zin.read(info)
+                if old in data:
+                    changed[info.filename] = data.replace(old, new)
+        if not changed:
+            return
+        record_name = next(i.filename for i in infos if i.filename.count("/") == 1 and i.filename.endswith(".dist-info/RECORD"))
+        record_lines = []
+        for line in zin.read(record_name).decode().split("\n"):
+            row = next(csv.reader([line])) if line else []
+            if row and row[0] in changed:
+                data = changed[row[0]]
+                digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode()
+                out = io.StringIO()
+                csv.writer(out, lineterminator="").writerow([row[0], "sha256=" + digest, len(data)])
+                line = out.getvalue()
+            record_lines.append(line)
+        changed[record_name] = "\n".join(record_lines).encode()
+
+        rewritten = wheel + ".rewritten"
+        with zipfile.ZipFile(rewritten, "w") as zout:
+            for info in infos:
+                copy = zipfile.ZipInfo(info.filename, info.date_time)
+                copy.compress_type = info.compress_type
+                copy.create_system = info.create_system
+                copy.external_attr = info.external_attr
+                if info.filename in changed:
+                    zout.writestr(copy, changed[info.filename])
+                else:
+                    copy.file_size = info.file_size
+                    with zin.open(info) as src, zout.open(copy, "w") as dst:
+                        shutil.copyfileobj(src, dst)
+    os.replace(rewritten, wheel)
 
 
 def _build_backend(pyproject_data: Mapping[str, object] | None) -> str | None:
@@ -1604,6 +1676,9 @@ def main() -> None:
         print("Error: Unable to detect build command! Neither pyproject.toml nor setup.py found!", file=sys.stderr)
         raise SystemExit(1)
 
+    # After the cross setup, which finds the toolchain sysroot from RUSTC.
+    _remap_rust_paths(build_env, tmp_root, os.getcwd())
+
     with TemporaryFile(mode="w+") as build_log:
         try:
             if opts.monitor_memory:
@@ -1645,7 +1720,9 @@ def main() -> None:
         print("{}\nSee {} for the sandbox".format(tag_error, t), file=sys.stderr)
         exit(1)
 
-    os.replace(path.join(outdir, inventory[0]), path.abspath(opts.output))
+    built = path.join(outdir, inventory[0])
+    _stabilize_sboms(built, t)
+    os.replace(built, path.abspath(opts.output))
 
 
 if __name__ == "__main__":
