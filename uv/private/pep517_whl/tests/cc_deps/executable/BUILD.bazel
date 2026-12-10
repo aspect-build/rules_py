@@ -106,14 +106,14 @@ py_test(
     # archives are linked into a shared object, so gate on Linux like the geohash
     # native-import regression.
     target_compatible_with = ["@platforms//os:linux"],
-    deps = ["@bazel_tools//tools/python/runfiles"],
+    deps = ["@pypi//bazel_runfiles"],
 )
 
 # build_helper.py prefers stdlib tomllib and only falls back to tomli below
 # Python 3.11; the tomli dep is dead on a >=3.11 toolchain and lives only for the
 # cp39 rules_py default toolchain these helper subprocesses run under.
 _HELPER_SUBPROCESS_DEPS = [
-    "@bazel_tools//tools/python/runfiles",
+    "@pypi//bazel_runfiles",
     "@pypi//tomli",
 ]
 
