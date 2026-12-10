@@ -33,6 +33,7 @@ that needs it is guarded, so loading this file never fails.
 """
 
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
+load("//py/private/type_check:foreign_import_dirs.bzl", "foreign_import_dirs_aspect")
 
 HAS_DORMANT_DEPS = hasattr(attr, "dormant_label_list")
 
@@ -202,7 +203,10 @@ LAZY_EXECUTABLE_ATTRS = dict(LAZY_LIBRARY_ATTRS, **{
         for_dependency_resolution = True,
         providers = [PyLazyGraphInfo],
     ),
-    "_lazy": attr.label_list(materializer = _materialize_lazy),
+    "_lazy": attr.label_list(
+        aspects = [foreign_import_dirs_aspect],
+        materializer = _materialize_lazy,
+    ),
 }) if HAS_DORMANT_DEPS else {}
 
 def lazy_deps_of(ctx):

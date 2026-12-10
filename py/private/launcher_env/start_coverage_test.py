@@ -49,7 +49,7 @@ class StartCoverageTest(unittest.TestCase):
             ["/abs/a.py", "/abs/b.py"],
             self.coverage.Coverage.call_args.kwargs["include"],
         )
-        cov.start.assert_called_once_with()
+        self.coverage.Coverage.return_value.start.assert_called_once_with()
 
 
 if __name__ == "__main__":

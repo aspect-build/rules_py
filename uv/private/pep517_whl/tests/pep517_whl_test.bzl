@@ -575,6 +575,18 @@ pep517_native_whl_msvc_system_runtime_test = analysistest.make(
     },
 )
 
+def _msvc_cc_deps_fails_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    asserts.expect_failure(env, "cc_deps is not supported with MSVC toolchains (cl.exe)")
+    return analysistest.end(env)
+
+# cc_deps emits GNU-style flags and setuptools DIST_EXTRA_CONFIG; MSVC must fail closed.
+pep517_native_whl_msvc_cc_deps_test = analysistest.make(
+    _msvc_cc_deps_fails_test_impl,
+    expect_failure = True,
+    config_settings = _MSVC_SETTINGS | _MSVC_NATIVE,
+)
+
 # With only the Linux executor the same target is a cross build, which MSVC
 # does not support.
 pep517_native_whl_msvc_linux_exec_test = analysistest.make(

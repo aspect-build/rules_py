@@ -129,10 +129,10 @@ def _indexed_projection_plan(wheels, wheel_by_site_packages, fully_covered, proj
         if wheel == None:
             continue
 
-        # Metadata entries follow every import entry, so the first one ends
-        # the scan.
+        # Metadata directories become `M` records below; they are not import
+        # names.
         if entry in wheel.metadata_top_levels:
-            break
+            continue
         spelling = entry if "/" not in entry else entry.split("/", 1)[0]
         name = _import_name(spelling, wheel)
         if name == None:

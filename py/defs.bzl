@@ -109,7 +109,7 @@ def py_binary(name, srcs = [], main = None, **kwargs):
 
     Splits the call into a sibling `py_venv` (which carries srcs / deps
     / pyi_deps / imports / virtual_deps / resolutions / package_collisions /
-    include_*_site_packages / interpreter_options) plus a thin launcher
+    include_*_site_packages / indexed_imports / interpreter_options) plus a thin launcher
     rule that exec's that venv's interpreter. Set `expose_venv = True`
     to make the sibling a first-class `:{name}.venv` target — runnable
     (`bazel run :{name}.venv` drops into the hermetic interpreter) and
