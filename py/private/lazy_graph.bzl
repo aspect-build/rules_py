@@ -205,7 +205,7 @@ def _materialize_types(ctx):
 
 LAZY_EXECUTABLE_ATTRS = dict(LAZY_LIBRARY_ATTRS, **{
     "lazy_graph": attr.label_list(
-        doc = "Internal, set by the macros: an alias of the target's own `.lazy` node, read to materialize the `lazy_deps` of its `deps`.",
+        doc = "Internal, set by the macros: the target's own `.lazy` node, read to materialize the `lazy_deps` of its `deps`.",
         for_dependency_resolution = True,
         providers = [PyLazyGraphInfo],
     ),
@@ -308,11 +308,10 @@ def is_select(deps):
 def lazy_executable_kwargs(name, deps, visibility = None, testonly = None, declare_node = False):
     """The lazy-graph attributes a macro hands an executable rule.
 
-    Declares `<name>.lazy_graph`, an alias whose `actual` is the target's own
-    `<name>.lazy` node with `--@rules_py//py:enable_lazy_deps` and an empty
-    node without it. `lazy_graph` cannot take a `select()`, and without the
-    flag no `<dep>.lazy` may be resolved: a dep without one would fail the
-    build of an executable that never asked for lazy imports.
+    `lazy_graph` is the target's own `<name>.lazy` node with
+    `--@rules_py//py:enable_lazy_deps` and nothing without it: without the
+    flag no `<dep>.lazy` may be resolved, since a dep without one would fail
+    the build of an executable that never asked for lazy imports.
 
     For use in macros only: it resolves labels against the calling package.
 
@@ -338,17 +337,10 @@ def lazy_executable_kwargs(name, deps, visibility = None, testonly = None, decla
         return {}
     if declare_node:
         declare_lazy_node(name, deps, visibility = visibility, testonly = testonly)
-    native.alias(
-        name = name + ".lazy_graph",
-        actual = select({
-            LAZY_DEPS_ENABLED: ":" + name + LAZY_NODE_SUFFIX,
-            "//conditions:default": Label("//py:no_lazy_graph"),
-        }),
-        visibility = ["//visibility:private"],
-        testonly = testonly,
-        tags = ["manual"],
-    )
-    return {"lazy_graph": [":" + name + ".lazy_graph"]}
+    return {"lazy_graph": select({
+        LAZY_DEPS_ENABLED: [":" + name + LAZY_NODE_SUFFIX],
+        "//conditions:default": [],
+    })}
 
 def declare_lazy_node(name, deps, lazy_deps = [], type_deps = [], visibility = None, testonly = None):
     """Declares the `<name>.lazy` node of a target that may appear in `deps`.
