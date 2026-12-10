@@ -22,11 +22,10 @@ shape the node:
   selects the node or an empty one on `--@rules_py//py:enable_lazy_deps`.
 - A materializer cannot read what another one materialized: an attribute with
   both `materializer` and `for_dependency_resolution = True` crashes analysis
-  (https://github.com/bazelbuild/bazel/issues/33229, fix proposed in
-  https://github.com/bazelbuild/bazel/pull/33162). Materialization therefore
-  follows one lazy edge, `lazy_deps` must list the transitive closure of
-  deferred imports, and `check_lazy_closure` enforces it. With chained
-  materializers the closure could be followed instead, and the check dropped.
+  in Bazel 8.8.2 and 9.3 (https://github.com/bazelbuild/bazel/issues/33229) and
+  is rejected at attribute definition time on Bazel master. Materialization
+  therefore follows one lazy edge, `lazy_deps` must list the transitive closure
+  of deferred imports, and `check_lazy_closure` enforces it.
 
 Without the flag, `attr.dormant_label_list` does not exist; every definition
 that needs it is guarded, so loading this file never fails.
