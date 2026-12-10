@@ -5,6 +5,7 @@ EXEC_TOOLS_TOOLCHAIN = "@rules_py//py/private/toolchain:exec_tools_toolchain_typ
 NATIVE_BUILD_TOOLCHAIN = "@rules_py//py/private/toolchain:native_build_toolchain_type"
 PBS_ARCHIVE_TOOLCHAIN = "@rules_py//py/private/toolchain:pbs_archive_toolchain_type"
 PYC_COMPILER_TOOLCHAIN = "@rules_py//py:pyc_compiler_toolchain_type"
+TYPE_CHECKER_TOOLCHAIN = "@rules_py//py/private/toolchain:type_checker_toolchain_type"
 
 def interpreter_symlinks(toolchain):
     """Symlinks of the runtime tree a resolved PY_TOOLCHAIN target recorded.

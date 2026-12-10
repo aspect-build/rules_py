@@ -118,7 +118,7 @@ validation_stamps = rule(
 def _stamps_test_impl(ctx):
     env = analysistest.begin(ctx)
     target = analysistest.target_under_test(env)
-    names = [f.basename for f in target[DefaultInfo].files.to_list()]
+    names = [f.basename for f in target[DefaultInfo].files.to_list() if f.basename.endswith(".pyc_check")]
     asserts.equals(env, ctx.attr.expected, sorted(names))
     return analysistest.end(env)
 

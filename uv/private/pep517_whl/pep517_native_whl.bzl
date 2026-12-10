@@ -8,8 +8,10 @@ load("@bazel_lib//lib:resource_sets.bzl", "resource_set")
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@rules_cc//cc:action_names.bzl", "ACTION_NAMES")
 load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
+load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load("//py/private/interpreter:versions.bzl", "PLATFORMS")
 load("//py/private/toolchain:types.bzl", "EXEC_TOOLS_TOOLCHAIN", "NATIVE_BUILD_TOOLCHAIN", "PY_TOOLCHAIN")
+load(":cc_deps.bzl", "cc_deps_args_and_inputs")
 load(":cc_layer.bzl", "CC_LAYER_ATTRS", "extract_cc_layer", "extract_msvc_layer")
 load(
     ":common.bzl",
@@ -358,6 +360,13 @@ def _pep517_native_whl(ctx):
         "CXX" not in ctx.attr.env
     )
     if msvc:
+        if ctx.attr.cc_deps:
+            fail(
+                "{}: cc_deps is not supported with MSVC toolchains (cl.exe); ".format(ctx.label) +
+                "cc_deps emits GNU-style compile/link flags and setuptools DIST_EXTRA_CONFIG " +
+                "settings that cl.exe builds do not consume. Use `env` (`INCLUDE`/`LIB`) or " +
+                "`pre_build_patches` instead.",
+            )
         if cross:
             fail("{}: MSVC sdist builds need a Windows execution platform matching the target".format(ctx.label))
         msvc_layer = extract_msvc_layer(ctx, cc_toolchain)
@@ -449,6 +458,8 @@ def _pep517_native_whl(ctx):
             if host_platform:
                 env["_PYTHON_HOST_PLATFORM"] = host_platform
 
+    cc_deps_args, cc_deps_direct, cc_deps_transitive = cc_deps_args_and_inputs(ctx, _EXECROOT_MARKER)
+
     tool = ctx.attr.tool[DefaultInfo].files_to_run
     io_args = ctx.actions.args()
     io_args.add("--execroot-marker", _EXECROOT_MARKER)
@@ -460,10 +471,10 @@ def _pep517_native_whl(ctx):
         progress_message = "Native source compiling {} to a whl".format(archive.basename),
         executable = tool,
         toolchain = None,
-        arguments = ctx.attr.args + [patch_args] + memory_args(ctx) + config_setting_args(ctx) + cross_args + [io_args],
+        arguments = ctx.attr.args + [patch_args] + memory_args(ctx) + config_setting_args(ctx) + cross_args + cc_deps_args + [io_args],
         inputs = depset(
-            [archive],
-            transitive = [patch_inputs] + extra_inputs,
+            [archive] + cc_deps_direct,
+            transitive = [patch_inputs] + extra_inputs + cc_deps_transitive,
         ),
         tools = [tool],
         outputs = [wheel_file],
@@ -496,6 +507,25 @@ constraints of the target platform.
 """,
     attrs = PEP517_WHL_ATTRS | {
         "args": attr.string_list(),
+        "cc_deps": attr.label_list(
+            providers = [[CcInfo]],
+            doc = "C++ libraries whose headers and static archives are made " +
+                  "available to the build backend. Each target's `CcInfo` " +
+                  "compilation context (include paths and defines) and linking " +
+                  "context (static archives and link flags) are flattened into a " +
+                  "params file consumed by the backend; execroot-relative paths " +
+                  "are anchored with an internal execroot marker so they survive " +
+                  "the backend changing into the unpacked source tree. Link flags " +
+                  "referencing files a dependency declares via " +
+                  "`additional_linker_inputs` are anchored the same way; a " +
+                  "relative path not declared there passes through verbatim and " +
+                  "will not resolve after the backend changes directory. Composes " +
+                  "additively with `env`. Only static (or PIC-static) archives " +
+                  "are supported; shared/dynamic, alwayslink, and MSVC cl.exe " +
+                  "builds fail at analysis time. Only the setuptools build " +
+                  "backend is supported; an sdist declaring any other " +
+                  "build-backend is rejected when the wheel is built.",
+        ),
         "env": attr.string_dict(
             doc = "Environment variables to set on the build action. Values may " +
                   "contain `$(VAR)` references to the configured C++ action tools " +
