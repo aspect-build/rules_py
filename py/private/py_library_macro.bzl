@@ -36,12 +36,17 @@ def py_library(name, lazy_deps = [], **kwargs):
             `:c`, a library that lazily imports `:b` lists both.
         **kwargs: Attributes of the `py_library` rule: `srcs`, `deps`,
             `pyi_deps`, `pyi_srcs`, `data`, `imports`, `resolutions`,
-            `virtual_deps` and the common attributes.
+            `type_check`, `virtual_deps` and the common attributes.
     """
     if not HAS_DORMANT_DEPS:
         kwargs["deps"] = _plus(kwargs.get("deps"), lazy_deps)
         _py_library_rule(name = name, **kwargs)
         return
+
+    # A library's dormant lazy_deps are not in its dependency graph until an
+    # executable materializes them, so its imports of them can't be checked here.
+    if lazy_deps:
+        kwargs.setdefault("type_check", False)
 
     _py_library_rule(name = name, **kwargs)
     declare_lazy_node(
