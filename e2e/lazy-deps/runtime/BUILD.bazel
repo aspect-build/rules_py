@@ -1,5 +1,6 @@
 load("@rules_py//py:defs.bzl", "py_binary", "py_image_layer", "py_library", "py_pex_binary", "py_pytest_test", "py_test", "py_unittest_test")
 load("@rules_py//py/tests:analysis_failure_test.bzl", "analysis_failure_test")
+load(":type_check_test.bzl", "checked_test", "unchecked_test")
 
 py_library(
     name = "init",
@@ -205,4 +206,38 @@ py_test(
     main = "lazy_bytecode_test.py",
     precompile = "pycache",
     deps = [":a"],
+)
+
+# Under --experimental_dormant_deps, a py_library with lazy_deps skips type
+# checking by default, while an explicit type_check = True opts back in.
+unchecked_test(
+    name = "lazy_library_unchecked_by_default_test",
+    target_under_test = ":a",
+)
+
+py_library(
+    name = "c_checked_lazy",
+    srcs = ["c.py"],
+    lazy_deps = [":a"],
+    type_check = True,
+    deps = [
+        ":init",
+        "@pypi//coverage",
+    ],
+)
+
+checked_test(
+    name = "lazy_library_explicit_type_check_test",
+    argv_fragments = ["runtime/c.py"],
+    target_under_test = ":c_checked_lazy",
+)
+
+# An executable's type check sees the import dirs of lazy_deps it materializes.
+checked_test(
+    name = "materialized_lazy_wheel_type_check_test",
+    argv_fragments = [
+        "coverage__7_18_0/actual_install.install/lib/python3.12/site-packages",
+        "runtime/wheel_lazy_test.py",
+    ],
+    target_under_test = ":_wheel_lazy_test.venv",
 )
