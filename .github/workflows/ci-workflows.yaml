@@ -92,6 +92,7 @@ jobs:
                 - { path: "e2e/rules-python-interop", slug: "e2e-rules-python-interop" }
                 - { path: "e2e/rules-python-provider-compat", slug: "e2e-rules-python-provider-compat" }
                 - { path: "e2e/rules-python-protobuf", slug: "e2e-rules-python-protobuf" }
+                - { path: "e2e/precompile", slug: "e2e-precompile" }
                 - { path: "e2e/rules-lint-ty", slug: "e2e-rules-lint-ty" }
                 - { path: "e2e/lazy-deps", slug: "e2e-lazy-deps" }
                 - { path: "examples/debugger", slug: "examples-debugger" }
