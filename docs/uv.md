@@ -553,9 +553,10 @@ gazelle_python_manifest(
   when hermetic C++ toolchains gate on extra constraints, so sdist builds in the hub can
   still resolve a cc toolchain; or pass the target platform when cross-compiling, so wheel
   selection follows it instead of snapping back to the host. In the cross-compilation case,
-  `bazel run <name>.update` builds any sdist fallbacks *for that platform* — that needs an
-  execution platform able to run those builds (e.g. remote execution) unless every indexed
-  package resolves to a wheel.
+  `bazel run <name>.update` builds any package that has no wheel at all *for that platform* —
+  that needs an execution platform able to run those builds (e.g. remote execution). A
+  package with wheels, but none for that platform, is indexed from one of its other wheels
+  instead.
 - `venvs` — List of dependency group names whose wheels should be indexed. Module mappings
   from all listed dependency groups are merged into a single manifest.
 
