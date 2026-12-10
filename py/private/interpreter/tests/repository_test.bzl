@@ -321,6 +321,7 @@ def _stdlib_pyc_test_impl(ctx):
         # so the files are the same whichever host fetched the archive.
         asserts.true(env, 'srcs = glob(["{}/**/*.py"]'.format(stdlib) in _target(content, "stdlib_pyc"), case)
         asserts.true(env, '"@rules_py//py/private:precompile_pycache": [":stdlib_pyc"]' in _target(content, "runtime"), case)
+        asserts.true(env, '"@rules_py//py/private:precompile_sourceless": [":stdlib_pyc"]' in _target(content, "runtime"), case)
 
         # The exec runtime compiles that bytecode, so it must not carry it.
         exec_runtime = _target(content, "exec_runtime")
