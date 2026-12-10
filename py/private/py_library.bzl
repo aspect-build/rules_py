@@ -102,12 +102,13 @@ def _make_import_dirs_depset(ctx, extra_depsets = []):
 
 def _make_pyi_import_dirs_depset(ctx, extra_depsets = []):
     """The `import_dirs` counterpart of `_make_pyi_imports_depset`."""
+    pyi_deps = getattr(ctx.attr, "pyi_deps", []) + [target for target in type_deps_of(ctx) if has_py_info(target)]
     return depset(transitive = extra_depsets + [
         get_pyi_import_dirs(target)
         for target in _runtime_deps(ctx)
     ] + [
         depset(transitive = [get_import_dirs(target), get_pyi_import_dirs(target)])
-        for target in getattr(ctx.attr, "pyi_deps", [])
+        for target in pyi_deps
     ])
 
 def _make_virtual_depset(ctx):

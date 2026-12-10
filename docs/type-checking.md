@@ -123,9 +123,9 @@ Some imports work at runtime but cannot be resolved statically:
 
 - **rules_python's `venvs_site_packages` layout**: wheels installed with it reach the venv through
   `venv_symlinks` rather than import roots, so the checker doesn't see them.
-- **`virtual_deps` and `lazy_deps`**: a `py_library` that declares `virtual_deps` (or dormant
-  `lazy_deps` under `--experimental_dormant_deps`) is not checked, because the packages it imports
-  only exist once a binary resolves or materializes them.
+- **`virtual_deps`, `lazy_deps` and `type_deps`**: a `py_library` that declares `virtual_deps` (or
+  dormant `lazy_deps` / `type_deps` under `--experimental_dormant_deps`) is not checked by default,
+  because the packages it imports only exist once a binary resolves or materializes them.
 - **Packages split between source and generated files**: when a regular (non-PEP 420) package has
   checked-in files and generated ones, such as `_pb2.py` modules generated into it, runfiles merge
   them into one directory, but the checker sees the source tree and the output tree as separate

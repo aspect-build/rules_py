@@ -216,7 +216,10 @@ LAZY_EXECUTABLE_ATTRS = dict(LAZY_LIBRARY_ATTRS, **{
     ),
     # Read from the same `lazy_graph` as `_lazy`, not from what `_lazy`
     # materialized: chained materializers crash Bazel 9.3.2.
-    "_lazy_types": attr.label_list(materializer = _materialize_types),
+    "_lazy_types": attr.label_list(
+        aspects = [foreign_import_dirs_aspect],
+        materializer = _materialize_types,
+    ),
 }) if HAS_DORMANT_DEPS else {}
 
 def lazy_deps_of(ctx):
@@ -234,7 +237,8 @@ def type_deps_of(ctx):
     """The libraries an executable materialized from the `type_deps` of its closure.
 
     They feed only the type-checking fields (`transitive_pyi_files`,
-    `pyi_imports`), the way `pyi_deps` do, never runfiles or imports.
+    `pyi_imports`, `pyi_import_dirs`), the way `pyi_deps` do, never runfiles
+    or imports.
 
     Args:
         ctx: rule context.

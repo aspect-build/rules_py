@@ -48,16 +48,18 @@ def py_library(name, lazy_deps = [], type_deps = [], **kwargs):
         type_deps: Libraries imported only under `if TYPE_CHECKING:`, which may
             form cycles with this one. The library itself cannot consume them:
             consuming means depending, and a library that depended on a module
-            that imports it back would be the very cycle Bazel rejects. They
-            are consumed by a terminal target, one nothing else depends on: a
-            `py_binary` or `py_test` materializes them into
-            `PyInfo.transitive_pyi_files` and `PyInfo.pyi_imports` only, where a
-            type checker reads them, and a `py_venv` carries them in the same
-            fields of `VirtualenvInfo`; they never reach runfiles. A type check
-            that reads `PyInfo` therefore runs against a `py_binary` or
-            `py_test` over the library, not against the library alone. The same
-            one-edge limit as `lazy_deps` applies, but nothing checks it: a
-            missing entry only hides types from the checker.
+            that imports it back would be the very cycle Bazel rejects, so
+            under `--experimental_dormant_deps` a library with `type_deps`
+            skips its own type check by default (an explicit `type_check = True`
+            overrides). They are consumed by a terminal target, one nothing
+            else depends on: a `py_binary` or `py_test` materializes them into
+            `PyInfo.transitive_pyi_files`, `PyInfo.pyi_imports`, and
+            `ImportDirsInfo.pyi_import_dirs` — feeding `--@rules_py//py:type_check`
+            on the executable the same way `pyi_deps` do — and a `py_venv`
+            carries them in the same fields of `VirtualenvInfo` and
+            `ImportDirsInfo`; they never reach runfiles. The same one-edge
+            limit as `lazy_deps` applies, but nothing checks it: a missing
+            entry only hides types from the checker.
         **kwargs: Attributes of the `py_library` rule: `srcs`, `deps`,
             `pyi_deps`, `pyi_srcs`, `data`, `imports`, `resolutions`,
             `type_check`, `virtual_deps` and the common attributes.
@@ -76,10 +78,6 @@ def py_library(name, lazy_deps = [], type_deps = [], **kwargs):
             LAZY_DEPS_ENABLED: [],
             "//conditions:default": lazy_deps,
         }))
-
-        # A library's dormant lazy_deps are not in its dependency graph until an
-        # executable materializes them, so its imports of them can't be checked here.
-        kwargs.setdefault("type_check", False)
     type_deps = type_deps or []
     pyi_deps = kwargs.pop("pyi_deps", None)
     if type_deps:
@@ -89,6 +87,11 @@ def py_library(name, lazy_deps = [], type_deps = [], **kwargs):
         }))
     if pyi_deps != None:
         kwargs["pyi_deps"] = pyi_deps
+    if lazy_deps or type_deps:
+        # A library's dormant lazy_deps and type_deps are not in its dependency
+        # graph until an executable materializes them, so its imports of them
+        # can't be checked here.
+        kwargs.setdefault("type_check", False)
     _py_library_rule(
         name = name,
         deps = deps,
