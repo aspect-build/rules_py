@@ -587,7 +587,7 @@ For detailed migration guidance, see [docs/migrating.md](docs/migrating.md).
 - [Dependency resolution with `uv`](docs/uv.md)
 - [Virtual dependencies](docs/virtual_deps.md)
 - [Interpreter configuration](docs/interpreter.md)
-- [Python version project scoping (experimental)](docs/python-version-project-scope.md) — relies on Bazel 9.2+ `PROJECT.scl` / `scope = "project"` and may change or be removed outside semver
+- [Python version project scoping (experimental)](docs/python-version-project-scope.md)
 - [Migration guide](docs/migrating.md)
 - [Contributing](CONTRIBUTING.md)
 
