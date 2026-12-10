@@ -86,7 +86,9 @@ def generate(
             kind = "X"
         elif root in opaque_sources or root.startswith(opaque_prefixes):
             kind = "K"
-        elif root.startswith(workspace_prefix) and "site-packages" not in segments:
+        elif (
+            root == workspace or root.startswith(workspace_prefix)
+        ) and "site-packages" not in segments:
             kind = "F"
             node = trie
             for segment in segments:

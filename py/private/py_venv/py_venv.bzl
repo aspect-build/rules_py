@@ -291,7 +291,13 @@ the `.pth` fallback. A duplicate dependency edge does not reinsert a wheel.
     ),
     "indexed_imports": attr.bool(
         default = True,
-        doc = "Whether private virtual environments may use indexed imports.",
+        doc = """Whether this target's private venv may use indexed imports.
+
+Takes effect only with `--@rules_py//py:experimental_indexed_imports`,
+and only for the private venv that `py_binary` and `py_test` generate. A
+`py_venv` (including the `.venv` target from `expose_venv`) is always
+physical, so IDEs can read it, and ignores this attribute.
+""",
     ),
     # Required for py_version attribute
     "_allowlist_function_transition": attr.label(
