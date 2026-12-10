@@ -15,7 +15,7 @@ import sys
 import tarfile
 import tempfile
 
-from bazel_tools.tools.python.runfiles import runfiles
+import runfiles
 
 _MARKER = "__RULES_PY_EXECROOT__"
 _HELPER = "_main/uv/private/pep517_whl/tools/build_helper.py"
@@ -23,7 +23,8 @@ _HELPER = "_main/uv/private/pep517_whl/tools/build_helper.py"
 
 def main() -> None:
     r = runfiles.Create()
-    helper = r.Rlocation(_HELPER)
+    assert r is not None, "runfiles unavailable"
+    helper = r.Rlocation(_HELPER, source_repo="")
     assert helper and os.path.isfile(helper), "build_helper.py missing: {}".format(helper)
 
     work = tempfile.mkdtemp(dir=os.environ["TEST_TMPDIR"])
