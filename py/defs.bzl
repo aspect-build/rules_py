@@ -49,6 +49,7 @@ load(
     _py_venv_exec_test = "py_venv_exec_test",
     _py_venv_link = "py_venv_link",
 )
+load("//py/private/toolchain:pyc_compiler.bzl", _py_pyc_compiler_toolchain = "py_pyc_compiler_toolchain")
 
 current_py_toolchain = _current_py_toolchain
 py_wheel = _py_wheel
@@ -65,6 +66,7 @@ py_venv_link = _py_venv_link
 
 py_library = _py_library
 py_unpacked_wheel = _py_unpacked_wheel
+py_pyc_compiler_toolchain = _py_pyc_compiler_toolchain
 
 py_image_layer = _py_image_layer
 py_layer_tier = _py_layer_tier
