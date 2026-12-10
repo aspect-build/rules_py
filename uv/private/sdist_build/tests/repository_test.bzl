@@ -101,6 +101,7 @@ def _run_sdist_build(configure_command, exec_result = None, archive_exists = Tru
             pre_build_patches = [],
             pre_build_patch_strip = 1,
             extra_toolchains = [],
+            extra_cc_deps = [],
             extra_env = {},
             config_settings = {},
         ),
