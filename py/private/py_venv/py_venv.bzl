@@ -170,6 +170,12 @@ def _venv_providers(ctx, venv, venv_only, executable = None, include_sources = F
         runfiles = runfiles.merge(ctx.runfiles(transitive_files = sources))
     if precompile == "pycache":
         runfiles = runfiles.merge(ctx.runfiles(transitive_files = pyc.all))
+    output_groups = {PYC_OUTPUT_GROUP: pyc.all}
+
+    # An executable venv that ships bytecode checks what it reuses from
+    # another ruleset; a library venv leaves that to its launcher.
+    if precompile and precompile != "off":
+        output_groups["_validation"] = pyc.validations
     return [
         DefaultInfo(
             files = depset([executable]) if executable != None else None,
@@ -180,7 +186,7 @@ def _venv_providers(ctx, venv, venv_only, executable = None, include_sources = F
         venv,
         # The bytecode of the venv's first-party sources and deps; built only
         # when requested, e.g. by a `precompile = "pycache"` consumer.
-        OutputGroupInfo(**{PYC_OUTPUT_GROUP: pyc.all}),
+        OutputGroupInfo(**output_groups),
         make_pyc_info(
             pyc,
             precompile = precompile,

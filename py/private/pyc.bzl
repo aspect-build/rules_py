@@ -15,7 +15,7 @@ either.
 
 load("@bazel_skylib//lib:paths.bzl", "paths")
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
-load("//py/private:py_info_interop.bzl", "get_transitive_sources", "has_py_info")
+load("//py/private:py_info_interop.bzl", "RulesPythonPyInfo", "get_py_info", "get_transitive_sources", "has_py_info")
 load("//py/private/toolchain:types.bzl", "EXEC_TOOLS_TOOLCHAIN", "PY_TOOLCHAIN")
 
 PYC_OUTPUT_GROUP = "pyc"
@@ -36,10 +36,36 @@ layer aspect) can put each `.pyc` wherever it puts the source beside it.""",
         "sourceless_own": "depset[File]: the part of `sourceless` this target's own sources contribute.",
         "colocated": "dict[str, File]: the colocated `.pyc` of this target's own sources and of its direct deps' own sources, by the runfiles path of the source each replaces; where a sourceless launcher finds its main.",
         "colocated_own": "dict[str, File]: the part of `colocated` this target's own sources contribute.",
+        "validations": "depset[File]: stamps proving that bytecode reused from another ruleset in this target and its deps is checked-hash; a launcher that ships bytecode puts them in its `_validation` output group.",
         "tag": "The cache tag (`cpython-313`) of the interpreter this target's bytecode is for; None without a Python toolchain.",
         "runfiles_bytecode": "depset[File] | None: the bytecode an executable ships in its runfiles, its `data`'s included; the image ships exactly this. None for a library or a venv that ships none.",
     },
 )
+
+LegacyPycInfo = provider(
+    doc = """The `PycInfo` `pyc_aspect` gives a @rules_python target.
+
+A provider of its own, since the aspect also reaches rules_py targets, which
+carry `PycInfo` already; read either through `pyc_info`.""",
+    fields = {
+        "info": "PycInfo | None: the target's bytecode; None on a rules_py target.",
+    },
+)
+
+def pyc_info(target):
+    """The `PycInfo` of `target`, its own or the one `pyc_aspect` gave it.
+
+    Args:
+        target: a dependency.
+
+    Returns:
+        PycInfo, or None.
+    """
+    if PycInfo in target:
+        return target[PycInfo]
+    if LegacyPycInfo in target:
+        return target[LegacyPycInfo].info
+    return None
 
 PYC_MODES = ["checked-hash", "unchecked-hash"]
 
@@ -76,6 +102,12 @@ Its bytecode is compiled unoptimized (`optimize=0`), so `-O` and
 `PYTHONOPTIMIZE` do not take effect on sourceless modules (Python still loads
 the colocated `.pyc`), and `bazel coverage` runs it as `"pycache"`, since
 coverage needs the sources.
+Deps that carry only @rules_python's `PyInfo` (a @rules_python `py_library`,
+a `py_proto_library`) compile too, reusing bytecode they already declare at
+the same paths; they keep their sources, so `"sourceless"` ships their
+bytecode beside them. Under
+`--@rules_py//py:pyc_invalidation_mode=checked-hash` such reused bytecode
+must be checked-hash, which a validation action checks.
 `"off"` ships sources alone. Unset (`""`) defers to
 `--@rules_py//py:precompile`, which defaults to `"off"`; tests and
 `py_pex_binary` targets turn a `"sourceless"` flag into `"pycache"`, since
@@ -135,11 +167,8 @@ def data_pyc_of(targets, tag):
     Returns:
         depset of bytecode files.
     """
-    return depset(transitive = [
-        target[PycInfo].transitive
-        for target in targets
-        if PycInfo in target and tag and target[PycInfo].tag == tag
-    ])
+    infos = [pyc_info(target) for target in targets]
+    return depset(transitive = [info.transitive for info in infos if info and tag and info.tag == tag])
 
 def pyc_of(targets):
     """The `PycInfo` bytecode of `targets`, as one depset.
@@ -211,39 +240,54 @@ def _package_relative_path(ctx, src):
     return paths.relativize(src.path, prefix)
 
 def _transitive_pyc(targets):
-    return [target[PycInfo].transitive for target in targets if PycInfo in target]
+    infos = [pyc_info(target) for target in targets]
+    return [info.transitive for info in infos if info]
 
-def compile_pyc(ctx, srcs, deps):
+def compile_pyc(ctx, srcs, deps, existing = {}, retain_sources = False, compilable = None):
     """Declares the bytecode of `srcs` and merges it with that of `deps`.
 
     Args:
         ctx: rule context of a rule carrying `PYC_ATTRS` and `PYC_TOOLCHAINS`.
         srcs: the target's source files.
         deps: targets whose `PycInfo` bytecode is carried transitively.
+        existing: bytecode the target already declares, by short path; a
+            path found here is reused instead of compiled again, which would
+            declare a second action for the same output.
+        retain_sources: whether the target ships its sources whatever the
+            mode (a @rules_python target keeps them in its own runfiles):
+            `sourceless` then carries each source with its `__pycache__/`
+            bytecode beside it, and no colocated `.pyc` is declared.
+        compilable: predicate over a source; a source it rejects is neither
+            compiled nor reused and ships as it is, staying in `sourceless`.
 
     Returns:
         struct with `own`, the depset of the `__pycache__/` bytecode `srcs`
         compiled to; `all`, that merged with the `PycInfo` bytecode of
-        `deps`; `sourceless`, `sourceless_own` and `colocated`, the `PycInfo`
-        fields of the same names; and `tag`, the runtime's cache tag or None. With no Python toolchain or
-        exec-tools toolchain, or when their versions differ, nothing
-        compiles, and `sourceless` keeps the sources.
+        `deps`; `sourceless`, `sourceless_own`, `colocated` and
+        `validations`, the `PycInfo` fields of the same names (without this
+        target's own stamp); `reused`, the files taken from `existing`; and
+        `tag`, the runtime's cache tag or None.
+        With no Python toolchain or exec-tools toolchain nothing compiles,
+        and `sourceless` keeps the sources; when their versions differ only
+        `existing` bytecode is reused and the other sources stay as they are.
     """
     transitive = _transitive_pyc(deps)
+    dep_infos = [(dep, pyc_info(dep)) for dep in deps]
     transitive_sourceless = [
-        dep[PycInfo].sourceless if PycInfo in dep else get_transitive_sources(dep)
-        for dep in deps
-        if PycInfo in dep or has_py_info(dep)
+        info.sourceless if info else get_transitive_sources(dep)
+        for dep, info in dep_infos
+        if info or has_py_info(dep)
     ]
     colocated = {}
-    for dep in deps:
-        if PycInfo in dep:
-            colocated.update(dep[PycInfo].colocated_own)
+    for _, info in dep_infos:
+        if info:
+            colocated.update(info.colocated_own)
+    validations = depset(transitive = [info.validations for _, info in dep_infos if info])
     runtime_srcs = [src for src in srcs if src.extension != "pyi"]
 
     runtime, exec_runtime = _runtimes(ctx)
     tag = getattr(runtime, "pyc_tag", None) if runtime else None
-    if exec_runtime == None:
+    if runtime == None or exec_runtime == None or not tag:
         sourceless_own = depset(runtime_srcs)
         return struct(
             own = depset(),
@@ -252,28 +296,46 @@ def compile_pyc(ctx, srcs, deps):
             sourceless_own = sourceless_own,
             colocated = colocated,
             colocated_own = {},
+            validations = validations,
+            reused = [],
             tag = tag,
         )
 
+    compiles = pyc_compatible(runtime.interpreter_version_info, getattr(exec_runtime, "interpreter_version_info", None))
     version = _expected_version(runtime.interpreter_version_info)
     mode = ctx.attr._pyc_invalidation_mode[BuildSettingInfo].value
     direct = []
     replacing = []
+    reused = []
     colocated_own = {}
     for src in runtime_srcs:
         relative = _package_relative_path(ctx, src)
-        if relative == None:
+        if relative == None or (compilable != None and not compilable(src)):
             replacing.append(src)
             continue
         stem = paths.replace_extension(paths.basename(relative), "")
-        pyc = ctx.actions.declare_file(paths.join(
-            paths.dirname(relative),
-            "__pycache__",
-            "{}.{}.pyc".format(stem, runtime.pyc_tag),
-        ))
-        legacy = ctx.actions.declare_file(paths.join(paths.dirname(relative), stem + ".pyc"))
-        _compile(ctx, exec_runtime, src, [pyc, legacy], mode, version)
+        pycache = paths.join(paths.dirname(relative), "__pycache__", "{}.{}.pyc".format(stem, runtime.pyc_tag))
+        pyc = existing.get(paths.join(paths.dirname(src.short_path), "__pycache__", paths.basename(pycache)))
+        if pyc == None and not compiles:
+            replacing.append(src)
+            continue
+        legacy = existing.get(paths.join(paths.dirname(src.short_path), stem + ".pyc"))
+        outs = []
+        if pyc != None:
+            reused.append(pyc)
+        else:
+            pyc = ctx.actions.declare_file(pycache)
+            outs.append(pyc)
+
+        if legacy == None and compiles and (outs or not retain_sources):
+            legacy = ctx.actions.declare_file(paths.join(paths.dirname(relative), stem + ".pyc"))
+            outs.append(legacy)
+        if outs:
+            _compile(ctx, exec_runtime, src, outs, mode, version)
         direct.append(pyc)
+        if retain_sources or legacy == None:
+            replacing.extend([src, pyc])
+            continue
         replacing.append(legacy)
         colocated_own[src.short_path] = legacy
     colocated.update(colocated_own)
@@ -285,28 +347,18 @@ def compile_pyc(ctx, srcs, deps):
         sourceless_own = sourceless_own,
         colocated = colocated,
         colocated_own = colocated_own,
+        validations = validations,
+        reused = reused,
         tag = tag,
     )
 
 def _runtimes(ctx):
-    """The target runtime and, when it can compile for it, the exec-tools runtime.
-
-    Returns:
-        (runtime, exec_runtime): the runtime of the Python toolchain or None,
-        and the exec-tools runtime, or None when there is no target runtime
-        with a cache tag or the two versions differ.
-    """
+    """The target runtime and exec-tools runtime from `PYC_TOOLCHAINS`."""
     py_toolchain = ctx.toolchains[PY_TOOLCHAIN]
     exec_toolchain = ctx.toolchains[EXEC_TOOLS_TOOLCHAIN]
     runtime = getattr(py_toolchain, "py3_runtime", None) if py_toolchain else None
     exec_runtime = getattr(exec_toolchain, "exec_runtime", None) if exec_toolchain else None
-    compilable = (
-        runtime != None and
-        exec_runtime != None and
-        getattr(runtime, "pyc_tag", None) and
-        pyc_compatible(runtime.interpreter_version_info, getattr(exec_runtime, "interpreter_version_info", None))
-    )
-    return runtime, (exec_runtime if compilable else None)
+    return runtime, exec_runtime
 
 def compile_sourceless_module(ctx, src, out_path):
     """Compiles a module a rule generated to colocated bytecode at `out_path`.
@@ -325,7 +377,12 @@ def compile_sourceless_module(ctx, src, out_path):
         as `compile_pyc` does.
     """
     runtime, exec_runtime = _runtimes(ctx)
-    if exec_runtime == None:
+    if (
+        runtime == None or
+        exec_runtime == None or
+        not getattr(runtime, "pyc_tag", None) or
+        not pyc_compatible(runtime.interpreter_version_info, getattr(exec_runtime, "interpreter_version_info", None))
+    ):
         return None
     out = ctx.actions.declare_file(out_path)
     _compile(
@@ -338,7 +395,7 @@ def compile_sourceless_module(ctx, src, out_path):
     )
     return out
 
-def make_pyc_info(compiled, precompile = None, runfiles_without_pyc = None, runfiles_bytecode = None):
+def make_pyc_info(compiled, precompile = None, runfiles_without_pyc = None, validations = [], runfiles_bytecode = None):
     """The `PycInfo` of a target whose sources `compile_pyc` compiled.
 
     Args:
@@ -346,6 +403,7 @@ def make_pyc_info(compiled, precompile = None, runfiles_without_pyc = None, runf
         precompile: the target's mode, if it is an executable.
         runfiles_without_pyc: the executable's runfiles files without its
             bytecode, if it is one.
+        validations: this target's own stamps, added to its deps'.
         runfiles_bytecode: the bytecode the executable ships in its
             runfiles, if it ships any.
 
@@ -361,6 +419,7 @@ def make_pyc_info(compiled, precompile = None, runfiles_without_pyc = None, runf
         colocated = compiled.colocated,
         colocated_own = compiled.colocated_own,
         runfiles_without_pyc = runfiles_without_pyc,
+        validations = depset(validations, transitive = [compiled.validations]),
         tag = compiled.tag,
         runfiles_bytecode = runfiles_bytecode,
     )
@@ -389,3 +448,112 @@ def _compile(ctx, exec_runtime, src, outs, mode, version):
         execution_requirements = {"supports-path-mapping": "1"},
         toolchain = EXEC_TOOLS_TOOLCHAIN,
     )
+
+def _check_reused(ctx, reused):
+    """A stamp proving that bytecode another ruleset produced is checked-hash.
+
+    Returns None when no exec-tools interpreter resolved to run the check.
+    """
+    exec_toolchain = ctx.toolchains[EXEC_TOOLS_TOOLCHAIN]
+    exec_runtime = getattr(exec_toolchain, "exec_runtime", None) if exec_toolchain else None
+    if exec_runtime == None:
+        return None
+    stamp = ctx.actions.declare_file(ctx.label.name + ".pyc_check")
+    interpreter_args = ctx.actions.args()
+    interpreter_args.add_all(["-S", "-E", "-s", "-B"])
+    interpreter_args.add(ctx.file._pyc_check)
+    check_args = ctx.actions.args()
+    check_args.set_param_file_format("multiline")
+    check_args.use_param_file("@%s", use_always = True)
+    check_args.add(stamp)
+    check_args.add_all(reused)
+    ctx.actions.run(
+        outputs = [stamp],
+        inputs = depset(reused + [ctx.file._pyc_check], transitive = [exec_runtime.files]),
+        executable = exec_runtime.interpreter,
+        arguments = [interpreter_args, check_args],
+        mnemonic = "PyCheckBytecode",
+        progress_message = "Checking the bytecode %{label} reuses",
+        toolchain = EXEC_TOOLS_TOOLCHAIN,
+    )
+    return stamp
+
+def _same_package(f, label):
+    return f.owner.workspace_name == label.workspace_name and f.owner.package == label.package
+
+def _pyc_aspect_impl(target, ctx):
+    # A rules_py target compiles its own sources, and only @rules_python's
+    # PyInfo marks code this aspect compiles. `required_providers` would test
+    # what a rule advertises in `provides`, which not every rule declares.
+    if PycInfo in target or RulesPythonPyInfo not in target:
+        return [LegacyPycInfo(info = None)]
+    info = get_py_info(target)
+    existing = {}
+    for action in target.actions:
+        for out in action.outputs.to_list():
+            if out.extension == "pyc":
+                existing[out.short_path] = out
+    deps = getattr(ctx.rule.attr, "deps", [])
+    if type(deps) != "list":
+        deps = []
+    if hasattr(ctx.rule.files, "srcs"):
+        srcs = ctx.rule.files.srcs
+    else:
+        # A forwarder without `srcs`, such as py_proto_library, lists its
+        # generated sources only in PyInfo; protobuf leaves
+        # `direct_original_sources` empty, so its own are the closure minus
+        # what its Python deps already carry. Those of other packages (the
+        # code of protos it imports) are not compiled but ship as they are.
+        carried = {
+            f: None
+            for f in depset(transitive = [get_transitive_sources(dep) for dep in deps if has_py_info(dep)]).to_list()
+        }
+        srcs = [src for src in get_transitive_sources(target).to_list() if src not in carried]
+        for f in depset(transitive = [
+            getattr(info, "transitive_pyc_files", depset()),
+            getattr(info, "transitive_implicit_pyc_files", depset()),
+        ]).to_list():
+            if _same_package(f, ctx.label):
+                existing[f.short_path] = f
+
+    # rules_python writes optimized bytecode at the paths of the level-0
+    # one; reusing it would ship code built for -O, so such a target keeps
+    # its sources and its own bytecode. pip hub wheels are third-party and
+    # run from source. Neither is compiled, and both still ship.
+    optimized = existing and getattr(ctx.rule.attr, "precompile_optimize_level", 0)
+    compiled = compile_pyc(
+        ctx,
+        srcs,
+        deps,
+        existing = existing,
+        retain_sources = True,
+        compilable = lambda src: not optimized and "/site-packages/" not in src.short_path,
+    )
+    stamps = []
+    if compiled.reused and ctx.attr._pyc_invalidation_mode[BuildSettingInfo].value == "checked-hash":
+        stamp = _check_reused(ctx, compiled.reused)
+        if stamp != None:
+            stamps.append(stamp)
+    return [LegacyPycInfo(info = make_pyc_info(compiled, validations = stamps))]
+
+pyc_aspect = aspect(
+    doc = """Compiles the bytecode of @rules_python targets reached through `deps`.
+
+Such a target (a @rules_python `py_library`, a `py_proto_library`) carries no
+rules_py bytecode of its own. Its first-party sources compile to the same
+paths a rules_py library uses, reusing any bytecode the target already
+declares there; under `--@rules_py//py:pyc_invalidation_mode=checked-hash`
+reused bytecode must be checked-hash, which a stamp in `PycInfo.validations`
+verifies. Its sources stay in its runfiles, so `sourceless` ships each with
+its `__pycache__/` bytecode beside it.""",
+    implementation = _pyc_aspect_impl,
+    attr_aspects = ["deps"],
+    attrs = PYC_ATTRS | {
+        "_pyc_check": attr.label(
+            default = "//py/private:pyc_check.py",
+            allow_single_file = True,
+        ),
+    },
+    toolchains = PYC_TOOLCHAINS,
+    provides = [LegacyPycInfo],
+)

@@ -10,7 +10,7 @@ load("//py/private:providers.bzl", "PyWheelsInfo")
 load("//py/private:pth.bzl", "make_imports_depset")
 load("//py/private:py_info.bzl", "PyInfo")
 load("//py/private:py_info_interop.bzl", "RulesPythonPyInfo", "get_py_info", "get_pyi_imports", "get_transitive_pyi_files", "get_transitive_sources", "has_py_info")
-load("//py/private:pyc.bzl", "PYC_ATTRS", "PYC_OUTPUT_GROUP", "PYC_TOOLCHAINS", "PycInfo", "compile_pyc", "make_pyc_info")
+load("//py/private:pyc.bzl", "PYC_ATTRS", "PYC_OUTPUT_GROUP", "PYC_TOOLCHAINS", "PycInfo", "compile_pyc", "make_pyc_info", "pyc_aspect")
 load("//py/private:transitions.bzl", "reset_python_flags_transition")
 
 def _is_type_stub(file):
@@ -285,6 +285,9 @@ _attrs = dict({
         # rules_py emits @rules_python providers only under the
         # migration-only //py:emit_rules_python_providers flag.
         providers = [[PyInfo], [RulesPythonPyInfo], [CcInfo]],
+        # Compiles the bytecode of deps that carry @rules_python's PyInfo
+        # alone; it does nothing to a rules_py target.
+        aspects = [pyc_aspect],
     ),
     "pyi_deps": attr.label_list(
         doc = """Dependencies needed only for type checking.
@@ -317,6 +320,9 @@ _attrs = dict({
         See virtual_deps.
         """,
         providers = [[PyInfo], [RulesPythonPyInfo]],
+        # Like deps: compiles the bytecode of a resolution that carries
+        # @rules_python's PyInfo alone.
+        aspects = [pyc_aspect],
     ),
 })
 
