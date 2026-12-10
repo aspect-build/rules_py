@@ -66,6 +66,8 @@ py_test(
     name = "extend_path_wheel_test",
     srcs = ["test_extend_path_wheel.py"],
     main = "test_extend_path_wheel.py",
+    # splitgraft extends its __path__ dynamically via pkgutil.extend_path into the wheel.
+    type_check = False,
     deps = [
         ":graft_first_party",
         ":graft_wheel",

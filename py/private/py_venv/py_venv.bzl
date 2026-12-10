@@ -28,6 +28,7 @@ layout details.
 load("@bazel_lib//lib:expand_make_vars.bzl", "expand_locations", "expand_variables")
 load("@bazel_lib//lib:paths.bzl", "BASH_RLOCATION_FUNCTION", "to_rlocation_path")
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
+load("//py/private:import_dirs_info.bzl", "ImportDirsInfo")
 load("//py/private:lazy_graph.bzl", "declare_lazy_node")
 load("//py/private:py_info_interop.bzl", "get_transitive_sources", "has_py_info")
 load("//py/private:py_library.bzl", _py_library = "py_library_utils")
@@ -35,6 +36,7 @@ load("//py/private:py_semantics.bzl", _py_semantics = "semantics")
 load("//py/private:pyc.bzl", "PRECOMPILE_ATTRS", "PYC_ATTRS", "PYC_OUTPUT_GROUP", "PycInfo", "compile_pyc", "make_pyc_info", "precompile_mode")
 load("//py/private:transitions.bzl", "python_transition")
 load("//py/private/toolchain:types.bzl", "EXEC_TOOLS_TOOLCHAIN", "PY_TOOLCHAIN")
+load("//py/private/type_check:type_check.bzl", "TYPE_CHECK_EXEC_GROUPS", "type_check_action")
 load(":py_venv_exec.bzl", _py_venv_exec = "py_venv_exec", _py_venv_exec_test = "py_venv_exec_test")
 load(":types.bzl", "VirtualenvInfo", "venv_root")
 load(":venv.bzl", "assemble_venv")
@@ -53,9 +55,9 @@ def _interpreter_flags(ctx):
 def _assemble_venv_target(ctx, executable, console_scripts):
     """Assemble a venv and its provider-facing runtime metadata.
 
-    Returns (VirtualenvInfo, venv_only): `venv_only` lists the `bin/` entries
-    kept out of `runtime_runfiles` — present for `bazel run` on the venv
-    itself, opt-in for consuming launchers.
+    Returns (VirtualenvInfo, ImportDirsInfo, venv_only): `venv_only` lists the
+    `bin/` entries kept out of `runtime_runfiles` — present for `bazel run` on
+    the venv itself, opt-in for consuming launchers.
     """
     py_toolchain = _py_semantics.resolve_toolchain(ctx)
     virtual_resolution = _py_library.resolve_virtuals(ctx)
@@ -153,9 +155,18 @@ def _assemble_venv_target(ctx, executable, console_scripts):
         transitive_sources = srcs_depset,
         runtime_files = runtime_files,
         console_scripts = depset(venv_only),
+    ), ImportDirsInfo(
+        import_dirs = _py_library.make_import_dirs_depset(
+            ctx,
+            extra_depsets = virtual_resolution.import_dirs,
+        ),
+        pyi_import_dirs = _py_library.make_pyi_import_dirs_depset(
+            ctx,
+            extra_depsets = virtual_resolution.pyi_import_dirs,
+        ),
     ), venv_only
 
-def _venv_providers(ctx, venv, venv_only, executable = None, include_sources = False, precompile = None):
+def _venv_providers(ctx, venv, import_dirs_info, venv_only, executable = None, include_sources = False, precompile = None):
     """Providers emitted by both the executable and lib variants.
 
     `precompile` is the executable variant's mode; in `"pycache"` its own
@@ -178,9 +189,19 @@ def _venv_providers(ctx, venv, venv_only, executable = None, include_sources = F
         ),
         # Deliberately no PyInfo: a venv is a terminal artifact, not a source of imports.
         venv,
-        # The bytecode of the venv's first-party sources and deps; built only
-        # when requested, e.g. by a `precompile = "pycache"` consumer.
-        OutputGroupInfo(**{PYC_OUTPUT_GROUP: pyc.all}),
+        import_dirs_info,
+        OutputGroupInfo(**{
+            PYC_OUTPUT_GROUP: pyc.all,
+            "_validation": type_check_action(
+                ctx,
+                srcs = ctx.files.srcs + getattr(ctx.files, "pyi_srcs", []),
+                transitive_sources = venv.transitive_sources,
+                transitive_pyi_files = venv.transitive_pyi_files,
+                import_dirs = import_dirs_info.import_dirs,
+                pyi_import_dirs = import_dirs_info.pyi_import_dirs,
+                srcs_on_path = not ctx.attr.isolated,
+            ),
+        }),
         make_pyc_info(
             pyc,
             precompile = precompile,
@@ -199,7 +220,7 @@ def _py_venv_rule_impl(ctx):
     """A virtualenv target whose own executable activates the venv and
     exec's the interpreter — a `bazel run :name`-able venv."""
 
-    venv, venv_only = _assemble_venv_target(ctx, executable = True, console_scripts = True)
+    venv, import_dirs_info, venv_only = _assemble_venv_target(ctx, executable = True, console_scripts = True)
 
     ctx.actions.expand_template(
         template = ctx.file._run_tmpl,
@@ -231,6 +252,7 @@ def _py_venv_rule_impl(ctx):
     return _venv_providers(
         ctx,
         venv,
+        import_dirs_info,
         venv_only,
         executable = ctx.outputs.executable,
         include_sources = True,
@@ -292,13 +314,27 @@ the `.pth` fallback. A duplicate dependency edge does not reinsert a wheel.
         default = False,
         doc = """`pyvenv.cfg` feature flag for the `include-system-site-packages` key.""",
     ),
+    "isolated": attr.bool(
+        default = False,
+        doc = """Whether the binary that runs this venv invokes Python with `-I`.
+
+py_binary and py_test set it from their own `isolated`. Under `-I` the main's
+directory is not on `sys.path`, so type checking leaves it off the search path
+too.""",
+    ),
     "_console_script_tmpl": attr.label(
         allow_single_file = True,
         default = "//py/private/py_venv:templates/console_script.tmpl.sh",
     ),
     "indexed_imports": attr.bool(
         default = True,
-        doc = "Whether private virtual environments may use indexed imports.",
+        doc = """Whether this target's private venv may use indexed imports.
+
+Takes effect only with `--@rules_py//py:experimental_indexed_imports`,
+and only for the private venv that `py_binary` and `py_test` generate. A
+`py_venv` (including the `.venv` target from `expose_venv`) is always
+physical, so IDEs can read it, and ignores this attribute.
+""",
     ),
     # Required for py_version attribute
     "_allowlist_function_transition": attr.label(
@@ -382,9 +418,10 @@ _py_venv = rule(
     implementation = _py_venv_rule_impl,
     attrs = _attrs,
     toolchains = _venv_toolchains,
+    exec_groups = TYPE_CHECK_EXEC_GROUPS,
     executable = True,
     cfg = python_transition,
-    provides = [DefaultInfo, VirtualenvInfo, PycInfo],
+    provides = [DefaultInfo, ImportDirsInfo, VirtualenvInfo, PycInfo],
 )
 
 def _py_venv_lib_rule_impl(ctx):
@@ -392,8 +429,8 @@ def _py_venv_lib_rule_impl(ctx):
     launcher and no RunEnvironmentInfo (Bazel rejects it on
     non-executable targets; py_venv_exec.bzl gates its read on
     `if RunEnvironmentInfo in venv`)."""
-    venv, venv_only = _assemble_venv_target(ctx, executable = False, console_scripts = ctx.attr.include_console_scripts)
-    return _venv_providers(ctx, venv, venv_only)
+    venv, import_dirs_info, venv_only = _assemble_venv_target(ctx, executable = False, console_scripts = ctx.attr.include_console_scripts)
+    return _venv_providers(ctx, venv, import_dirs_info, venv_only)
 
 # Internal-only non-executable variant. Uses `_lib_attrs` — the
 # launcher-only attrs (`debug`, `interpreter_options`, `_run_tmpl`,
@@ -415,8 +452,9 @@ _py_venv_lib = rule(
         ),
     },
     toolchains = _venv_toolchains,
+    exec_groups = TYPE_CHECK_EXEC_GROUPS,
     cfg = python_transition,
-    provides = [DefaultInfo, VirtualenvInfo, PycInfo],
+    provides = [DefaultInfo, ImportDirsInfo, VirtualenvInfo, PycInfo],
 )
 
 def _wrap_with_debug(rule):
@@ -442,9 +480,10 @@ _py_venv_test_sibling = rule(
     implementation = _py_venv_rule_impl,
     attrs = _attrs | {"_test_ships_sources": attr.bool(default = True)},
     toolchains = _venv_toolchains,
+    exec_groups = TYPE_CHECK_EXEC_GROUPS,
     executable = True,
     cfg = python_transition,
-    provides = [DefaultInfo, VirtualenvInfo, PycInfo],
+    provides = [DefaultInfo, ImportDirsInfo, VirtualenvInfo, PycInfo],
 )
 
 py_venv = _wrap_with_debug(_py_venv)
@@ -457,6 +496,7 @@ _py_venv_for_test = _wrap_with_debug(_py_venv_test_sibling)
 # the launcher rule).
 _VENV_ONLY_ATTRS = [
     "pyi_deps",
+    "type_check",
     "resolutions",
     "virtual_deps",
     "package_collisions",
@@ -542,6 +582,7 @@ def py_binary_with_venv(py_rule, name, main, srcs = [], pyi_srcs = [], deps = []
     venv_kwargs["deps"] = deps
     venv_kwargs["imports"] = imports
     venv_kwargs["data"] = data
+    venv_kwargs["isolated"] = isolated
 
     # Target names can contain `/` (Bazel allows it), but venv labels
     # and the on-disk venv basename must be slash-free.

@@ -1,5 +1,6 @@
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
+load("@rules_cc//cc:defs.bzl", "cc_library")
 load("@rules_cc//cc/toolchains:cc_toolchain.bzl", "cc_toolchain")
 load("@rules_python//python:py_runtime.bzl", "py_runtime")
 load("@rules_python//python:py_runtime_pair.bzl", "py_runtime_pair")
@@ -43,6 +44,7 @@ load(
     "pep517_native_whl_derived_env_test",
     "pep517_native_whl_execroot_collision_test",
     "pep517_native_whl_msvc_bare_path_lists_test",
+    "pep517_native_whl_msvc_cc_deps_test",
     "pep517_native_whl_msvc_inherited_path_test",
     "pep517_native_whl_msvc_linux_exec_test",
     "pep517_native_whl_msvc_path_lists_test",
@@ -165,6 +167,21 @@ py_binary(
     main = "//uv/private/pep517_whl/tools:build_helper.py",
     pyi_deps = ["//uv/private/pep517_whl/tools"],
     deps = ["@pypi//build"],
+)
+
+# Same helper source, but with setuptools in the build venv. The production
+# tool above deliberately ships only @pypi//build; the executable cc_deps
+# regression under tests/cc_deps/executable needs a real setuptools.build_meta
+# backend to run under --no-isolation, so it uses this variant.
+py_binary(
+    name = "__build_helper_setuptools",
+    srcs = ["//uv/private/pep517_whl/tools:build_helper.py"],
+    main = "//uv/private/pep517_whl/tools:build_helper.py",
+    pyi_deps = ["//uv/private/pep517_whl/tools"],
+    deps = [
+        "@pypi//build",
+        "@pypi//setuptools",
+    ],
 )
 
 _PYTHON_ENV_BACKEND_SRCS = glob(["python_env_backend/*"])
@@ -800,4 +817,23 @@ toolchain(
 pep517_native_whl_msvc_system_runtime_test(
     name = "msvc_system_runtime_test",
     target_under_test = ":__msvc_fixture",
+)
+
+cc_library(
+    name = "__msvc_cc_dep",
+    tags = ["manual"],
+)
+
+pep517_native_whl(
+    name = "__msvc_cc_deps_fixture",
+    src = ":__stub_sdist",
+    cc_deps = [":__msvc_cc_dep"],
+    tags = ["manual"],
+    tool = ":__stub_tool",
+    version = "0.0.1",
+)
+
+pep517_native_whl_msvc_cc_deps_test(
+    name = "msvc_cc_deps_test",
+    target_under_test = ":__msvc_cc_deps_fixture",
 )

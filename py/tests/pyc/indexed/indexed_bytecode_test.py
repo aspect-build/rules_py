@@ -8,13 +8,14 @@ the binary's precompile mode.
 import importlib.machinery
 import os
 import sys
+from typing import Any
 import unittest
 
 # PEP 552: hash-based bytecode that Python never checks against its source.
 _UNCHECKED_HASH = 0b01
 
 
-def _index_finder() -> object:
+def _index_finder() -> Any:
     finders = [f for f in sys.meta_path if getattr(f, "_aspect_rules_py_import_index", None)]
     if len(finders) != 1:
         raise AssertionError("expected one import index finder, got {}".format(sys.meta_path))
@@ -24,33 +25,34 @@ def _index_finder() -> object:
 class IndexedBytecodeTest(unittest.TestCase):
     def test_index_resolves_the_package(self) -> None:
         spec = _index_finder().find_spec("idxpkg")
-        self.assertIsNotNone(spec)
+        assert spec is not None and spec.origin is not None
         root = os.path.dirname(os.path.dirname(spec.origin))
         self.assertNotIn(root, [os.path.abspath(p) for p in sys.path])
 
     def test_index_module_matches_the_mode(self) -> None:
-        # The venv's own module ships as bytecode under sourceless, like the
-        # sources; otherwise it is the source.
-        origin = sys.modules["_aspect_rules_py_import_index"].__spec__.origin
+        spec = sys.modules["_aspect_rules_py_import_index"].__spec__
+        assert spec is not None and spec.origin is not None
         suffix = ".pyc" if os.environ["MODE"] == "sourceless" else ".py"
-        self.assertTrue(origin.endswith(suffix), origin)
+        self.assertTrue(spec.origin.endswith(suffix), spec.origin)
 
     def test_module_loads_from_the_bytecode(self) -> None:
         from idxpkg import mod
 
         self.assertEqual(mod.VALUE, "indexed")
+        spec = mod.__spec__
+        assert spec is not None
         mode = os.environ["MODE"]
         if mode == "sourceless":
-            self.assertIsInstance(mod.__spec__.loader, importlib.machinery.SourcelessFileLoader)
-            self.assertTrue(mod.__spec__.origin.endswith(".pyc"), mod.__spec__.origin)
-            self.assertFalse(os.path.exists(mod.__spec__.origin[: -len("c")]), mod.__spec__.origin)
-            bytecode = mod.__spec__.origin
+            self.assertIsInstance(spec.loader, importlib.machinery.SourcelessFileLoader)
+            assert spec.origin is not None
+            self.assertTrue(spec.origin.endswith(".pyc"), spec.origin)
+            self.assertFalse(os.path.exists(spec.origin[: -len("c")]), spec.origin)
+            bytecode = spec.origin
         else:
-            self.assertIsInstance(mod.__spec__.loader, importlib.machinery.SourceFileLoader)
-            bytecode = mod.__spec__.cached
+            self.assertIsInstance(spec.loader, importlib.machinery.SourceFileLoader)
+            assert spec.cached is not None
+            bytecode = spec.cached
             self.assertTrue(os.path.isfile(bytecode), bytecode)
-        # Bytecode Python writes itself is timestamp-based; this was compiled
-        # by the build.
         with open(bytecode, "rb") as f:
             flags = int.from_bytes(f.read(8)[4:8], "little")
         self.assertEqual(flags, _UNCHECKED_HASH, bytecode)
