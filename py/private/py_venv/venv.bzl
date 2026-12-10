@@ -36,6 +36,7 @@ Bazel's action cache treats each piece independently (no tree-artifact
 + remote-exec materialisation surprises).
 """
 
+load("//py/private:pyc.bzl", "compile_sourceless_module")
 load("//py/private/toolchain:types.bzl", "EXEC_TOOLS_TOOLCHAIN")
 load(":toolchains_resolver.bzl", "resolve_venv_toolchain")
 load(":virtuals_resolvers.bzl", "enforce_collision_policy", "resolve_wheel_collisions")
@@ -179,6 +180,26 @@ def _indexed_projection_plan(wheels, wheel_by_site_packages, fully_covered, proj
             records.append("W\t" + name + "\t" + site_packages)
     return retained_projections, records
 
+def _venv_module(ctx, path, template, modules, sourceless_swaps):
+    """Declares a Python module the venv generates for itself at `path` (no extension).
+
+    It is appended to `modules`, and its colocated bytecode is declared beside
+    it and recorded in `sourceless_swaps`, so a `sourceless` executable ships that in place of
+    the source; it compiles only if one does. Without a compatible
+    exec-tools interpreter there is no bytecode and the source ships, as
+    `compile_pyc` does for every other source.
+
+    Returns:
+        The declared `.py`.
+    """
+    module = ctx.actions.declare_file(path + ".py")
+    ctx.actions.expand_template(template = template, output = module, substitutions = {})
+    bytecode = compile_sourceless_module(ctx, module, path + ".pyc")
+    if bytecode != None:
+        sourceless_swaps[module] = bytecode
+    modules.append(module)
+    return module
+
 def assemble_venv(
         ctx,
         *,
@@ -195,7 +216,8 @@ def assemble_venv(
         console_script_tmpl,
         windows_long_paths_py,
         venv_name,
-        indexed_runfiles = None):
+        indexed_runfiles = None,
+        sourceless = False):
     """Declare every file + symlink that makes up a venv for a target.
 
     Args:
@@ -229,11 +251,19 @@ def assemble_venv(
         `ctx.file._windows_long_paths`). Only installed when `is_windows`.
       venv_name: str — the venv dir basename (e.g. "." + venv_stem).
       indexed_runfiles: Optional runfiles whose paths seed indexed imports.
+      sourceless: Whether this is the venv of a `sourceless` executable. Its
+        declared outputs are then `sourceless_outputs`.
 
     Returns:
       struct with:
         bin_python: File — the venv's bin/python symlink, for launchers
             to rlocation-resolve and exec.
+        sourceless_outputs: list[File] — `declared_outputs` with the venv's
+          own Python modules as their colocated bytecode, for a `sourceless`
+          executable that consumes this venv
+        modules: list[File] — the Python modules the venv generates for itself
+        sourceless_modules: list[File] — what replaces `modules` under
+          `sourceless`: their colocated bytecode, or the source nothing compiled
         declared_outputs: list[File] — every declared output, ready for runfiles
             / DefaultInfo aggregation, except `activate` and `console_scripts`.
         activate: File or None — `bin/activate`.
@@ -432,19 +462,19 @@ def assemble_venv(
 
     # Lines that open the .pth in both physical and indexed venvs.
     startup_pth_lines = []
+    modules = []
+    sourceless_swaps = {}
     if is_windows:
         # Windows can't load an extension module whose path exceeds MAX_PATH,
         # as a venv's long runfiles paths often do, unless the loader gets an
         # extended-length path.
-        windows_long_paths_module = ctx.actions.declare_file(
-            "{}/{}.py".format(site_packages_rel, _WINDOWS_LONG_PATHS_MODULE),
-        )
-        ctx.actions.expand_template(
-            template = windows_long_paths_py,
-            output = windows_long_paths_module,
-            substitutions = {},
-        )
-        declared.append(windows_long_paths_module)
+        declared.append(_venv_module(
+            ctx,
+            "{}/{}".format(site_packages_rel, _WINDOWS_LONG_PATHS_MODULE),
+            windows_long_paths_py,
+            modules,
+            sourceless_swaps,
+        ))
         startup_pth_lines.append("import {name}; {name}.install()".format(name = _WINDOWS_LONG_PATHS_MODULE))
     startup_pth_lines.append(_CONSOLE_SCRIPTS_PATH_LINE)
 
@@ -457,15 +487,13 @@ def assemble_venv(
         index_file = ctx.actions.declare_file(
             site_packages_prefix + ".aspect_rules_py_import_index",
         )
-        import_index_shim = ctx.actions.declare_file(
-            site_packages_prefix + "_aspect_rules_py_import_index.py",
-        )
-        declared.extend([index_file, import_index_shim])
-        ctx.actions.expand_template(
-            template = ctx.file._import_index_shim,
-            output = import_index_shim,
-            substitutions = {},
-        )
+        declared.extend([index_file, _venv_module(
+            ctx,
+            site_packages_prefix + "_aspect_rules_py_import_index",
+            ctx.file._import_index_shim,
+            modules,
+            sourceless_swaps,
+        )])
 
         records = ctx.actions.args()
         records.use_param_file("%s", use_always = True)
@@ -624,9 +652,13 @@ def assemble_venv(
             )
             console_scripts.append(script)
 
+    sourceless_outputs = [sourceless_swaps.get(f, f) for f in declared]
     return struct(
         bin_python = bin_python,
-        declared_outputs = declared,
+        declared_outputs = sourceless_outputs if sourceless else declared,
+        sourceless_outputs = sourceless_outputs,
+        modules = modules,
+        sourceless_modules = [sourceless_swaps.get(m, m) for m in modules],
         activate = bin_activate,
         console_scripts = console_scripts,
     )

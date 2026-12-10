@@ -10,7 +10,7 @@ load("//py/private:providers.bzl", "PyWheelsInfo")
 load("//py/private:pth.bzl", "make_imports_depset")
 load("//py/private:py_info.bzl", "PyInfo")
 load("//py/private:py_info_interop.bzl", "RulesPythonPyInfo", "get_py_info", "get_pyi_imports", "get_transitive_pyi_files", "get_transitive_sources", "has_py_info")
-load("//py/private:pyc.bzl", "PYC_ATTRS", "PYC_OUTPUT_GROUP", "PYC_TOOLCHAINS", "PycInfo", "compile_pyc")
+load("//py/private:pyc.bzl", "PYC_ATTRS", "PYC_OUTPUT_GROUP", "PYC_TOOLCHAINS", "PycInfo", "compile_pyc", "make_pyc_info")
 load("//py/private:transitions.bzl", "reset_python_flags_transition")
 
 def _is_type_stub(file):
@@ -241,7 +241,7 @@ def _py_library_impl(ctx):
 
     pyc = compile_pyc(ctx, ctx.files.srcs, ctx.attr.deps)
     providers.append(OutputGroupInfo(**{PYC_OUTPUT_GROUP: pyc.all}))
-    providers.append(PycInfo(transitive = pyc.all, own = pyc.own, precompile = None, runfiles_without_pyc = None, tag = pyc.tag, runfiles_bytecode = None))
+    providers.append(make_pyc_info(pyc))
 
     if getattr(ctx.attr, "_emit_rules_python_providers", None) and ctx.attr._emit_rules_python_providers[BuildSettingInfo].value:
         # Compatibility shim for trees mid-migration: keeps not-yet-converted

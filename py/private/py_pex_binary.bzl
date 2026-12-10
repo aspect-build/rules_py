@@ -267,8 +267,21 @@ def _scie_archive(label, basename):
         "version": version,
     }
 
+def _pex_binary_transition_impl(settings, _attr):
+    flag = str(Label("//py:precompile"))
+    mode = settings[flag]
+    return {flag: "pycache" if mode == "sourceless" else mode}
+
+_pex_binary_transition = transition(
+    implementation = _pex_binary_transition_impl,
+    inputs = [str(Label("//py:precompile"))],
+    outputs = [str(Label("//py:precompile"))],
+)
+
 def _py_python_pex_impl(ctx):
-    binary = ctx.attr.binary
+    binary = _single_target(ctx.attr.binary)
+    if PycInfo in binary and binary[PycInfo].precompile == "sourceless":
+        fail("{}: {} is precompile = \"sourceless\"; a pex packages sources and compiles them on its own interpreter. Use precompile = \"off\" or \"pycache\" for it.".format(ctx.label, binary.label))
     binary_default = binary[DefaultInfo]
 
     # py_venv_exec emits depset([launcher, main]) — the non-executable file is
@@ -441,7 +454,7 @@ def _py_python_pex_impl(ctx):
 def _binary_attr(aspects):
     return attr.label(
         executable = True,
-        cfg = "target",
+        cfg = _pex_binary_transition,
         mandatory = True,
         doc = "The py_binary target to package.",
         aspects = aspects,
@@ -472,6 +485,9 @@ the `binary`'s own interpreter, the one the PEX is built for.
 """,
     ),
     "_pex": attr.label(executable = True, cfg = "exec", default = "//py/tools/pex"),
+    "_allowlist_function_transition": attr.label(
+        default = "@bazel_tools//tools/allowlists/function_transition_allowlist",
+    ),
 }
 
 SCIE_DOC = """\

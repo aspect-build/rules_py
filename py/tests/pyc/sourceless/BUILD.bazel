@@ -1,0 +1,282 @@
+load("//py:defs.bzl", "py_binary", "py_library", "py_pex_binary", "py_pytest_test", "py_test", "py_unittest_test", "py_venv")
+load("//py/tests:analysis_failure_test.bzl", "analysis_failure_test")
+load(":compile_actions_test.bzl", "one_compile_per_source_test")
+load(":defs.bzl", "precompile_under_coverage", "precompile_under_sourceless_flag")
+
+package(default_testonly = True)
+
+py_library(
+    name = "lib",
+    srcs = ["libmod.py"],
+    imports = ["."],
+)
+
+one_compile_per_source_test(
+    name = "one_compile_per_source_test",
+    target_under_test = ":lib",
+)
+
+# `virtual_user` names a virtual dependency that sourceless_test resolves to
+# `resolved_impl`, whose sources are replaced like those of any other dep.
+py_library(
+    name = "virtual_user",
+    virtual_deps = ["resolvedmod"],
+)
+
+py_library(
+    name = "resolved_impl",
+    srcs = ["resolvedmod.py"],
+    imports = ["."],
+)
+
+# A data binary in a mode of its own keeps its sources under a sourceless test.
+py_binary(
+    name = "tool",
+    srcs = ["tool.py"],
+    imports = ["."],
+    main = "tool.py",
+    precompile = "off",
+)
+
+py_test(
+    name = "sourceless_test",
+    srcs = [
+        "mod.py",
+        "sourceless_test.py",
+        "//py/tests/pyc/other:other.py",
+    ],
+    data = [":tool"],
+    imports = ["."],
+    main = "sourceless_test.py",
+    precompile = "sourceless",
+    resolutions = {"resolvedmod": ":resolved_impl"},
+    deps = [
+        ":lib",
+        ":virtual_user",
+    ],
+)
+
+py_binary(
+    name = "app",
+    srcs = [
+        "main.py",
+        "mod.py",
+    ],
+    imports = ["."],
+    main = "main.py",
+    precompile = "sourceless",
+)
+
+precompile_under_coverage(
+    name = "app_under_coverage",
+    binary = ":app",
+)
+
+py_test(
+    name = "coverage_test",
+    srcs = ["coverage_test.py"],
+    data = [":app_under_coverage"],
+    env = {"MODE_FILE": "$(rootpath :app_under_coverage)"},
+    main = "coverage_test.py",
+)
+
+py_test(
+    name = "optimized_sourceless_test",
+    srcs = [
+        "mod.py",
+        "sourceless_test.py",
+        "//py/tests/pyc/other:other.py",
+    ],
+    data = [":tool"],
+    env = {"PYTHONOPTIMIZE": "1"},
+    imports = ["."],
+    interpreter_options = ["-OO"],
+    main = "sourceless_test.py",
+    precompile = "sourceless",
+    resolutions = {"resolvedmod": ":resolved_impl"},
+    deps = [
+        ":lib",
+        ":virtual_user",
+    ],
+)
+
+py_test(
+    name = "unisolated_sourceless_test",
+    srcs = [
+        "mod.py",
+        "sourceless_test.py",
+        "//py/tests/pyc/other:other.py",
+    ],
+    data = [":tool"],
+    imports = ["."],
+    isolated = False,
+    main = "sourceless_test.py",
+    precompile = "sourceless",
+    resolutions = {"resolvedmod": ":resolved_impl"},
+    deps = [
+        ":lib",
+        ":virtual_user",
+    ],
+)
+
+py_pex_binary(
+    name = "app_pex",
+    binary = ":app",
+    tags = ["manual"],
+)
+
+analysis_failure_test(
+    name = "pex_test",
+    expected_error = "a pex packages sources and compiles them on its own interpreter",
+    target_under_test = ":app_pex",
+)
+
+py_venv(
+    name = "venv",
+    srcs = ["mod.py"],
+    imports = ["."],
+    precompile = "sourceless",
+)
+
+py_test(
+    name = "venv_test",
+    srcs = ["venv_test.py"],
+    data = [":venv"],
+    main = "venv_test.py",
+)
+
+# A main of another package, which nothing compiles, ships as its source.
+py_test(
+    name = "entry_main_test",
+    srcs = [
+        "mod.py",
+        "//py/tests/pyc/sourceless/entry:entry.py",
+    ],
+    imports = ["."],
+    main = "//py/tests/pyc/sourceless/entry:entry.py",
+    precompile = "sourceless",
+)
+
+py_unittest_test(
+    name = "unittest_sourceless_test",
+    srcs = ["unittest_sourceless_test.py"],
+    precompile = "sourceless",
+)
+
+py_pytest_test(
+    name = "pytest_sourceless_test",
+    srcs = ["pytest_sourceless_test.py"],
+    precompile = "sourceless",
+    deps = ["@pypi//pytest"],
+)
+
+# A sourceless flag gives tests pycache: runners find tests by source file name.
+py_test(
+    name = "flag_test",
+    srcs = ["discover_main.py"],
+    main = "discover_main.py",
+    tags = ["manual"],
+)
+
+py_unittest_test(
+    name = "flag_unittest",
+    srcs = ["test_discovered.py"],
+    tags = ["manual"],
+)
+
+py_pytest_test(
+    name = "flag_pytest",
+    srcs = ["pytest_sourceless_test.py"],
+    tags = ["manual"],
+    deps = ["@pypi//pytest"],
+)
+
+py_binary(
+    name = "flag_binary",
+    srcs = ["main.py"],
+    main = "main.py",
+    tags = ["manual"],
+)
+
+py_binary(
+    name = "flag_unisolated_binary",
+    srcs = ["main.py"],
+    isolated = False,
+    main = "main.py",
+    tags = ["manual"],
+)
+
+py_binary(
+    name = "flag_optimized_binary",
+    srcs = ["main.py"],
+    interpreter_options = ["-O"],
+    main = "main.py",
+    tags = ["manual"],
+)
+
+py_pex_binary(
+    name = "flag_pex",
+    binary = ":flag_binary",
+    tags = ["manual"],
+)
+
+py_test(
+    name = "exposed_flag_test",
+    srcs = ["discover_main.py"],
+    expose_venv = True,
+    main = "discover_main.py",
+    tags = ["manual"],
+)
+
+py_pytest_test(
+    name = "exposed_pytest",
+    srcs = ["pytest_sourceless_test.py"],
+    expose_venv = True,
+    precompile = "sourceless",
+    tags = ["manual"],
+    deps = ["@pypi//pytest"],
+)
+
+py_binary(
+    name = "exposed_binary",
+    srcs = ["main.py"],
+    expose_venv = True,
+    main = "main.py",
+    tags = ["manual"],
+)
+
+precompile_under_sourceless_flag(
+    name = "modes_under_sourceless_flag",
+    targets = [
+        ":exposed_binary.venv",
+        ":exposed_flag_test.venv",
+        ":exposed_pytest.venv",
+        ":flag_binary",
+        ":flag_optimized_binary",
+        ":flag_pex",
+        ":flag_pytest",
+        ":flag_test",
+        ":flag_unisolated_binary",
+        ":flag_unittest",
+        ":sourceless_test",
+    ],
+)
+
+py_test(
+    name = "test_modes_test",
+    srcs = ["test_modes_test.py"],
+    data = [":modes_under_sourceless_flag"],
+    env = {"MODES_FILE": "$(rootpath :modes_under_sourceless_flag)"},
+    main = "test_modes_test.py",
+)
+
+# Finds its tests by file name, as `manage.py test` does: under the sourceless
+# flag it must still run them.
+py_test(
+    name = "discover_test",
+    srcs = [
+        "discover_main.py",
+        "test_discovered.py",
+    ],
+    main = "discover_main.py",
+)

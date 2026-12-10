@@ -111,8 +111,24 @@ def _py_venv_exec_impl(ctx):
             embedded_args = embedded_args,
             transformed_args = transformed_args,
         )
+
+    # Sourceless ships the main's colocated bytecode in its place; CPython
+    # runs a `.pyc` path like a script.
+    precompile = precompile_mode(ctx)
+    import_sources = vinfo.transitive_sources
+    venv_runfiles = vinfo.runtime_runfiles
+    entrypoint = main
+    if precompile == "sourceless":
+        venv_pyc = venv[PycInfo]
+
+        # A main nothing compiled (another package, a generated file of
+        # another target) ships as its source, like any other uncompiled
+        # source of the sourceless set.
+        entrypoint = venv_pyc.colocated.get(main.short_path, main)
+        import_sources = venv_pyc.sourceless
+        venv_runfiles = vinfo.sourceless_runtime_runfiles
     embedded_args, transformed_args = launcher.append_runfile(
-        file = main,
+        file = entrypoint,
         embedded_args = embedded_args,
         transformed_args = transformed_args,
     )
@@ -135,9 +151,9 @@ def _py_venv_exec_impl(ctx):
     # runtime_runfiles, so a terminal can substitute the source set without
     # re-deriving the rest.
     runfiles = ctx.runfiles(
-        files = ctx.files.data + [main],
-        transitive_files = depset(transitive = [vinfo.transitive_sources] + data_sources),
-    ).merge(vinfo.runtime_runfiles).merge_all(
+        files = ctx.files.data + [entrypoint],
+        transitive_files = depset(transitive = [import_sources] + data_sources),
+    ).merge(venv_runfiles).merge_all(
         [target[DefaultInfo].default_runfiles for target in ctx.attr.data],
     )
     if ctx.attr.include_console_scripts:
@@ -146,13 +162,16 @@ def _py_venv_exec_impl(ctx):
     # The exported bytecode covers what PyInfo.transitive_sources does: the
     # venv's own sources and deps. Python `data` targets' bytecode goes in
     # this binary's runfiles only, beside the sources they carry there.
+    # Sourceless replaces the venv's sources only: `data` targets keep
+    # theirs, with their bytecode beside them.
     pyc = pyc_of([venv])
     tag = venv[PycInfo].tag
     data_pyc = data_pyc_of(ctx.attr.data, tag)
-    precompile = precompile_mode(ctx)
     runfiles_without_pyc = depset([executable_launcher], transitive = [runfiles.files])
     if precompile == "pycache":
         runfiles = runfiles.merge(ctx.runfiles(transitive_files = depset(transitive = [pyc, data_pyc])))
+    elif precompile == "sourceless":
+        runfiles = runfiles.merge(ctx.runfiles(transitive_files = data_pyc))
 
     instrumented_files_info = coverage_common.instrumented_files_info(
         ctx,
@@ -163,7 +182,7 @@ def _py_venv_exec_impl(ctx):
 
     providers = [
         DefaultInfo(
-            files = depset([executable_launcher, main]),
+            files = depset([executable_launcher, entrypoint]),
             executable = executable_launcher,
             runfiles = runfiles,
         ),
@@ -190,6 +209,10 @@ def _py_venv_exec_impl(ctx):
             transitive = pyc,
             own = depset(),
             precompile = precompile,
+            sourceless = venv[PycInfo].sourceless,
+            sourceless_own = depset(),
+            colocated = {},
+            colocated_own = {},
             runfiles_without_pyc = runfiles_without_pyc,
             tag = tag,
             runfiles_bytecode = depset(transitive = [pyc, data_pyc]) if precompile == "pycache" else depset(),
@@ -316,6 +339,15 @@ that must match the terminal's Python environment in `deps`.
 })
 
 _test_attrs = dict({
+    # A sourceless test passes having run nothing when its runner finds tests
+    # by their source file names, so a sourceless flag ships pycache here.
+    "_test_ships_sources": attr.bool(default = True),
+    "sourceless_as_pycache": attr.bool(
+        default = False,
+        doc = """Internal: set by `py_pytest_test`. pytest collects and rewrites `.py` files,
+so `precompile = "sourceless"` ships `pycache` bytecode beside the sources
+instead.""",
+    ),
     # Magic attribute to make coverage --combined_report flag work.
     # There's no docs about this.
     # See https://github.com/bazelbuild/bazel/blob/fde4b67009d377a3543a3dc8481147307bd37d36/tools/test/collect_coverage.sh#L186-L194

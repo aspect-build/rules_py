@@ -452,7 +452,10 @@ or pin a tier to a specific rule via the `py_layer_tier` attr below.
 
 Binaries built with `precompile = "pycache"` (or `--@rules_py//py:precompile=pycache`)
 ship each first-party source's `__pycache__/` bytecode in the same layer as the
-source: a first-party group's layer or the "default" layer. All binaries of one
+source: a first-party group's layer or the "default" layer. Binaries built with
+`precompile = "sourceless"` ship in that layer the Python files their runfiles
+ship: each compiled first-party source's colocated `.pyc` in place of the
+source, while `data` keeps its sources. All binaries of one
 `py_image_layer` must share a precompile mode.
 
 

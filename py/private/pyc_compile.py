@@ -1,13 +1,14 @@
-"""Compile one Python source into PEP 552 hash-based bytecode.
+"""Compile Python sources into PEP 552 hash-based bytecode.
 
-Usage: pyc_compile.py --invalidation-mode MODE --expect-version VERSION SRC DFILE OUT
+Usage: pyc_compile.py --invalidation-mode MODE --expect-version VERSION SRC DFILE OUT...
        pyc_compile.py --invalidation-mode MODE --expect-version VERSION --manifest FILE
 
 MODE is `checked-hash` or `unchecked-hash`. VERSION is the target runtime's
 `MAJOR.MINOR`, or its full version for a prerelease; the compiler refuses to
 emit bytecode the target runtime would reject. DFILE is the source path stored
-in the code objects. A manifest holds SRC, DFILE and OUT of each source, one
-per line, so one process compiles many sources.
+in the code objects. In single-source mode, each OUT gets the same bytecode.
+A manifest holds SRC, DFILE and OUT of each source, one per line, so one
+process compiles many sources.
 """
 
 import argparse
@@ -62,16 +63,25 @@ def main() -> None:
     parser.add_argument("files", nargs="*")
     args = parser.parse_args()
     if args.manifest:
+        if args.files:
+            parser.error("positional paths cannot be combined with --manifest")
         with open(args.manifest) as f:
             files = f.read().splitlines()
-    else:
-        files = args.files
-    if not files or len(files) % 3:
-        parser.error("expected SRC DFILE OUT triples, got {} paths".format(len(files)))
+        if not files or len(files) % 3:
+            parser.error("expected SRC DFILE OUT triples, got {} paths".format(len(files)))
+        check_version(args.expect_version)
+        for i in range(0, len(files), 3):
+            src, dfile, out = files[i : i + 3]
+            data = compile_source(src, dfile, args.invalidation_mode)
+            with open(out, "wb") as f:
+                f.write(data)
+        return
+    if len(args.files) < 3:
+        parser.error("expected SRC DFILE OUT..., got {} paths".format(len(args.files)))
+    src, dfile, *outs = args.files
     check_version(args.expect_version)
-    for i in range(0, len(files), 3):
-        src, dfile, out = files[i : i + 3]
-        data = compile_source(src, dfile, args.invalidation_mode)
+    data = compile_source(src, dfile, args.invalidation_mode)
+    for out in outs:
         with open(out, "wb") as f:
             f.write(data)
 
