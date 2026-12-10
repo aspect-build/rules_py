@@ -15,15 +15,20 @@ back as `cycle in dependency graph`.
 
 Both may form cycles. Binaries, tests and venvs get every library `lazy_deps`
 names in their runfiles, so a deferred import resolves hermetically; type
-checkers see `type_deps` through `PyInfo`, while runs never do.
+checkers see `type_deps` through `PyInfo` and `ImportDirsInfo`, while runs never
+do.
 
 A library cannot consume its own `type_deps`: consuming means depending, and a
 library that depended on a module importing it back would be the cycle Bazel
-rejects. They are consumed by a terminal target, one nothing else depends on:
-a `py_binary` or `py_test` materializes them into `PyInfo.transitive_pyi_files`
-and `PyInfo.pyi_imports`, and a `py_venv` carries them in the same fields of
-`VirtualenvInfo`. Run a type checker that reads `PyInfo` against a `py_binary`
-or `py_test` over the library, not against the library alone.
+rejects. Under `--experimental_dormant_deps`, a `py_library` with `lazy_deps` or
+`type_deps` skips [built-in type checking](type-checking.md) by default (an
+explicit `type_check = True` overrides), because its dormant imports only exist
+once an executable materializes them. They are consumed by a terminal target,
+one nothing else depends on: a `py_binary` or `py_test` materializes them into
+`PyInfo.transitive_pyi_files`, `PyInfo.pyi_imports` and
+`ImportDirsInfo.pyi_import_dirs` — feeding `--@rules_py//py:type_check` on the
+executable the same way `pyi_deps` do — and a `py_venv` carries them in the same
+fields of `VirtualenvInfo` and `ImportDirsInfo`.
 
 ## Requirements
 
