@@ -72,6 +72,20 @@ alias(
     visibility = ["//visibility:public"],
 )
 
+# --@rules_py//py:type_check turns type checking on everywhere; it's off by default.
+alias(
+    name = "type_check",
+    actual = "//py/private/type_check:type_check_flag",
+    visibility = ["//visibility:public"],
+)
+
+# --@rules_py//py:type_check_config=//:ty.toml sets ty's configuration file.
+alias(
+    name = "type_check_config",
+    actual = "//py/private/type_check:config",
+    visibility = ["//visibility:public"],
+)
+
 # PEP 552 invalidation mode of the bytecode in the `pyc` output group:
 # `unchecked-hash` trusts it until Bazel rebuilds it; `checked-hash` makes the
 # runtime re-validate it against its source on every import.
@@ -157,6 +171,7 @@ bzl_library(
     deps = [
         ":toolchains",
         "//py/private/interpreter:extension",
+        "//py/private/toolchain:ty_versions",
     ],
 )
 
@@ -168,7 +183,15 @@ bzl_library(
         "//py/private:scie",
         "//py/private/toolchain:repo",
         "//py/private/toolchain:tools",
+        "//py/private/toolchain:ty",
+        "//py/private/toolchain:ty_versions",
         "@bazel_lib//lib:repositories",
         "@bazel_tools//tools/build_defs/repo:http.bzl",
     ],
+)
+
+bzl_library(
+    name = "config",
+    srcs = ["config.bzl"],
+    visibility = ["//visibility:public"],
 )

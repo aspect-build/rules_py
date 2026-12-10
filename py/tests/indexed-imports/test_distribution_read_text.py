@@ -3,5 +3,6 @@
 import importlib.metadata
 
 # Chained, so nothing holds the Distribution while read_text runs.
-assert "Name: splitgraft_wheel" in importlib.metadata.distribution("splitgraft_wheel").read_text("METADATA")
+metadata = importlib.metadata.distribution("splitgraft_wheel").read_text("METADATA")
+assert metadata is not None and "Name: splitgraft_wheel" in metadata
 assert importlib.metadata.distribution("splitgraft_wheel").read_text("WHEEL") is None

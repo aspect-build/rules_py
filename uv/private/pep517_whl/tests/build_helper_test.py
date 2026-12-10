@@ -6,20 +6,23 @@ import at the top of this file is itself the regression test for that
 guard — before it, importing the module ran the build.
 """
 
+import base64
+import hashlib
 import os
 import sys
 import tempfile
 import unittest
+import zipfile
 from os import makedirs, path
 from unittest import mock
 
 from uv.private.pep517_whl.tools import build_helper
 
 
-def _make_executable(directory: str, name: str) -> str:
+def _make_executable(directory: str, name: str, content: str = "#!/bin/sh\n") -> str:
     exe = path.join(directory, name)
     with open(exe, "w") as f:
-        f.write("#!/bin/sh\n")
+        f.write(content)
     os.chmod(exe, 0o755)
     return exe
 
@@ -836,6 +839,94 @@ class MsvcCompilerEnvTest(unittest.TestCase):
             env = build_helper._compiler_env(tmp)
         self.assertNotIn("DISTUTILS_USE_SDK", env)
         self.assertIn("CC", env)
+
+
+@unittest.skipIf(os.name == "nt", "the rustc wrapper is a script")
+class RemapRustPathsTest(unittest.TestCase):
+    def _echo_rustc(self, tmp: str) -> str:
+        return _make_executable(tmp, "rustc", '#!/bin/sh\nprintf \'%s\\n\' "$@"\n')
+
+    def test_rustc_gets_the_remap_before_its_args(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {"RUSTC": self._echo_rustc(tmp), "RUSTFLAGS": "-g"}
+            build_helper._remap_rust_paths(env, tmp, "/sandbox/execroot")
+            argv = _run_wrapper(env["RUSTC"], ["--crate-name", "x"])
+        self.assertEqual(["--remap-path-prefix=/sandbox/execroot=.", "--crate-name", "x"], argv)
+        self.assertEqual("-g", env["RUSTFLAGS"])
+        self.assertNotIn("CARGO_ENCODED_RUSTFLAGS", env)
+        self.assertNotIn("CARGO_BUILD_RUSTFLAGS", env)
+
+    def test_remap_wraps_the_cross_sysroot_wrapper(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            target_rustc = path.join(tmp, "target_tc", "bin", "rustc")
+            makedirs(path.dirname(target_rustc))
+            self._echo_rustc(path.dirname(target_rustc))
+            makedirs(path.join(tmp, "target_tc", "lib", "rustlib"))
+            host_sysroot = path.join(tmp, "host_sysroot")
+            makedirs(path.join(host_sysroot, "lib", "rustlib"))
+            env = {"CC": "/wrap/cc", "RUSTC": target_rustc, "RULES_PY_RUST_HOST_SYSROOT": host_sysroot}
+            # Same order as main().
+            build_helper._configure_cargo_cross_env(env, tmp, "linux", "aarch64", "glibc")
+            build_helper._remap_rust_paths(env, tmp, "/sandbox/execroot")
+            argv = _run_wrapper(env["RUSTC"], ["-vV"])
+            merged = path.join(tmp, ".rust_sysroot")
+        self.assertEqual(["--sysroot", merged, "--remap-path-prefix=/sandbox/execroot=.", "-vV"], argv)
+
+    def test_without_rustc_nothing_is_wrapped(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {}
+            build_helper._remap_rust_paths(env, tmp, "/sandbox/execroot")
+        self.assertEqual({}, env)
+
+
+class StabilizeSbomsTest(unittest.TestCase):
+    _SBOM = "pkg-1.0.dist-info/sboms/pkg.cyclonedx.json"
+    _RECORD = "pkg-1.0.dist-info/RECORD"
+
+    def _write_wheel(self, directory: str, source_root: str) -> str:
+        sbom = '{"bom-ref": "path+file://%s#pkg@1.0"}' % source_root
+        wheel = path.join(directory, "pkg-1.0-cp312-cp312-linux_x86_64.whl")
+        with zipfile.ZipFile(wheel, "w") as zf:
+            zf.writestr("pkg/__init__.py", "")
+            zf.writestr(self._SBOM, sbom)
+            zf.writestr(
+                self._RECORD,
+                "pkg/__init__.py,sha256=x,0\n{},sha256=y,{}\n{},,\n".format(self._SBOM, len(sbom), self._RECORD),
+            )
+        return wheel
+
+    def test_source_url_is_percent_encoded_like_cargo(self) -> None:
+        self.assertEqual("file:///s%20b/x%23y", build_helper._sbom_source_url("/s b/x#y"))
+        self.assertEqual("file:///C:/a%20b/pkg", build_helper._sbom_source_url("C:\\a b\\pkg"))
+
+    def test_source_root_becomes_its_basename(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            first = self._write_wheel(tmp, "/sandbox/1/worktree/pkg-1.0")
+            build_helper._stabilize_sboms(first, "/sandbox/1/worktree/pkg-1.0")
+            with zipfile.ZipFile(first) as zf:
+                first_sbom = zf.read(self._SBOM)
+                record = zf.read(self._RECORD).decode()
+                names = zf.namelist()
+            os.remove(first)
+            second = self._write_wheel(tmp, "/sandbox/2/worktree/pkg-1.0")
+            build_helper._stabilize_sboms(second, "/sandbox/2/worktree/pkg-1.0")
+            with zipfile.ZipFile(second) as zf:
+                second_sbom = zf.read(self._SBOM)
+        self.assertEqual(b'{"bom-ref": "path+file:///pkg-1.0#pkg@1.0"}', first_sbom)
+        self.assertEqual(first_sbom, second_sbom)
+        self.assertEqual(["pkg/__init__.py", self._SBOM, self._RECORD], names)
+        digest = base64.urlsafe_b64encode(hashlib.sha256(first_sbom).digest()).rstrip(b"=").decode()
+        self.assertIn("{},sha256={},{}\n".format(self._SBOM, digest, len(first_sbom)), record)
+        self.assertIn("pkg/__init__.py,sha256=x,0\n", record)
+
+    def test_wheel_without_the_source_root_is_untouched(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            wheel = self._write_wheel(tmp, "/elsewhere/pkg-1.0")
+            with open(wheel, "rb") as f:
+                before = f.read()
+            build_helper._stabilize_sboms(wheel, "/sandbox/worktree/pkg-1.0")
+            with open(wheel, "rb") as f:
+                self.assertEqual(before, f.read())
 
 
 if __name__ == "__main__":

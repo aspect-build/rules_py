@@ -371,7 +371,7 @@ Build and run a Python binary.
 
 Splits the call into a sibling `py_venv` (which carries srcs / deps
 / pyi_deps / imports / virtual_deps / resolutions / package_collisions /
-include_*_site_packages / interpreter_options) plus a thin launcher
+include_*_site_packages / indexed_imports / interpreter_options) plus a thin launcher
 rule that exec's that venv's interpreter. Set `expose_venv = True`
 to make the sibling a first-class `:{name}.venv` target — runnable
 (`bazel run :{name}.venv` drops into the hermetic interpreter) and
@@ -499,8 +499,8 @@ the node of the library it stands for, or to `@rules_py//py:no_lazy_graph`.
 | :------------- | :------------- | :------------- |
 | <a id="py_library-name"></a>name |  Name of the library.   |  none |
 | <a id="py_library-lazy_deps"></a>lazy_deps |  Libraries imported inside function bodies, which may form cycles with this one. Until materialization can follow one lazy edge to the next, list the transitive closure: if `:b` lazily imports `:c`, a library that lazily imports `:b` lists both.   |  `[]` |
-| <a id="py_library-type_deps"></a>type_deps |  Libraries imported only under `if TYPE_CHECKING:`, which may form cycles with this one. The library itself cannot consume them: consuming means depending, and a library that depended on a module that imports it back would be the very cycle Bazel rejects. They are consumed by a terminal target, one nothing else depends on: a `py_binary` or `py_test` materializes them into `PyInfo.transitive_pyi_files` and `PyInfo.pyi_imports` only, where a type checker reads them, and a `py_venv` carries them in the same fields of `VirtualenvInfo`; they never reach runfiles. A type check that reads `PyInfo` therefore runs against a `py_binary` or `py_test` over the library, not against the library alone. The same one-edge limit as `lazy_deps` applies, but nothing checks it: a missing entry only hides types from the checker.   |  `[]` |
-| <a id="py_library-kwargs"></a>kwargs |  Attributes of the `py_library` rule: `srcs`, `deps`, `pyi_deps`, `pyi_srcs`, `data`, `imports`, `resolutions`, `virtual_deps` and the common attributes.   |  none |
+| <a id="py_library-type_deps"></a>type_deps |  Libraries imported only under `if TYPE_CHECKING:`, which may form cycles with this one. The library itself cannot consume them: consuming means depending, and a library that depended on a module that imports it back would be the very cycle Bazel rejects, so under `--experimental_dormant_deps` a library with `type_deps` skips its own type check by default (an explicit `type_check = True` overrides). They are consumed by a terminal target, one nothing else depends on: a `py_binary` or `py_test` materializes them into `PyInfo.transitive_pyi_files`, `PyInfo.pyi_imports`, and `ImportDirsInfo.pyi_import_dirs` — feeding `--@rules_py//py:type_check` on the executable the same way `pyi_deps` do — and a `py_venv` carries them in the same fields of `VirtualenvInfo` and `ImportDirsInfo`; they never reach runfiles. The same one-edge limit as `lazy_deps` applies, but nothing checks it: a missing entry only hides types from the checker.   |  `[]` |
+| <a id="py_library-kwargs"></a>kwargs |  Attributes of the `py_library` rule: `srcs`, `deps`, `pyi_deps`, `pyi_srcs`, `data`, `imports`, `resolutions`, `type_check`, `virtual_deps` and the common attributes.   |  none |
 
 
 <a id="py_pytest_main"></a>

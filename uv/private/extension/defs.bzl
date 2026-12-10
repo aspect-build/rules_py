@@ -304,13 +304,14 @@ def _parse_projects(module_ctx, hub_specs):
                 override.toolchains or
                 override.env or
                 override.config_settings or
+                override.cc_deps or
                 override.monitor_memory or
                 override.resource_set != "default"
             )
             if has_target and has_modifications:
                 fail("uv.override_package() for '{}': `target` is mutually exclusive with modification attributes. Use `target` for full replacement OR build, patch, and data attributes for modifications, not both.".format(override.name))
             if not has_target and not has_modifications:
-                fail("uv.override_package() for '{}': must specify either `target` for full replacement or at least one modification attribute (testonly, console_scripts, pre_build_patches, post_install_patches, exclude_glob, extra_deps, extra_data, toolchains, env, monitor_memory, resource_set).".format(override.name))
+                fail("uv.override_package() for '{}': must specify either `target` for full replacement or at least one modification attribute (testonly, console_scripts, pre_build_patches, post_install_patches, exclude_glob, extra_deps, extra_data, toolchains, env, config_settings, cc_deps, monitor_memory, resource_set).".format(override.name))
 
         unscoped_matches = {i: 0 for i, override in enumerate(mod.tags.override_package) if override.lock == None}
 
@@ -585,6 +586,7 @@ def _parse_projects(module_ctx, hub_specs):
                         pre_build_patch_strip = pkg_override.pre_build_patch_strip,
                         supported = [],
                         toolchains = pkg_override.toolchains,
+                        cc_deps = pkg_override.cc_deps,
                     )
                 if sdist:
                     project_has_sbuilds = True
@@ -627,17 +629,20 @@ def _parse_projects(module_ctx, hub_specs):
                         pre_build_patches = [str(p) for p in pkg_override.pre_build_patches]
                         pre_build_patch_strip = pkg_override.pre_build_patch_strip
 
-                    # `toolchains` / `env` on `uv.override_package` augment
-                    # the defaults baked into sdist_build's BUILD template —
-                    # they don't replace them. Empty == no augmentation.
+                    # `toolchains` / `env` / `cc_deps` on `uv.override_package`
+                    # augment the defaults baked into sdist_build's BUILD
+                    # template; they don't replace them. Empty == no
+                    # augmentation.
                     extra_toolchains = []
                     extra_env = {}
+                    extra_cc_deps = []
                     config_settings = {}
                     monitor_memory = False
                     resource_set = "default"
                     if pkg_override:
                         extra_toolchains = [str(t) for t in pkg_override.toolchains]
                         extra_env = pkg_override.env
+                        extra_cc_deps = [str(d) for d in pkg_override.cc_deps]
                         config_settings = pkg_override.config_settings
                         monitor_memory = pkg_override.monitor_memory
                         resource_set = pkg_override.resource_set
@@ -653,6 +658,7 @@ def _parse_projects(module_ctx, hub_specs):
                         package_install = install_target,
                         extra_toolchains = extra_toolchains,
                         extra_env = extra_env,
+                        extra_cc_deps = extra_cc_deps,
                         config_settings = config_settings,
                         monitor_memory = monitor_memory,
                         resource_set = resource_set,
@@ -930,6 +936,8 @@ def _uv_impl(module_ctx):
             sbuild_kwargs["extra_toolchains"] = sbuild_cfg.extra_toolchains
         if sbuild_cfg.extra_env:
             sbuild_kwargs["extra_env"] = sbuild_cfg.extra_env
+        if sbuild_cfg.extra_cc_deps:
+            sbuild_kwargs["extra_cc_deps"] = sbuild_cfg.extra_cc_deps
         if sbuild_cfg.config_settings:
             sbuild_kwargs["config_settings"] = sbuild_cfg.config_settings
         if sbuild_cfg.monitor_memory:
@@ -1081,6 +1089,10 @@ _override_package_tag = tag_class(
         "config_settings": attr.string_list_dict(
             default = {},
             doc = "PEP 517 `config_settings` for this package's build backend. Each key maps to a list of values: a single value reaches the backend as a string, several as a list. Keys and their meaning are defined by the backend, e.g. `{\"setup-args\": [\"-Dblas=none\"]}` for meson-python or `{\"cmake.define.FOO\": [\"1\"]}` for scikit-build-core. Applies to pure and native source builds.",
+        ),
+        "cc_deps": attr.label_list(
+            default = [],
+            doc = "CcInfo targets whose transitive headers, defines, include paths, and static archives are wired into the native sdist build (compile via CPPFLAGS, archives into the link post-object). Setuptools-backend sdists on non-MSVC toolchains only. Each label is referenced from the generated external build repository, so the target must be visible to it (e.g. `//visibility:public`).",
         ),
         "pre_build_patches": attr.label_list(
             default = [],

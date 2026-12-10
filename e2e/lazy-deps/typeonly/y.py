@@ -9,6 +9,6 @@ if TYPE_CHECKING:
 class Y:
     """Refers to X in annotations only."""
 
-    def pair(self, other: "X") -> tuple["Y", "X"]:
-        """Pairs this Y with an X."""
+    def pair(self, other: "X | None") -> tuple["Y", "X | None"]:
+        """Pairs this Y with an X or None."""
         return (self, other)
