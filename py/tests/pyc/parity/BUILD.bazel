@@ -1,4 +1,5 @@
 load("//py:defs.bzl", "py_binary", "py_image_layer", "py_library", "py_test", "py_venv")
+load("//py/tests/indexed-imports:defs.bzl", "indexed_imports_test")
 load("//py/tests/pyc/binary:defs.bzl", "runfiles_manifest")
 
 package(default_testonly = True)
@@ -142,4 +143,100 @@ py_test(
         ":venv_app_runfiles",
     ],
     main = "parity_test.py",
+)
+
+# Sourceless replaces sources only where the runfiles do: a library's data,
+# the binary's own data and an `off` binary in data keep their sources, and
+# the image ships what the runfiles ship, for a pinned version too.
+py_library(
+    name = "helperdep",
+    srcs = ["helperdep.py"],
+    imports = ["."],
+)
+
+py_binary(
+    name = "helper_bin",
+    srcs = ["helper.py"],
+    main = "helper.py",
+    precompile = "off",
+    tags = ["manual"],
+    deps = [":helperdep"],
+)
+
+[
+    py_binary(
+        name = name,
+        srcs = ["main.py"],
+        data = [
+            ":bindata",
+            ":helper_bin",
+        ],
+        main = "main.py",
+        precompile = "sourceless",
+        python_version = version,
+        resolutions = {"resolvedp": ":resolvedp_impl"},
+        tags = ["manual"],
+        deps = [
+            ":aliased",
+            ":lib",
+            ":virtual_user",
+        ],
+    )
+    for name, version in [
+        ("sourceless_app", None),
+        ("sourceless_app_312", "3.12"),
+    ]
+]
+
+[
+    runfiles_manifest(
+        name = name + "_runfiles",
+        binary = ":" + name,
+        precompile_flag = "off",
+    )
+    for name in [
+        "sourceless_app",
+        "sourceless_app_312",
+    ]
+]
+
+[
+    py_image_layer(
+        name = name + "_layers",
+        binaries = [":" + name],
+        tags = ["manual"],
+    )
+    for name in [
+        "sourceless_app",
+        "sourceless_app_312",
+    ]
+]
+
+[
+    py_test(
+        name = name + "_parity_test",
+        srcs = ["parity_test.py"],
+        args = [
+            "--sourceless",
+            "$(rootpath :{}_runfiles)".format(name),
+            "$(rootpaths :{}_layers)".format(name),
+        ],
+        data = [
+            ":{}_layers".format(name),
+            ":{}_runfiles".format(name),
+        ],
+        env = {"PARITY_ARGS": "--sourceless $(rootpath :{0}_runfiles) $(rootpaths :{0}_layers)".format(name)},
+        main = "parity_test.py",
+    )
+    for name in [
+        "sourceless_app",
+        "sourceless_app_312",
+    ]
+]
+
+# With the import index the venv generates a module of its own, which a
+# sourceless image ships as the same bytecode its runfiles do.
+indexed_imports_test(
+    name = "sourceless_app_indexed_parity_test",
+    binary = ":sourceless_app_parity_test",
 )

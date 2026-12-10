@@ -1,6 +1,7 @@
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("//py:defs.bzl", "py_binary", "py_image_layer", "py_layer_tier", "py_library", "py_test", "py_venv")
 load("//py/tests:analysis_failure_test.bzl", "analysis_failure_test")
+load("//py/tests/indexed-imports:defs.bzl", "indexed_imports_test")
 
 py_library(
     name = "grouped",
@@ -29,6 +30,7 @@ py_library(
     for mode in [
         "off",
         "pycache",
+        "sourceless",
     ]
 ]
 
@@ -58,6 +60,7 @@ py_layer_tier(
     for mode in [
         "off",
         "pycache",
+        "sourceless",
     ]
 ]
 
@@ -75,6 +78,21 @@ py_layer_tier(
         "pycache",
     ]
 ]
+
+py_test(
+    name = "sourceless_layers_test",
+    srcs = ["sourceless_layers_test.py"],
+    args = ["$(rootpaths :sourceless_layers)"],
+    data = [":sourceless_layers"],
+    env = {"LAYERS": "$(rootpaths :sourceless_layers)"},
+    main = "sourceless_layers_test.py",
+)
+
+# The same image with the import index, whose module the venv generates.
+indexed_imports_test(
+    name = "sourceless_layers_indexed_test",
+    binary = ":sourceless_layers_test",
+)
 
 py_image_layer(
     name = "mixed_layers",
