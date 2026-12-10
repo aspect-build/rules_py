@@ -43,6 +43,11 @@ workspace above must not carry: its `.bazelrc` turns it on, so `lazy_deps`
 become dormant dependencies of each library's `.lazy` node. Its
 `test.sh` asserts that the same cycle fails as eager deps and without the flag.
 
+`sdist-contents-cache` needs a repo contents cache that outlives
+`clean --expunge`. Its `test.sh` generates a workspace whose sdist comes from a
+hash-less `file://` URL, swaps the archive at the same URL, and asserts that
+`sdist_build` regenerates its `BUILD` instead of serving the old one.
+
 `rules-lint-ty` type-checks rules_py targets with aspect_rules_lint's ty aspect,
 proving that `pyi_deps` resolve for ty while staying out of the runnable
 program. It needs the same compatibility flag, since rules_lint reads
@@ -83,7 +88,8 @@ Each job runs `aspect test //...` first, then its `test.sh` (if it has one):
 - `interpreter-runtime-metadata` — `//...` then `test.sh`.
 - `rules-python-interop` — `//...` then `test.sh` (the exec-tools version sweep needs a
   top-level `bazel run` under each version flag).
-- `interpreter-toolchain-settings`, `interpreter-input-validation` — `//...` runs a
+- `interpreter-toolchain-settings`, `interpreter-input-validation`,
+  `sdist-contents-cache` — `//...` runs a
   dumb `build_test` smoke target, then `test.sh` does the real work (config-flag /
   failure-assertion / nested-module checks that can't be `sh_test`s under `//...`).
 - `interpreter-build-config` — `//...` asserts a valid `build_config` resolves and
