@@ -21,7 +21,7 @@ import os
 import sys
 import zipfile
 
-from bazel_tools.tools.python.runfiles import runfiles
+import runfiles
 
 _WHL_FILE = "_main/uv/private/pep517_whl/tests/cc_deps/executable/whl.whl"
 
@@ -30,7 +30,7 @@ def main() -> None:
     r = runfiles.Create()
     assert r is not None, "runfiles unavailable"
 
-    whl_file = r.Rlocation(_WHL_FILE)
+    whl_file = r.Rlocation(_WHL_FILE, source_repo="")
     assert whl_file and os.path.isfile(whl_file), "wheel output missing: {}".format(whl_file)
 
     extract_dir = os.path.join(os.environ["TEST_TMPDIR"], "wheel_extract")
