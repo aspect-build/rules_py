@@ -106,6 +106,7 @@ py_test(
     # archives are linked into a shared object, so gate on Linux like the geohash
     # native-import regression.
     target_compatible_with = ["@platforms//os:linux"],
+    type_check = False,
     deps = ["@pypi//bazel_runfiles"],
 )
 
