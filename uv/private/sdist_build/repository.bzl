@@ -55,6 +55,7 @@ def _run_configure_tool(repository_ctx, archive_path, available_deps):
             cmd.append(arg)
     cmd.extend([str(archive_path), str(context_path)])
 
+    repository_ctx.watch(archive_path)
     result = repository_ctx.execute(cmd, timeout = 30)
     repository_ctx.delete(context_path)
     if result.return_code != 0:
