@@ -193,14 +193,22 @@ py_pytest_test(
 
 py_binary(
     name = "flag_binary",
-    srcs = ["main.py"],
+    srcs = [
+        "main.py",
+        "mod.py",
+    ],
+    imports = ["."],
     main = "main.py",
     tags = ["manual"],
 )
 
 py_binary(
     name = "flag_unisolated_binary",
-    srcs = ["main.py"],
+    srcs = [
+        "main.py",
+        "mod.py",
+    ],
+    imports = ["."],
     isolated = False,
     main = "main.py",
     tags = ["manual"],
@@ -208,7 +216,11 @@ py_binary(
 
 py_binary(
     name = "flag_optimized_binary",
-    srcs = ["main.py"],
+    srcs = [
+        "main.py",
+        "mod.py",
+    ],
+    imports = ["."],
     interpreter_options = ["-O"],
     main = "main.py",
     tags = ["manual"],
@@ -239,8 +251,12 @@ py_pytest_test(
 
 py_binary(
     name = "exposed_binary",
-    srcs = ["main.py"],
+    srcs = [
+        "main.py",
+        "mod.py",
+    ],
     expose_venv = True,
+    imports = ["."],
     main = "main.py",
     tags = ["manual"],
 )

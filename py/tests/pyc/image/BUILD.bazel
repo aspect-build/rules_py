@@ -115,7 +115,10 @@ py_venv(
     name = "venv",
     srcs = ["main.py"],
     precompile = "off",
-    deps = [":plain"],
+    deps = [
+        ":grouped",
+        ":plain",
+    ],
 )
 
 py_image_layer(
