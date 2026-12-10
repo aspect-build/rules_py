@@ -99,10 +99,61 @@ def _parse_sha256sums_build_config_test_impl(ctx):
 
 parse_sha256sums_build_config_test = unittest.make(_parse_sha256sums_build_config_test_impl)
 
+def _fetch_release_index_local_sha256sums_test_impl(ctx):
+    env = unittest.begin(ctx)
+
+    reads = []
+    downloads = []
+    module_ctx = struct(
+        read = lambda label: reads.append(label) or _SHA256SUMS,
+        download = lambda **kwargs: downloads.append(kwargs),
+        path = lambda name: name,
+        report_progress = lambda msg: None,
+    )
+    modes = extension_testlib.resolve_modes("install_only")
+    label = Label("//py/private/interpreter/tests:SHA256SUMS")
+
+    # Even when facts hold a stale entry for this (date, base_url, build_config),
+    # the local file must win and facts must not be consulted.
+    stale_facts = {
+        "release_index_v2_{}_https://example.invalid_install_only".format(_RELEASE_DATE): {
+            "3.13/{}/default".format(_LINUX_GNU): {"sha256": "stale", "filename": "stale", "full_version": "3.13.0"},
+        },
+    }
+    index = extension_testlib.fetch_release_index(module_ctx, _RELEASE_DATE, "https://example.invalid", "install_only", modes, stale_facts, label)
+
+    asserts.equals(env, [label], reads)
+    asserts.equals(env, [], downloads)
+    asserts.equals(env, "bbb2", index["3.13/{}/default".format(_LINUX_GNU)]["sha256"])
+
+    return unittest.end(env)
+
+fetch_release_index_local_sha256sums_test = unittest.make(_fetch_release_index_local_sha256sums_test_impl)
+
+def _parse_sha256sums_rejects_mismatched_date_and_slashes_test_impl(ctx):
+    env = unittest.begin(ctx)
+
+    modes = extension_testlib.resolve_modes("install_only")
+    malformed = "\n".join([
+        "1111  cpython-3.13.9+20260101-x86_64-unknown-linux-gnu-install_only.tar.gz",
+        "2222  cpython-3.13.9/../evil+20260303-x86_64-unknown-linux-gnu-install_only.tar.gz",
+        "3333  cpython-3.13.9\\evil+20260303-x86_64-unknown-linux-gnu-install_only.tar.gz",
+    ])
+    index = extension_testlib.parse_sha256sums(malformed, _RELEASE_DATE, modes)
+    asserts.equals(env, {}, index)
+
+    return unittest.end(env)
+
+parse_sha256sums_rejects_mismatched_date_and_slashes_test = unittest.make(
+    _parse_sha256sums_rejects_mismatched_date_and_slashes_test_impl,
+)
+
 def extension_test_suite():
     unittest.suite(
         "extension_tests",
         resolve_modes_test,
         parse_sha256sums_test,
         parse_sha256sums_build_config_test,
+        fetch_release_index_local_sha256sums_test,
+        parse_sha256sums_rejects_mismatched_date_and_slashes_test,
     )

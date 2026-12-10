@@ -9,6 +9,7 @@ attrs to the auto-generated sibling.
 load("@bazel_lib//lib:expand_make_vars.bzl", "expand_locations", "expand_variables")
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@hermetic_launcher//launcher:lib.bzl", "launcher")
+load("//py/private:import_dirs_info.bzl", "ImportDirsInfo")
 load("//py/private:lazy_graph.bzl", "HAS_DORMANT_DEPS", "PyLazyClosureInfo")
 load("//py/private:py_info.bzl", "PyInfo")
 load("//py/private:py_info_interop.bzl", "RulesPythonPyInfo", "get_transitive_sources", "has_py_info")
@@ -181,6 +182,7 @@ def _py_venv_exec_impl(ctx):
             virtual_dependencies = depset(),
             virtual_resolutions = depset(),
         ),
+        venv[ImportDirsInfo],
         instrumented_files_info,
         RunEnvironmentInfo(
             environment = passed_env,
@@ -348,7 +350,7 @@ py_venv_exec = rule(
     attrs = _attrs,
     executable = True,
     toolchains = [launcher.finalizer_toolchain_type, launcher.template_toolchain_type],
-    provides = [DefaultInfo, PyInfo, PycInfo] + ([PyLazyClosureInfo] if HAS_DORMANT_DEPS else []),
+    provides = [DefaultInfo, ImportDirsInfo, PyInfo, PycInfo] + ([PyLazyClosureInfo] if HAS_DORMANT_DEPS else []),
 )
 
 py_venv_exec_test = rule(
@@ -357,5 +359,5 @@ py_venv_exec_test = rule(
     attrs = _attrs | _test_attrs,
     test = True,
     toolchains = [launcher.finalizer_toolchain_type, launcher.template_toolchain_type],
-    provides = [DefaultInfo, PyInfo, PycInfo] + ([PyLazyClosureInfo] if HAS_DORMANT_DEPS else []),
+    provides = [DefaultInfo, ImportDirsInfo, PyInfo, PycInfo] + ([PyLazyClosureInfo] if HAS_DORMANT_DEPS else []),
 )

@@ -60,7 +60,7 @@ def py_library(name, lazy_deps = [], type_deps = [], **kwargs):
             missing entry only hides types from the checker.
         **kwargs: Attributes of the `py_library` rule: `srcs`, `deps`,
             `pyi_deps`, `pyi_srcs`, `data`, `imports`, `resolutions`,
-            `virtual_deps` and the common attributes.
+            `type_check`, `virtual_deps` and the common attributes.
     """
     if not HAS_DORMANT_DEPS:
         kwargs["deps"] = _plus(kwargs.get("deps"), lazy_deps)
@@ -76,6 +76,10 @@ def py_library(name, lazy_deps = [], type_deps = [], **kwargs):
             LAZY_DEPS_ENABLED: [],
             "//conditions:default": lazy_deps,
         }))
+
+        # A library's dormant lazy_deps are not in its dependency graph until an
+        # executable materializes them, so its imports of them can't be checked here.
+        kwargs.setdefault("type_check", False)
     type_deps = type_deps or []
     pyi_deps = kwargs.pop("pyi_deps", None)
     if type_deps:

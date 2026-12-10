@@ -1,5 +1,6 @@
 """In `pycache` mode imports load the shipped bytecode; otherwise none ships."""
 
+import importlib.machinery
 import importlib.util
 import os
 import sys
@@ -22,11 +23,15 @@ class BinaryBytecodeTest(unittest.TestCase):
 
     def assert_module(self, name: str) -> None:
         spec = importlib.util.find_spec(name)
+        assert spec is not None and spec.cached is not None
         self.assert_shipped(spec.cached)
         if PYCACHE:
-            spec.loader.source_to_code = _refuse_source
+            assert isinstance(spec.loader, importlib.machinery.SourceFileLoader)
+            setattr(spec.loader, "source_to_code", _refuse_source)
+            code = spec.loader.get_code(name)
+            assert code is not None
             namespace: dict[str, object] = {}
-            exec(spec.loader.get_code(name), namespace)
+            exec(code, namespace)
             self.assertEqual(namespace["VALUE"], name)
 
     def test_nothing_writes_bytecode(self) -> None:

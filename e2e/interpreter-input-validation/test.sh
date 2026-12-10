@@ -30,6 +30,51 @@ expect_failure() {
     fi
 }
 
+# The inverse of expect_failure: the extension must evaluate and the query must
+# list the expected target.
+expect_success() {
+    local fixture="$1"
+    local expected="$2"
+
+    if ! (
+        cd "$case_dir/$fixture" &&
+            "$BAZEL" query --lockfile_mode=off -- '@python_interpreters//:*'
+    ) >"$failure_log" 2>&1; then
+        cat "$failure_log" >&2
+        fail "$fixture unexpectedly failed"
+    fi
+    if ! grep -Fq "$expected" "$failure_log"; then
+        cat "$failure_log" >&2
+        fail "$fixture did not list: $expected"
+    fi
+}
+
+# A release index read from a local file must not be cached in the lockfile
+# facts under the base_url it did not come from.
+expect_no_cached_index() {
+    local fixture="$1"
+    local needle="$2"
+    local lock="$case_dir/$fixture/MODULE.bazel.lock"
+
+    rm -f "$lock"
+    if ! (
+        cd "$case_dir/$fixture" &&
+            "$BAZEL" query --lockfile_mode=update -- '@python_interpreters//:*'
+    ) >"$failure_log" 2>&1; then
+        cat "$failure_log" >&2
+        rm -f "$lock"
+        fail "$fixture unexpectedly failed"
+    fi
+    if [[ ! -f "$lock" ]]; then
+        fail "$fixture did not write a lockfile to inspect"
+    fi
+    if grep -Fq "$needle" "$lock"; then
+        rm -f "$lock"
+        fail "$fixture cached the local release index under $needle"
+    fi
+    rm -f "$lock"
+}
+
 # Like expect_failure, but the failure is a rule-analysis error (not a
 # module-extension evaluation error), so drive it with `build` on a target.
 expect_analysis_failure() {
@@ -58,6 +103,17 @@ expect_failure \
 expect_failure \
     root-invalid-release \
     "PBS release identifiers must be eight decimal digits, got '2026-03-03'"
+expect_failure \
+    root-invalid-sha256sums-key \
+    "interpreters.configure(sha256sums) has a key '20260101' that is not in releases."
+# A checked-in SHA256SUMS resolves the index without reaching base_url, which
+# is unresolvable in this fixture.
+expect_success \
+    local-sha256sums \
+    "@python_interpreters//"
+expect_no_cached_index \
+    local-sha256sums \
+    "example.invalid"
 # Dependency modules do not own release selection. The invalid root tag must be
 # reached without rejecting the dependency's deliberately invalid release tag.
 expect_failure \
@@ -75,5 +131,7 @@ expect_analysis_failure \
     system-interpreter-runtime \
     //:venv_sys \
     "must provide an in-build \`interpreter\` file"
+
+bash "$case_dir/python-version-scope/test.sh"
 
 echo "PASS: interpreter configuration is validated at the owning module boundary"

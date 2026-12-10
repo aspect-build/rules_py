@@ -57,6 +57,24 @@ class ImportIndexTest(unittest.TestCase):
         self.assertFalse(any(row.startswith(("I\t", "D\t")) for row in index))
         self.assertTrue(any("_aspect_rules_py_import_index" in row for row in pth))
 
+    def test_workspace_root_is_indexed_like_nested_roots(self) -> None:
+        index, pth = self._generate(
+            [
+                "R\t_main",
+                "R\t_main/project",
+                "S\tproject/service.py",
+                "S\ttool.py",
+            ]
+        )
+
+        self.assertIn("R\tF\t../../../_main", index)
+        self.assertIn("R\tF\t../../../_main/project", index)
+        # `import project.service` still resolves through the workspace root.
+        self.assertIn("P\tproject\t1", index)
+        self.assertIn("P\ttool\t1", index)
+        self.assertIn("P\tservice\t2", index)
+        self.assertNotIn("../../../_main", pth)
+
     def test_shared_first_party_namespaces_retain_each_owner(self) -> None:
         index, _ = self._generate(
             [
