@@ -1,5 +1,10 @@
 # Python version project scoping
 
+> [!NOTE]
+> **Experimental:** Python version project scoping relies on Bazel 9.2+ project
+> scoping (`PROJECT.scl`, `scope = "project"`) and may change or be removed
+> outside semver if Bazel's project scoping changes.
+
 A Python binding and its build tools need the selected interpreter version; a
 C++ or Rust library underneath the binding usually does not. Bazel's project
 scope lets the root module name the packages that own the

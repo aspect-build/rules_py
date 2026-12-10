@@ -72,6 +72,10 @@ def _config_impl(module_ctx):
 python_config = module_extension(
     doc = """Global configuration for rules_py, independent of interpreter provisioning.
 
+Experimental: Python version project scoping relies on Bazel 9.2+ project
+scoping (`PROJECT.scl`, `scope = "project"`) and may change or be removed
+outside semver if Bazel's project scoping changes.
+
 Only the root module may opt into Python version project scoping; dependency
 module tags are ignored. The root
 `//:PROJECT.scl` defines which targets retain version transitions. Unowned targets
@@ -79,8 +83,15 @@ reset to the invocation's baseline. Omitting the tag preserves existing behavior
 """,
     implementation = _config_impl,
     tag_classes = {
-        "python_version_scope": tag_class(attrs = {
-            "scope": attr.string(mandatory = True, values = ["universal", "project"]),
-        }),
+        "python_version_scope": tag_class(
+            doc = """Experimental: configure whether `@rules_py//py:python_version` uses `"universal"` or `"project"` scope.
+
+Relies on Bazel 9.2+ project scoping (`PROJECT.scl`, `scope = "project"`) and
+may change or be removed outside semver if Bazel's project scoping changes.
+""",
+            attrs = {
+                "scope": attr.string(mandatory = True, values = ["universal", "project"]),
+            },
+        ),
     },
 )
