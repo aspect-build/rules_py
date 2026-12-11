@@ -83,9 +83,8 @@ materialized libraries like any other dependency. A complete workspace is in
 ## The transitive closure requirement
 
 An executable materializes the `lazy_deps` of the libraries it reaches through
-`deps`, one edge deep: Bazel cannot yet chain materializations
-([bazelbuild/bazel#33229](https://github.com/bazelbuild/bazel/issues/33229), fix
-proposed in [bazelbuild/bazel#33162](https://github.com/bazelbuild/bazel/pull/33162)). If `orders`
+`deps`, one edge deep: Bazel does not support chained materializations
+([bazelbuild/bazel#33229](https://github.com/bazelbuild/bazel/issues/33229)). If `orders`
 lazily imports `customers` and `customers` lazily imports `billing`, then
 `lazy_deps` of `orders` must list both `:customers` and `:billing`. A generator
 that knows the whole import graph can flatten it; hand-written BUILD files
