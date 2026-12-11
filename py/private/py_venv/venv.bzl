@@ -321,20 +321,27 @@ def assemble_venv(
     #
     # Gap: PEP 427's sibling `scripts` category is not projected. Those files
     # land in the install tree's `bin/`, which venv assembly owns.
-    install_root_by_sp = {}
+    data_prefix_by_sp = {}
     for datapath, wheel_site_pkgs in data_file_to_site_pkgs.items():
         out = ctx.actions.declare_symlink(venv_name + "/" + datapath)
-        install_root = install_root_by_sp.get(wheel_site_pkgs)
-        if install_root == None:
-            # Strip the three suffix segments rather than a `wheel_py_ver`-formatted
-            # string: a record's producer need not share this venv's interpreter
-            # minor, and `python3.9` vs `python3.10` differ in length, so a
-            # length-based slice would silently mis-cut into the repo path.
-            install_root = "/".join(wheel_site_pkgs.split("/")[:-3])
-            install_root_by_sp[wheel_site_pkgs] = install_root
+        data_prefix = data_prefix_by_sp.get(wheel_site_pkgs)
+        if data_prefix == None:
+            wheel = wheel_by_site_packages[wheel_site_pkgs]
+            sp_subdir = getattr(wheel, "site_packages_subdir", None)
+            if sp_subdir == "":
+                install_root = wheel_site_pkgs
+            elif sp_subdir and wheel_site_pkgs.endswith("/" + sp_subdir):
+                install_root = wheel_site_pkgs[:-(len(sp_subdir) + 1)]
+            else:
+                # Fallback for older producers without site_packages_subdir:
+                # strip the fixed 3-segment `lib/<pyver>/site-packages` suffix.
+                install_root = "/".join(wheel_site_pkgs.split("/")[:-3])
+            data_subdir = getattr(wheel, "data_subdir", "")
+            data_prefix = (install_root + "/" + data_subdir) if data_subdir else install_root
+            data_prefix_by_sp[wheel_site_pkgs] = data_prefix
         target_path = (
             "../" * datapath.count("/") +
-            venv_to_runfiles_escape + "/" + install_root + "/" + datapath
+            venv_to_runfiles_escape + "/" + data_prefix + "/" + datapath
         )
         ctx.actions.symlink(
             output = out,
@@ -377,13 +384,17 @@ def assemble_venv(
         arguments.add("--collision-policy", package_collisions)
         trees = []
         for sp in group.site_packages_list:
-            tree = wheel_by_site_packages[sp].install_tree
+            wheel = wheel_by_site_packages[sp]
+            tree = wheel.install_tree
+            sp_subdir = getattr(wheel, "site_packages_subdir", None)
+            if sp_subdir == None:
+                sp_subdir = "lib/{}/site-packages".format(wheel_py_ver)
             trees.append(tree)
             arguments.add_all(
                 [tree],
                 expand_directories = False,
                 before_each = "--src",
-                format_each = "%s/lib/{}/site-packages/{}".format(wheel_py_ver, group.root),
+                format_each = "%s/{}/{}".format(sp_subdir, group.root) if sp_subdir else "%s/{}".format(group.root),
             )
         ctx.actions.run(
             mnemonic = "PySiteMerge",

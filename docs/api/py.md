@@ -229,6 +229,26 @@ from the already extracted whl file.
 | <a id="whl_filegroup-whl"></a>whl |  The wheel to extract files from.   | <a href="https://bazel.build/concepts/labels">Label</a> | required |  |
 
 
+<a id="ImportDirsInfo"></a>
+
+## ImportDirsInfo
+
+<pre>
+load("@rules_py//py:defs.bzl", "ImportDirsInfo")
+
+ImportDirsInfo(<a href="#ImportDirsInfo-import_dirs">import_dirs</a>, <a href="#ImportDirsInfo-pyi_import_dirs">pyi_import_dirs</a>)
+</pre>
+
+Execroot directories behind a target's import roots, for type checks.
+
+**FIELDS**
+
+| Name  | Description |
+| :------------- | :------------- |
+| <a id="ImportDirsInfo-import_dirs"></a>import_dirs |  depset[str] — execroot-relative directories holding the files under `PyInfo.imports`. Each target contributes the directories its own import roots occupy on the output roots where it has files.    |
+| <a id="ImportDirsInfo-pyi_import_dirs"></a>pyi_import_dirs |  depset[str] — the same as `import_dirs`, for `PyInfo.pyi_imports`.    |
+
+
 <a id="PyInfo"></a>
 
 ## PyInfo
@@ -381,7 +401,50 @@ of whether its metadata was available during analysis.
 
 | Name  | Description |
 | :------------- | :------------- |
-| <a id="PyWheelsInfo-wheels"></a>wheels |  Depset of wheel record structs, one per wheel in the transitive closure. rules_py aggregates this field in postorder. Producers must use `default` or `postorder`, the orders Bazel permits in that aggregate. For collision classes that select one claimant, permissive handling gives the later distinct element in the flattened sequence precedence. Duplicate dependency edges do not create another precedence position. Fields:   * `top_levels`: tuple[str] — complete set of immediate `site-packages`     entry names when nonempty; an empty tuple means the layout is unknown.   * `top_level_dirs`: tuple[str] — subset of non-metadata top_levels that     are directories in the RECORD-derived install tree rather than single-file     modules.   * `namespace_top_levels`: tuple[str] — subset of top_levels that are PEP 420 namespace packages.   * `namespace_entries`: tuple[str] — `/`-joined paths of the concrete entries beneath     the namespace top-levels (e.g. `jaraco/functools`), used to materialise a merged     namespace directory out of per-entry symlinks. May be absent on structs from     older producers; consumers use `getattr` with a `()` default.   * `namespace_dirs`: tuple[str] — implicit-namespace directory skeleton under the     namespace top-levels (site-packages-relative `/`-joined paths). May be absent     on structs from older producers; consumers use `getattr` with a `()` default.   * `regular_roots`: tuple[str] — minimal directories under the namespace     top-levels carrying an `__init__.py`. Cross-referencing a wheel's     `regular_roots` with another wheel's `namespace_dirs` detects regular     packages spanning wheels, which venv assembly must physically merge.     May be absent on structs from older producers.   * `native_roots`: tuple[str] — collision-relevant top-level directories,     namespace directories, and regular roots containing RECORD entries with     native-library suffixes. A colliding root in this set cannot be copied     into a merge tree without changing the library's physical origin.   * `site_packages_rfpath`: str — runfiles-root-relative path to the wheel's site-packages.   * `console_scripts`: tuple[str] — entry points encoded as `"name=module:func"`.   * `data_files`: tuple[str] — PEP 427 `.data/data/` prefix-relative install     paths (e.g. `share/jupyter/...`), projected into the venv prefix. Must     enumerate the wheel's prefix tree completely: venv assembly binds a whole     directory when one wheel owns everything resolved beneath it, so an     undeclared sibling file in that directory is still exposed under     `sys.prefix`. Validated by `make_wheel_record`. May be absent on structs     from older producers; consumers use `getattr` with `()`.   * `install_tree`: File — complete installed wheel tree.   * `tl_claims`, `metadata_top_levels`, `cs_claims`: derived fields     precomputed by `make_wheel_record` so venv assembly's collision     resolution does per-wheel parsing once instead of per consuming binary.     Each `tl_claims` entry carries the top-level's namespace, directory,     native-root, namespace-entry, and namespace-directory facts.<br><br>Records must be built with `make_wheel_record` so the derived fields are present and consistent with the raw ones.    |
+| <a id="PyWheelsInfo-wheels"></a>wheels |  Depset of wheel record structs, one per wheel in the transitive closure. rules_py aggregates this field in postorder. Producers must use `default` or `postorder`, the orders Bazel permits in that aggregate. For collision classes that select one claimant, permissive handling gives the later distinct element in the flattened sequence precedence. Duplicate dependency edges do not create another precedence position. Fields:   * `top_levels`: tuple[str] — complete set of immediate `site-packages`     entry names when nonempty; an empty tuple means the layout is unknown.   * `top_level_dirs`: tuple[str] — subset of non-metadata top_levels that     are directories in the RECORD-derived install tree rather than single-file     modules.   * `namespace_top_levels`: tuple[str] — subset of top_levels that are PEP 420 namespace packages.   * `namespace_entries`: tuple[str] — `/`-joined paths of the concrete entries beneath     the namespace top-levels (e.g. `jaraco/functools`), used to materialise a merged     namespace directory out of per-entry symlinks. May be absent on structs from     older producers; consumers use `getattr` with a `()` default.   * `namespace_dirs`: tuple[str] — implicit-namespace directory skeleton under the     namespace top-levels (site-packages-relative `/`-joined paths). May be absent     on structs from older producers; consumers use `getattr` with a `()` default.   * `regular_roots`: tuple[str] — minimal directories under the namespace     top-levels carrying an `__init__.py`. Cross-referencing a wheel's     `regular_roots` with another wheel's `namespace_dirs` detects regular     packages spanning wheels, which venv assembly must physically merge.     May be absent on structs from older producers.   * `native_roots`: tuple[str] — collision-relevant top-level directories,     namespace directories, and regular roots containing RECORD entries with     native-library suffixes. A colliding root in this set cannot be copied     into a merge tree without changing the library's physical origin.   * `site_packages_rfpath`: str — runfiles-root-relative path to the wheel's site-packages.   * `console_scripts`: tuple[str] — entry points encoded as `"name=module:func"`.   * `data_files`: tuple[str] — PEP 427 `.data/data/` prefix-relative install     paths (e.g. `share/jupyter/...`), projected into the venv prefix. Must     enumerate the wheel's prefix tree completely: venv assembly binds a whole     directory when one wheel owns everything resolved beneath it, so an     undeclared sibling file in that directory is still exposed under     `sys.prefix`. Validated by `make_wheel_record`. May be absent on structs     from older producers; consumers use `getattr` with `()`.   * `install_tree`: File — complete installed wheel tree.   * `site_packages_subdir`: str — `install_tree`-relative path to site-packages     (e.g. `lib/python3.12/site-packages`, `site-packages`, or `""` when     site-packages is directly at the root of `install_tree`). Defaults to the     last three segments of `site_packages_rfpath` when omitted.   * `data_subdir`: str — `install_tree`-relative directory holding PEP 427     `.data/data/` files (empty string when unpacked directly at the root of     `install_tree`, e.g. `"data"` when placed under `<install_tree>/data/`).   * `tl_claims`, `metadata_top_levels`, `cs_claims`: derived fields     precomputed by `make_wheel_record` so venv assembly's collision     resolution does per-wheel parsing once instead of per consuming binary.     Each `tl_claims` entry carries the top-level's namespace, directory,     native-root, namespace-entry, and namespace-directory facts.<br><br>Records must be built with `make_wheel_record` so the derived fields are present and consistent with the raw ones.    |
+
+
+<a id="make_wheel_record"></a>
+
+## make_wheel_record
+
+<pre>
+load("@rules_py//py:defs.bzl", "make_wheel_record")
+
+make_wheel_record(*, <a href="#make_wheel_record-site_packages_rfpath">site_packages_rfpath</a>, <a href="#make_wheel_record-install_tree">install_tree</a>, <a href="#make_wheel_record-site_packages_subdir">site_packages_subdir</a>, <a href="#make_wheel_record-data_subdir">data_subdir</a>,
+                  <a href="#make_wheel_record-top_levels">top_levels</a>, <a href="#make_wheel_record-top_level_dirs">top_level_dirs</a>, <a href="#make_wheel_record-namespace_top_levels">namespace_top_levels</a>, <a href="#make_wheel_record-namespace_entries">namespace_entries</a>, <a href="#make_wheel_record-namespace_dirs">namespace_dirs</a>,
+                  <a href="#make_wheel_record-regular_roots">regular_roots</a>, <a href="#make_wheel_record-native_roots">native_roots</a>, <a href="#make_wheel_record-console_scripts">console_scripts</a>, <a href="#make_wheel_record-data_files">data_files</a>)
+</pre>
+
+Build one PyWheelsInfo wheel record.
+
+Precomputes the collision-resolution claim structs that venv assembly
+consumes, so parsing happens once per wheel rather than per consuming
+binary. See the PyWheelsInfo field docs for the raw fields' semantics.
+
+
+**PARAMETERS**
+
+
+| Name  | Description | Default Value |
+| :------------- | :------------- | :------------- |
+| <a id="make_wheel_record-site_packages_rfpath"></a>site_packages_rfpath |  runfiles-root-relative path to the wheel's site-packages.   |  none |
+| <a id="make_wheel_record-install_tree"></a>install_tree |  File holding the complete installed wheel tree.   |  `None` |
+| <a id="make_wheel_record-site_packages_subdir"></a>site_packages_subdir |  optional `install_tree`-relative path to site-packages (empty string when site-packages lives directly at `install_tree` root). Defaults to the last three segments of `site_packages_rfpath`.   |  `None` |
+| <a id="make_wheel_record-data_subdir"></a>data_subdir |  optional `install_tree`-relative prefix for `data_files`. Empty string means `data_files` live directly under `install_tree`.   |  `""` |
+| <a id="make_wheel_record-top_levels"></a>top_levels |  immediate site-packages entry names; empty means unknown layout.   |  `()` |
+| <a id="make_wheel_record-top_level_dirs"></a>top_level_dirs |  directory-valued non-metadata top-level entries.   |  `()` |
+| <a id="make_wheel_record-namespace_top_levels"></a>namespace_top_levels |  subset of top_levels that are PEP 420 namespaces.   |  `()` |
+| <a id="make_wheel_record-namespace_entries"></a>namespace_entries |  concrete `/`-joined entries beneath the namespace top-levels.   |  `()` |
+| <a id="make_wheel_record-namespace_dirs"></a>namespace_dirs |  implicit-namespace directory skeleton under the top-levels.   |  `()` |
+| <a id="make_wheel_record-regular_roots"></a>regular_roots |  minimal `__init__.py`-carrying directories under the top-levels.   |  `()` |
+| <a id="make_wheel_record-native_roots"></a>native_roots |  collision-relevant roots containing native-library entries.   |  `()` |
+| <a id="make_wheel_record-console_scripts"></a>console_scripts |  entry points encoded as `"name=module:func"`.   |  `()` |
+| <a id="make_wheel_record-data_files"></a>data_files |  PEP 427 `.data/data/` prefix-relative install paths. Must be the wheel's complete prefix tree (see the PyWheelsInfo field docs).   |  `()` |
+
+**RETURNS**
+
+A struct for PyWheelsInfo.wheels.
 
 
 <a id="py_binary"></a>
