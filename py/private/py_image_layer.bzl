@@ -251,10 +251,7 @@ py_layer_tier = rule(
             doc = ("[algorithm] or [algorithm, level] for every layer whose group is not " +
                    "named in `compression` or `compressors`, with the same algorithms and " +
                    "levels as `compression`. Empty (the default) takes " +
-                   "`--@rules_py//py:layer_compression`, which defaults to gzip -6. That flag " +
-                   "covers every image in the build, so it accepts only OCI algorithms " +
-                   "(`gzip`, `zstd`, `none`); a non-OCI default goes here, with " +
-                   "`allow_non_oci_layers = True`."),
+                   "`--@rules_py//py:layer_compression`, which defaults to gzip -6."),
         ),
         "_layer_compression": attr.label(
             default = "//py:layer_compression",
