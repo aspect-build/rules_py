@@ -20,6 +20,7 @@ class StartCoverageTest(unittest.TestCase):
         patcher = mock.patch.dict(sys.modules, modules)
         patcher.start()
         self.addCleanup(patcher.stop)
+        self.coverage.Coverage.return_value.config.serialize.return_value = "{}"
         self.tmpdir = tempfile.mkdtemp(dir=os.environ.get("TEST_TMPDIR"))
 
     def start_coverage(self, manifest: str) -> object:
@@ -29,11 +30,15 @@ class StartCoverageTest(unittest.TestCase):
         env = {"COVERAGE_MANIFEST": path}
         with mock.patch.dict(os.environ, env):
             os.environ.pop("COVERAGE_RCFILE", None)
-            return rules_py_launcher_env.start_coverage(self.tmpdir)
+            os.environ.pop("COVERAGE_PROCESS_CONFIG", None)
+            cov = rules_py_launcher_env.start_coverage(self.tmpdir)
+            self.process_config = os.environ.get("COVERAGE_PROCESS_CONFIG")
+            return cov
 
     def test_empty_manifest_skips_coverage(self) -> None:
         self.assertIsNone(self.start_coverage(""))
         self.coverage.Coverage.assert_not_called()
+        self.assertIsNone(self.process_config)
 
     def test_blank_lines_manifest_skips_coverage(self) -> None:
         self.assertIsNone(self.start_coverage("\n  \n\n"))
@@ -49,7 +54,9 @@ class StartCoverageTest(unittest.TestCase):
             ["/abs/a.py", "/abs/b.py"],
             self.coverage.Coverage.call_args.kwargs["include"],
         )
+        self.assertIs(True, self.coverage.Coverage.call_args.kwargs["data_suffix"])
         self.coverage.Coverage.return_value.start.assert_called_once_with()
+        self.assertEqual("{}", self.process_config)
 
 
 if __name__ == "__main__":

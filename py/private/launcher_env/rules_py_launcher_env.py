@@ -21,6 +21,8 @@ if TYPE_CHECKING:
 # relative to it, while Bazel wants the manifest spelling in the LCOV.
 _absfile_mapping: dict[str, str] = {}
 
+_DEFAULT_DATA_FILE = ".coverage"
+
 
 def _alias_dir() -> str | None:
     """A short directory to hold temp dir aliases, or None if this host won't
@@ -170,8 +172,10 @@ def start_coverage(runfiles_root: str = os.curdir) -> "Coverage | None":
     # against the CWD, so a test with `chdir` set would match nothing.
     # Empty source options keep user config from overriding `include`.
     rcfile = os.environ.get("COVERAGE_RCFILE")
+    # One data file per process, for write_lcov to combine.
     cov = coverage.Coverage(
         config_file=os.path.join(runfiles_root, rcfile) if rcfile else True,
+        data_suffix=True,
         include=list(_absfile_mapping.keys()),
         source=[],
         source_pkgs=[],
@@ -180,7 +184,16 @@ def start_coverage(runfiles_root: str = os.curdir) -> "Coverage | None":
         cov.set_option("run:source_dirs", [])
     except coverage.exceptions.ConfigError:
         pass  # coverage < 7.8 has no source_dirs
+    # The CWD is the runfiles tree, which unsandboxed shards and reruns share:
+    # combining there would take in data files that are not this run's.
+    if cov.get_option("run:data_file") == _DEFAULT_DATA_FILE and "TEST_TMPDIR" in os.environ:
+        cov.set_option("run:data_file", os.path.join(os.path.abspath(os.environ["TEST_TMPDIR"]), _DEFAULT_DATA_FILE))
     cov.start()
+    # The .pth file that coverage >= 7.13 installs starts coverage in every
+    # Python subprocess that inherits this (xdist workers, subprocess.run).
+    serialize = getattr(cov.config, "serialize", None)  # coverage >= 7.10.3
+    if serialize is not None:
+        os.environ["COVERAGE_PROCESS_CONFIG"] = serialize()
     return cov
 
 
@@ -193,6 +206,8 @@ def write_lcov(cov: "Coverage") -> None:
     import coverage.files
 
     cov.stop()
+    cov.save()
+    cov.combine()
     if os.getenv("LCOV_MERGER") and os.getenv("COVERAGE_DIR"):
         # Under `bazel coverage`, Bazel's LCOV merger combines the *.dat files
         # in COVERAGE_DIR into COVERAGE_OUTPUT_FILE after the test, so this
@@ -210,7 +225,6 @@ def write_lcov(cov: "Coverage") -> None:
         print("WARNING: no python coverage data collected:", e, file=sys.stderr)
         open(output_file, "w").close()
         return
-    cov.save()
 
     with open(unfixed, "r") as src, open(output_file, "w") as dst:
         for line in src:
