@@ -943,20 +943,30 @@ class InjectCargoLockTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             build_helper._inject_cargo_lock(worktree, lock, cargo)
 
-    def test_explicit_workspace_root_places_lock_without_invoking_cargo(self) -> None:
-        worktree, lock, _cargo = self._tree(path.join("src", "_bcrypt", "Cargo.toml"))
-        dest = build_helper._inject_cargo_lock(worktree, lock, None, workspace_root="src/_bcrypt")
+    def test_explicit_workspace_root_places_lock_and_verifies_post_patch_workspace(self) -> None:
+        worktree, lock, cargo = self._tree(path.join("src", "_bcrypt", "Cargo.toml"))
+        dest = build_helper._inject_cargo_lock(worktree, lock, cargo, workspace_root="src/_bcrypt")
         self.assertEqual(path.join(worktree, "src", "_bcrypt", "Cargo.lock"), dest)
         assert dest is not None
         with open(dest) as f:
             self.assertEqual("version = 4\n", f.read())
 
-        root_tree, root_lock, _ = self._tree("Cargo.toml")
-        root_dest = build_helper._inject_cargo_lock(root_tree, root_lock, None, workspace_root=".")
+        root_tree, root_lock, root_cargo = self._tree("Cargo.toml")
+        root_dest = build_helper._inject_cargo_lock(root_tree, root_lock, root_cargo, workspace_root=".")
         self.assertEqual(path.join(root_tree, "Cargo.lock"), root_dest)
 
         with self.assertRaises(SystemExit):
-            build_helper._inject_cargo_lock(worktree, lock, None, workspace_root="missing")
+            build_helper._inject_cargo_lock(worktree, lock, cargo, workspace_root="missing")
+
+        other = path.join(worktree, "Cargo.toml")
+        with open(other, "w") as f:
+            f.write('[package]\nname = "root"\nversion = "0.1.0"\n')
+        mismatch_cargo = path.join(path.dirname(worktree), "cargo_mismatch")
+        with open(mismatch_cargo, "w") as f:
+            f.write(f"#!/bin/sh\necho '{other}'\n")
+        chmod(mismatch_cargo, 0o755)
+        with self.assertRaises(SystemExit):
+            build_helper._inject_cargo_lock(worktree, lock, mismatch_cargo, workspace_root="src/_bcrypt")
 
 
 class ForbidBackendToolchainDownloadsTest(unittest.TestCase):

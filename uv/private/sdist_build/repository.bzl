@@ -385,38 +385,71 @@ def _patch_target_basename(header_line):
     path_part = header_line[4:].strip().split("\t", 1)[0].split(" ", 1)[0]
     return path_part.rsplit("/", 1)[-1]
 
+def _toml_key_name(line):
+    if "=" not in line:
+        return ""
+    return line.split("=", 1)[0].strip()
+
 def _pre_build_patch_cargo_layout_error(repo_name, patches):
-    """Reject pre_build_patches that alter Cargo manifest selection or workspace layout.
+    """Early repository-time check rejecting pre_build_patches that alter Cargo layout.
 
     Manifest and Cargo workspace identity are resolved once from the sdist
-    during repository generation without running `patch`, so a patch that
-    changes `[tool.maturin] manifest-path`, `[tool.setuptools-rust]` manifest
-    entries, or `[workspace]` tables in Cargo.toml would diverge from the
-    vendored and generated lock graph.
+    during repository generation without running `patch`. This check catches
+    patches editing `[tool.maturin] manifest-path`, `[tool.setuptools-rust]`
+    entries, `[workspace]` headers, `members`/`exclude`/`default-members`
+    inside a `[workspace]` section, or `package.workspace = ...`. At build
+    time, `build_helper.py` also verifies the post-patch workspace root with
+    `cargo locate-project --workspace` as the authoritative check.
     """
     for label, content in patches:
         current_file = ""
+        current_section = ""
         for line in content.splitlines():
             if line.startswith("+++ "):
                 current_file = _patch_target_basename(line)
+                current_section = ""
                 continue
             if line.startswith("--- "):
                 if not current_file:
                     current_file = _patch_target_basename(line)
                 continue
-            if not line or line[0] not in ("+", "-"):
+            if line.startswith("@@"):
+                parts = line.split("@@", 2)
+                hunk_ctx = parts[2].strip() if len(parts) == 3 else ""
+                if hunk_ctx.startswith("["):
+                    current_section = hunk_ctx
                 continue
-            body = line[1:].strip()
+            if not line:
+                continue
+            prefix = line[0]
+            body = line[1:].strip() if prefix in (" ", "+", "-") else line.strip()
+            if prefix == " " and body.startswith("["):
+                current_section = body
+                continue
+            if prefix not in ("+", "-"):
+                continue
+            if body.startswith("["):
+                current_section = body
             if current_file == "pyproject.toml":
-                if "manifest-path" in body or "tool.setuptools-rust" in body:
+                key = _toml_key_name(body)
+                if (
+                    "manifest-path" in body or
+                    "tool.setuptools-rust" in body or
+                    ("tool.setuptools-rust" in current_section and key == "path")
+                ):
                     return (
                         "sdist_build for '{}': pre_build_patch {} modifies Cargo manifest selection in pyproject.toml ({}). " +
                         "Cargo manifest and workspace identity are derived before patches are applied; patching `manifest-path` or `[tool.setuptools-rust]` is not supported."
                     ).format(repo_name, label, body)
             elif current_file == "Cargo.toml":
-                if body.startswith("[workspace"):
+                key = _toml_key_name(body)
+                if (
+                    body.startswith("[workspace") or
+                    (current_section.startswith("[workspace") and key in ("members", "exclude", "default-members")) or
+                    key == "workspace"
+                ):
                     return (
-                        "sdist_build for '{}': pre_build_patch {} modifies a Cargo `[workspace]` table in Cargo.toml ({}). " +
+                        "sdist_build for '{}': pre_build_patch {} modifies Cargo workspace membership in Cargo.toml ({}). " +
                         "Cargo manifest and workspace identity are derived before patches are applied; patching `[workspace]` is not supported."
                     ).format(repo_name, label, body)
     return None

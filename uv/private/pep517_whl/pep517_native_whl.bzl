@@ -51,16 +51,6 @@ _MSVC_COMPILERS = ["msvc-cl"]
 _RUST_TOOLCHAIN_VARS = ("CARGO", "RUSTC", "RUST_SYSROOT", "RUST_HOST_SYSROOT")
 _RUST_TOOLCHAIN_ENV_KEYS = ("CARGO", "RUSTC", "RUST_SYSROOT", "RUST_HOST_SYSROOT", "RULES_PY_RUST_SYSROOT", "RULES_PY_RUST_HOST_SYSROOT")
 
-def _toolchain_tool_path(toolchain, attr_name):
-    value = getattr(toolchain, attr_name, None)
-    if type(value) == "File":
-        return value.path
-    if value != None and DefaultInfo in value:
-        executable = value[DefaultInfo].files_to_run.executable
-        if executable != None:
-            return executable.path
-    return None
-
 def _collect_toolchain_inputs_and_vars(ctx, exec_group_rust_toolchain = None, exec_group_rust_host_toolchain = None):
     """Gather files + Make-variable substitutions from `ctx.attr.toolchains`.
 
@@ -131,22 +121,12 @@ def _collect_toolchain_inputs_and_vars(ctx, exec_group_rust_toolchain = None, ex
             )
         all_files = getattr(exec_group_rust_toolchain, "all_files", None)
         if all_files:
-            if type(all_files) == "list":
-                all_files = depset(all_files)
             extra_inputs.append(all_files)
         tvi = getattr(exec_group_rust_toolchain, "make_variables", None)
         if tvi:
             for var in ("CARGO", "RUSTC", "RUST_SYSROOT"):
                 if var in tvi.variables:
                     known_variables[var] = tvi.variables[var]
-        if "CARGO" not in known_variables:
-            cargo_path = _toolchain_tool_path(exec_group_rust_toolchain, "cargo")
-            if cargo_path:
-                known_variables["CARGO"] = cargo_path
-        if "RUSTC" not in known_variables:
-            rustc_path = _toolchain_tool_path(exec_group_rust_toolchain, "rustc")
-            if rustc_path:
-                known_variables["RUSTC"] = rustc_path
         if "RUST_SYSROOT" not in known_variables:
             sysroot = getattr(exec_group_rust_toolchain, "sysroot", None)
             if sysroot:
@@ -160,16 +140,10 @@ def _collect_toolchain_inputs_and_vars(ctx, exec_group_rust_toolchain = None, ex
         host_tc = exec_group_rust_host_toolchain[platform_common.ToolchainInfo]
         host_files = getattr(host_tc, "all_files", None)
         if host_files:
-            if type(host_files) == "list":
-                host_files = depset(host_files)
             extra_inputs.append(host_files)
         host_sysroot = getattr(host_tc, "sysroot", None)
         if not host_sysroot and platform_common.TemplateVariableInfo in exec_group_rust_host_toolchain:
             host_sysroot = exec_group_rust_host_toolchain[platform_common.TemplateVariableInfo].variables.get("RUST_SYSROOT")
-        if not host_sysroot:
-            host_tvi = getattr(host_tc, "make_variables", None)
-            if host_tvi:
-                host_sysroot = host_tvi.variables.get("RUST_SYSROOT")
         if host_sysroot:
             known_variables["RUST_HOST_SYSROOT"] = host_sysroot
     return extra_inputs, known_variables

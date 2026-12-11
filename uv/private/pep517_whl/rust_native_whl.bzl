@@ -47,12 +47,6 @@ def make_rust_native_whl_rule(rust_toolchain_type, rust_toolchain):
     def _impl(ctx):
         eg_toolchains = ctx.exec_groups[TARGET_EXEC_GROUP].toolchains
         rust_tc = eg_toolchains[rust_toolchain_type]
-        if rust_tc == None:
-            fail("{}: no Rust toolchain resolved in {} for toolchain type {}".format(
-                ctx.label,
-                TARGET_EXEC_GROUP,
-                rust_toolchain_type,
-            ))
         host_tc = ctx.attr._rust_host_toolchain
         if type(host_tc) == "list":
             host_tc = host_tc[0]

@@ -368,6 +368,27 @@ def _pre_build_patch_cargo_layout_test_impl(ctx):
     ws_patch = "--- a/Cargo.toml\n+++ b/Cargo.toml\n@@ -1,2 +1,3 @@\n+[workspace]\n+members = [\"crates/*\"]\n"
     err = check("r", [("//p:ws.patch", ws_patch)])
     asserts.true(env, err != None and "[workspace]" in err, "patching [workspace] must fail; got: {}".format(err))
+
+    ctx_members_patch = (
+        "--- a/Cargo.toml\n+++ b/Cargo.toml\n" +
+        "@@ -1,3 +1,3 @@\n [workspace]\n-members = [\"crates/a\"]\n+members = [\"crates/a\", \"crates/b\"]\n"
+    )
+    err = check("r", [("//p:members.patch", ctx_members_patch)])
+    asserts.true(env, err != None and "[workspace]" in err, "editing members under context [workspace] must fail; got: {}".format(err))
+
+    pkg_ws_patch = (
+        "--- a/crates/a/Cargo.toml\n+++ b/crates/a/Cargo.toml\n" +
+        "@@ -1,2 +1,3 @@\n [package]\n name = \"a\"\n+workspace = \"../..\"\n"
+    )
+    err = check("r", [("//p:pkg_ws.patch", pkg_ws_patch)])
+    asserts.true(env, err != None and "[workspace]" in err, "adding package.workspace must fail; got: {}".format(err))
+
+    ctx_st_path_patch = (
+        "--- a/pyproject.toml\n+++ b/pyproject.toml\n" +
+        "@@ -1,3 +1,3 @@\n [[tool.setuptools-rust.ext-modules]]\n target = \"pkg._ext\"\n-path = \"a/Cargo.toml\"\n+path = \"b/Cargo.toml\"\n"
+    )
+    err = check("r", [("//p:st_path.patch", ctx_st_path_patch)])
+    asserts.true(env, err != None and "setuptools-rust" in err, "editing path under context setuptools-rust must fail; got: {}".format(err))
     return unittest.end(env)
 
 pre_build_patch_cargo_layout_test = unittest.make(_pre_build_patch_cargo_layout_test_impl)

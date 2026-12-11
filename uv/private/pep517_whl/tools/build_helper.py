@@ -1323,8 +1323,11 @@ def _inject_cargo_lock(
     """Copy a user-supplied Cargo.lock to the workspace root cargo will build.
 
     When `workspace_root` is supplied by sdist_build (derived once by the
-    configure tool), injects directly there without re-deriving the layout.
-    Returns the destination, or None when no lock was declared.
+    configure tool), verifies with `cargo locate-project --workspace` (when
+    `cargo` is present) that post-patch sources agree with that workspace root
+    before copying, failing loudly if a pre-build patch moved the manifest or
+    workspace boundary. Returns the destination, or None when no lock was
+    declared.
     """
     if not lock_path:
         return None
@@ -1336,6 +1339,20 @@ def _inject_cargo_lock(
                 file=sys.stderr,
             )
             raise SystemExit(1)
+        if cargo:
+            manifest = _resolve_cargo_manifest(worktree, _load_pyproject_data(worktree))
+            actual_workspace = check_output([
+                cargo, "locate-project", "--workspace", "--message-format", "plain", "--manifest-path", manifest,
+            ], text=True).strip()
+            actual_dir = path.normpath(path.dirname(actual_workspace))
+            if actual_dir != dest_dir:
+                print(
+                    f"Error: post-patch Cargo workspace root '{actual_dir}' disagrees with the "
+                    f"repository-time workspace root '{dest_dir}'; pre_build_patches must not change "
+                    "Cargo manifest selection or workspace membership",
+                    file=sys.stderr,
+                )
+                raise SystemExit(1)
         dest = path.join(dest_dir, "Cargo.lock")
         shutil.copyfile(lock_path, dest)
         return dest
