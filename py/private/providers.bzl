@@ -50,6 +50,9 @@ Duplicate dependency edges do not create another precedence position. Fields:
     `sys.prefix`. Validated by `make_wheel_record`. May be absent on structs
     from older producers; consumers use `getattr` with `()`.
   * `install_tree`: File — complete installed wheel tree.
+  * `package_name`: str — optional normalized PyPI distribution name (e.g.
+    `"torch"` or `"typing_extensions"`), used by `py_image_layer` to match
+    `py_layer_tier` entries without parsing canonical repository names.
   * `tl_claims`, `metadata_top_levels`, `cs_claims`: derived fields
     precomputed by `make_wheel_record` so venv assembly's collision
     resolution does per-wheel parsing once instead of per consuming binary.
@@ -59,6 +62,9 @@ Duplicate dependency edges do not create another precedence position. Fields:
 Records must be built with `make_wheel_record` so the derived fields are
 present and consistent with the raw ones.
 """,
+        "own_wheel": """Optional wheel record struct owned directly by a wheel-leaf target
+(not forwarded by intermediate libraries or proxies). When set, `py_image_layer`
+treats the target as a wheel leaf without checking `ctx.rule.kind`.""",
     },
 )
 
@@ -92,6 +98,7 @@ def make_wheel_record(
         *,
         site_packages_rfpath,
         install_tree = None,
+        package_name = "",
         top_levels = (),
         top_level_dirs = (),
         namespace_top_levels = (),
@@ -110,6 +117,8 @@ def make_wheel_record(
     Args:
         site_packages_rfpath: runfiles-root-relative path to the wheel's site-packages.
         install_tree: File holding the complete installed wheel tree.
+        package_name: optional normalized distribution name for `py_image_layer`
+            `py_layer_tier` matching.
         top_levels: immediate site-packages entry names; empty means unknown layout.
         top_level_dirs: directory-valued non-metadata top-level entries.
         namespace_top_levels: subset of top_levels that are PEP 420 namespaces.
@@ -180,6 +189,7 @@ def make_wheel_record(
         regular_roots = tuple(regular_roots),
         native_roots = tuple(native_roots),
         site_packages_rfpath = site_packages_rfpath,
+        package_name = package_name,
         console_scripts = tuple(console_scripts),
         data_files = tuple(data_files),
         install_tree = install_tree,

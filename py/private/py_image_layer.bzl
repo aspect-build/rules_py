@@ -299,6 +299,19 @@ def _terminal_venv(ctx):
         return value[0] if len(value) == 1 else None
     return value
 
+def _forwarded_actual_target(rule_attr):
+    """Single Target forwarded via `actual` (scalar label or 1:1 transition).
+
+    Non-label `actual` attributes are ignored, and 1:N split transitions are
+    skipped so un-forwarded split branches are not treated as forwarded.
+    """
+    actual = getattr(rule_attr, "actual", None)
+    if type(actual) == "Target":
+        return [actual]
+    if type(actual) == "list" and len(actual) == 1 and type(actual[0]) == "Target":
+        return actual
+    return []
+
 def _collect_from_deps(ctx, provider):
     """Walk deps/data/actual/venv and return a list of provider values from each matching dep."""
     results = []
@@ -313,14 +326,9 @@ def _collect_from_deps(ctx, provider):
     venv = _terminal_venv(ctx)
     if venv != None and provider in venv:
         results.append(venv[provider])
-    actual = getattr(ctx.rule.attr, "actual", None)
-    if actual != None and type(actual) != "list":
-        if provider in actual:
-            results.append(actual[provider])
-    elif actual:
-        for dep in actual:
-            if provider in dep:
-                results.append(dep[provider])
+    for dep in _forwarded_actual_target(ctx.rule.attr):
+        if provider in dep:
+            results.append(dep[provider])
     for dep in getattr(ctx.rule.attr, "resolutions", {}).values():
         if provider in dep:
             results.append(dep[provider])
@@ -483,14 +491,21 @@ def _layer_aspect_impl(target, ctx):
     transitive_fp = [info.first_party_layers for info in dep_infos]
     transitive_interp = [info.interpreter_layer for info in dep_infos if info.interpreter_layer != None]
 
-    if PyWheelsInfo in target and ctx.rule.kind in ("whl_install", "py_unpacked_wheel"):
+    own_wheel = getattr(target[PyWheelsInfo], "own_wheel", None) if PyWheelsInfo in target else None
+    if own_wheel != None or (PyWheelsInfo in target and ctx.rule.kind in ("whl_install", "py_unpacked_wheel")):
         plan = ctx.attr._layer_tier[PyLayerTierInfo]
-        label = normalize_label(str(target.label))
-        wheel_records = target[PyWheelsInfo].wheels.to_list()
-        if len(wheel_records) != 1:
-            fail("py_image_layer expected exactly one wheel record from {}, got {}".format(target.label, len(wheel_records)))
-        wheel = wheel_records[0]
-        install_dir = target[PyInfo].transitive_sources
+        if own_wheel != None:
+            wheel = own_wheel
+        else:
+            wheel_records = target[PyWheelsInfo].wheels.to_list()
+            if len(wheel_records) != 1:
+                fail("py_image_layer expected exactly one wheel record from {}, got {}".format(target.label, len(wheel_records)))
+            wheel = wheel_records[0]
+        if wheel.install_tree == None:
+            fail("py_image_layer expected wheel record from {} to set `install_tree`".format(target.label))
+        pkg_name = getattr(wheel, "package_name", "")
+        label = normalize_label("@pip//" + pkg_name) if pkg_name else normalize_label(str(target.label))
+        install_dir = depset([wheel.install_tree])
         layers, merge_group = _build_pip_layers(ctx, plan, label, install_dir)
 
         return [_LayerInfo(
@@ -526,12 +541,16 @@ def _layer_aspect_impl(target, ctx):
         target[DefaultInfo].files_to_run.executable != None
     )
 
-    # Aliases (and other pure-forwarding wrappers) forward DefaultInfo from
-    # `actual`. Reading `target[DefaultInfo].files` here for an alias of a
-    # wheel target would re-introduce the install_tree as a source file — but
-    # it is already captured upstream as a pip package via the wheel-leaf
-    # branch. Just propagate transitively for these targets.
-    if kind == "alias":
+    # Aliases (and other pure-forwarding wrappers with `actual` and no `srcs`)
+    # forward DefaultInfo from `actual`. Reading `target[DefaultInfo].files`
+    # here for a wrapper over a wheel target would re-introduce the install_tree
+    # as a source file — but it is already captured upstream as a pip package
+    # via the wheel-leaf branch. Just propagate transitively for these targets.
+    is_proxy = kind == "alias" or (
+        bool(_forwarded_actual_target(ctx.rule.attr)) and
+        getattr(ctx.rule.attr, "srcs", None) == None
+    )
+    if is_proxy:
         interp = transitive_interp[0] if transitive_interp else None
         return [_LayerInfo(
             source_files = depset(transitive = transitive_source),
