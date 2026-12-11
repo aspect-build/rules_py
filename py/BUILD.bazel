@@ -60,6 +60,13 @@ alias(
     visibility = ["//visibility:public"],
 )
 
+# Optional: a registered py_pyc_compiler_toolchain replaces the exec-tools
+# interpreter and pyc_compile.py as the compiler of the `pyc` output group.
+toolchain_type(
+    name = "pyc_compiler_toolchain_type",
+    visibility = ["//visibility:public"],
+)
+
 # Compatibility layer for half-migrated trees: with
 # --@rules_py//py:emit_rules_python_providers, py_library, py_binary,
 # and py_test also emit the @rules_python providers so not-yet-migrated
@@ -153,6 +160,7 @@ bzl_library(
         "//py/private/interpreter:current_py_toolchain",
         "//py/private/interpreter:runtime",
         "//py/private/py_venv:defs",
+        "//py/private/toolchain:pyc_compiler",
         "@bazel_lib//lib:utils",
         "@rules_python//python:packaging_bzl",
         "@rules_python//python:pip_bzl",

@@ -16,7 +16,7 @@ either.
 load("@bazel_skylib//lib:paths.bzl", "paths")
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("//py/private:py_info_interop.bzl", "RulesPythonPyInfo", "get_py_info", "get_transitive_sources", "has_py_info")
-load("//py/private/toolchain:types.bzl", "EXEC_TOOLS_TOOLCHAIN", "PY_TOOLCHAIN")
+load("//py/private/toolchain:types.bzl", "EXEC_TOOLS_TOOLCHAIN", "PYC_COMPILER_TOOLCHAIN", "PY_TOOLCHAIN")
 
 PYC_OUTPUT_GROUP = "pyc"
 
@@ -74,6 +74,7 @@ PRECOMPILE_MODES = ["off", "pycache", "sourceless"]
 PYC_TOOLCHAINS = [
     config_common.toolchain_type(PY_TOOLCHAIN, mandatory = False),
     config_common.toolchain_type(EXEC_TOOLS_TOOLCHAIN, mandatory = False),
+    config_common.toolchain_type(PYC_COMPILER_TOOLCHAIN, mandatory = False),
 ]
 
 PYC_ATTRS = {
@@ -206,25 +207,24 @@ def pyc_version(version_info):
     """
     return _expected_version(version_info)
 
-def pyc_compatible(target_version_info, exec_version_info):
-    """Whether bytecode compiled by the exec interpreter loads on the target runtime.
+def pyc_compatible(target_version_info, compiler_version):
+    """Whether bytecode from a compiler targeting `compiler_version` loads on the target runtime.
 
     Bytecode is version specific, so a target whose runtime differs from the
-    exec-tools interpreter (a `python_version` the exec toolchain does not
-    follow, e.g. one set through rules_python) gets no bytecode, and its
-    sources ship as they are.
+    one the compiler serves (the exec-tools interpreter's, for the default
+    compiler: a `python_version` the exec toolchain does not follow, e.g. one
+    set through rules_python) gets no bytecode, and its sources ship as they
+    are.
 
     Args:
         target_version_info: `interpreter_version_info` of the target runtime.
-        exec_version_info: `interpreter_version_info` of the exec runtime, or
-            None when it does not report one.
+        compiler_version: the runtime the compiler targets, as `MAJOR.MINOR`
+            or a full prerelease version, or None when unknown.
 
     Returns:
-        True unless both versions are known and differ.
+        True unless the compiler's version is known and differs.
     """
-    if exec_version_info == None:
-        return True
-    return _expected_version(exec_version_info) == _expected_version(target_version_info)
+    return compiler_version == None or compiler_version == _expected_version(target_version_info)
 
 def _package_relative_path(ctx, src):
     """Path of `src` below the target's package, or None if it lives elsewhere.
@@ -245,6 +245,9 @@ def _transitive_pyc(targets):
 
 def compile_pyc(ctx, srcs, deps, existing = {}, retain_sources = False, compilable = None):
     """Declares the bytecode of `srcs` and merges it with that of `deps`.
+
+    The compiler is a registered `py_pyc_compiler_toolchain` if there is one,
+    else the exec-tools interpreter running `pyc_compile.py`.
 
     Args:
         ctx: rule context of a rule carrying `PYC_ATTRS` and `PYC_TOOLCHAINS`.
@@ -285,9 +288,11 @@ def compile_pyc(ctx, srcs, deps, existing = {}, retain_sources = False, compilab
     validations = depset(transitive = [info.validations for _, info in dep_infos if info])
     runtime_srcs = [src for src in srcs if src.extension != "pyi"]
 
-    runtime, exec_runtime = _runtimes(ctx)
+    py_toolchain = ctx.toolchains[PY_TOOLCHAIN]
+    runtime = getattr(py_toolchain, "py3_runtime", None) if py_toolchain else None
+    compiler = _compiler(ctx)
     tag = getattr(runtime, "pyc_tag", None) if runtime else None
-    if runtime == None or exec_runtime == None or not tag:
+    if runtime == None or compiler == None or not tag:
         sourceless_own = depset(runtime_srcs)
         return struct(
             own = depset(),
@@ -301,8 +306,8 @@ def compile_pyc(ctx, srcs, deps, existing = {}, retain_sources = False, compilab
             tag = tag,
         )
 
-    compiles = pyc_compatible(runtime.interpreter_version_info, getattr(exec_runtime, "interpreter_version_info", None))
     version = _expected_version(runtime.interpreter_version_info)
+    compiles = pyc_compatible(runtime.interpreter_version_info, compiler.python_version)
     mode = ctx.attr._pyc_invalidation_mode[BuildSettingInfo].value
     direct = []
     replacing = []
@@ -331,7 +336,7 @@ def compile_pyc(ctx, srcs, deps, existing = {}, retain_sources = False, compilab
             legacy = ctx.actions.declare_file(paths.join(paths.dirname(relative), stem + ".pyc"))
             outs.append(legacy)
         if outs:
-            _compile(ctx, exec_runtime, src, outs, mode, version)
+            _compile(ctx, compiler, src, outs, mode, version)
         direct.append(pyc)
         if retain_sources or legacy == None:
             replacing.extend([src, pyc])
@@ -352,14 +357,6 @@ def compile_pyc(ctx, srcs, deps, existing = {}, retain_sources = False, compilab
         tag = tag,
     )
 
-def _runtimes(ctx):
-    """The target runtime and exec-tools runtime from `PYC_TOOLCHAINS`."""
-    py_toolchain = ctx.toolchains[PY_TOOLCHAIN]
-    exec_toolchain = ctx.toolchains[EXEC_TOOLS_TOOLCHAIN]
-    runtime = getattr(py_toolchain, "py3_runtime", None) if py_toolchain else None
-    exec_runtime = getattr(exec_toolchain, "exec_runtime", None) if exec_toolchain else None
-    return runtime, exec_runtime
-
 def compile_sourceless_module(ctx, src, out_path):
     """Compiles a module a rule generated to colocated bytecode at `out_path`.
 
@@ -376,18 +373,20 @@ def compile_sourceless_module(ctx, src, out_path):
         compile for the target runtime; the caller then ships `src` as it is,
         as `compile_pyc` does.
     """
-    runtime, exec_runtime = _runtimes(ctx)
+    py_toolchain = ctx.toolchains[PY_TOOLCHAIN]
+    runtime = getattr(py_toolchain, "py3_runtime", None) if py_toolchain else None
+    compiler = _compiler(ctx)
     if (
         runtime == None or
-        exec_runtime == None or
+        compiler == None or
         not getattr(runtime, "pyc_tag", None) or
-        not pyc_compatible(runtime.interpreter_version_info, getattr(exec_runtime, "interpreter_version_info", None))
+        not pyc_compatible(runtime.interpreter_version_info, compiler.python_version)
     ):
         return None
     out = ctx.actions.declare_file(out_path)
     _compile(
         ctx,
-        exec_runtime,
+        compiler,
         src,
         [out],
         ctx.attr._pyc_invalidation_mode[BuildSettingInfo].value,
@@ -424,15 +423,43 @@ def make_pyc_info(compiled, precompile = None, runfiles_without_pyc = None, vali
         runfiles_bytecode = runfiles_bytecode,
     )
 
-def _compile(ctx, exec_runtime, src, outs, mode, version):
+def _compiler(ctx):
+    """The compiler of the `pyc` output group, or None when none resolved.
+
+    A registered `py_pyc_compiler_toolchain` wins; otherwise the exec-tools
+    interpreter runs `pyc_compile.py`. `python_version` is the runtime its
+    bytecode targets, None when unknown.
+    """
+    custom = ctx.toolchains[PYC_COMPILER_TOOLCHAIN]
+    if custom:
+        return struct(
+            executable = custom.pyc_compiler.executable,
+            prefix = [],
+            inputs = depset(),
+            python_version = custom.pyc_compiler.python_version,
+            toolchain = PYC_COMPILER_TOOLCHAIN,
+        )
+    exec_toolchain = ctx.toolchains[EXEC_TOOLS_TOOLCHAIN]
+    exec_runtime = getattr(exec_toolchain, "exec_runtime", None) if exec_toolchain else None
+    if exec_runtime == None:
+        return None
+    exec_version_info = getattr(exec_runtime, "interpreter_version_info", None)
+    return struct(
+        executable = exec_runtime.interpreter,
+        prefix = ["-S", "-E", "-s", "-B", ctx.file._pyc_compile],
+        inputs = depset([ctx.file._pyc_compile], transitive = [exec_runtime.files]),
+        python_version = _expected_version(exec_version_info) if exec_version_info != None else None,
+        toolchain = EXEC_TOOLS_TOOLCHAIN,
+    )
+
+def _compile(ctx, compiler, src, outs, mode, version):
     """Compiles `src` once and writes the same bytecode to each of `outs`.
 
     The `__pycache__/` and colocated bytecode of a source are identical; one
     action declaring both keeps the action graph the size of a single mode's.
     """
     args = ctx.actions.args()
-    args.add_all(["-S", "-E", "-s", "-B"])
-    args.add(ctx.file._pyc_compile)
+    args.add_all(compiler.prefix)
     args.add("--invalidation-mode", mode)
     args.add("--expect-version", version)
     args.add(src)
@@ -440,13 +467,13 @@ def _compile(ctx, exec_runtime, src, outs, mode, version):
     args.add_all(outs)
     ctx.actions.run(
         outputs = outs,
-        inputs = depset([src, ctx.file._pyc_compile], transitive = [exec_runtime.files]),
-        executable = exec_runtime.interpreter,
+        inputs = depset([src], transitive = [compiler.inputs]),
+        executable = compiler.executable,
         arguments = [args],
         mnemonic = "PyCompile",
         progress_message = "Compiling {} to bytecode".format(src.short_path),
         execution_requirements = {"supports-path-mapping": "1"},
-        toolchain = EXEC_TOOLS_TOOLCHAIN,
+        toolchain = compiler.toolchain,
     )
 
 def _check_reused(ctx, reused):

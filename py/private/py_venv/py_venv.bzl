@@ -35,7 +35,7 @@ load("//py/private:py_library.bzl", _py_library = "py_library_utils")
 load("//py/private:py_semantics.bzl", _py_semantics = "semantics")
 load("//py/private:pyc.bzl", "PRECOMPILE_ATTRS", "PYC_ATTRS", "PYC_OUTPUT_GROUP", "PycInfo", "compile_pyc", "make_pyc_info", "precompile_mode")
 load("//py/private:transitions.bzl", "python_transition")
-load("//py/private/toolchain:types.bzl", "EXEC_TOOLS_TOOLCHAIN", "PY_TOOLCHAIN")
+load("//py/private/toolchain:types.bzl", "EXEC_TOOLS_TOOLCHAIN", "PYC_COMPILER_TOOLCHAIN", "PY_TOOLCHAIN")
 load("//py/private/type_check:type_check.bzl", "TYPE_CHECK_EXEC_GROUPS", "type_check_action")
 load(":py_venv_exec.bzl", _py_venv_exec = "py_venv_exec", _py_venv_exec_test = "py_venv_exec_test")
 load(":types.bzl", "VirtualenvInfo", "venv_root")
@@ -416,6 +416,8 @@ _venv_toolchains = [
     # site_merge action. Optional so venvs keep analyzing in setups
     # that never registered rules_py's exec-tools toolchain.
     config_common.toolchain_type(EXEC_TOOLS_TOOLCHAIN, mandatory = False),
+    # Optional: a custom compiler for the venv's `pyc` output group.
+    config_common.toolchain_type(PYC_COMPILER_TOOLCHAIN, mandatory = False),
 ]
 
 _py_venv = rule(
