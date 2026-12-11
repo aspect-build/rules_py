@@ -1232,6 +1232,18 @@ class MsvcCompilerEnvTest(unittest.TestCase):
         self.assertEqual("1", env["MSSdk"])
         self.assertEqual(os.getcwd() + "/sdk/include", env["INCLUDE"])
 
+    def test_cargo_links_msvc_targets_with_rust_lld(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            env = build_helper._compiler_env(tmp, msvc=True)
+        self.assertEqual("rust-lld", env["CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER"])
+        self.assertEqual("rust-lld", env["CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_LINKER"])
+
+    def test_cargo_linker_set_by_the_environment_is_kept(self) -> None:
+        ambient = {"CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER": "C:/llvm/lld-link.exe"}
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, ambient):
+            env = build_helper._compiler_env(tmp, msvc=True)
+        self.assertEqual("C:/llvm/lld-link.exe", env["CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER"])
+
     def test_cargo_still_reaches_path(self) -> None:
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"CARGO": "/rust/bin/cargo"}):
             env = build_helper._compiler_env(tmp, msvc=True)
@@ -1281,6 +1293,27 @@ class RemapRustPathsTest(unittest.TestCase):
             env = {}
             build_helper._remap_rust_paths(env, tmp, "/sandbox/execroot")
         self.assertEqual({}, env)
+
+
+class RemapRustPathsWindowsTest(unittest.TestCase):
+    def _remap(self, env: dict[str, str]) -> dict[str, str]:
+        with mock.patch.object(os, "name", "nt"):
+            build_helper._remap_rust_paths(env, "unused", "C:/sandbox/execroot")
+        return env
+
+    def test_remap_extends_the_rustflags_the_build_set(self) -> None:
+        env = self._remap({"RUSTFLAGS": "-C target-feature=+crt-static"})
+        self.assertEqual(
+            "-C\x1ftarget-feature=+crt-static\x1f--remap-path-prefix=C:/sandbox/execroot=.",
+            env["CARGO_ENCODED_RUSTFLAGS"],
+        )
+
+    def test_remap_extends_encoded_rustflags(self) -> None:
+        env = self._remap({"CARGO_ENCODED_RUSTFLAGS": "-g"})
+        self.assertEqual("-g\x1f--remap-path-prefix=C:/sandbox/execroot=.", env["CARGO_ENCODED_RUSTFLAGS"])
+
+    def test_without_rustflags_the_package_keeps_its_own(self) -> None:
+        self.assertEqual({"RUSTC": "rustc.exe"}, self._remap({"RUSTC": "rustc.exe"}))
 
 
 class StabilizeSbomsTest(unittest.TestCase):
