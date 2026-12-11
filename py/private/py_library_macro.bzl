@@ -5,7 +5,7 @@ attribute such as `deps` as a `select()` even when it was given a list, so it
 could never derive the `.lazy` node's deps.
 """
 
-load(":lazy_graph.bzl", "HAS_DORMANT_DEPS", "LAZY_DEPS_ENABLED", "declare_lazy_leaf", "declare_lazy_node", "is_select")
+load(":lazy_graph.bzl", "HAS_DORMANT_DEPS", "LAZY_DEPS_ENABLED", "declare_lazy_leaf", "declare_lazy_node", "dep_labels", "is_select")
 load(":py_library.bzl", _py_library_rule = "py_library")
 load(":py_unpacked_wheel.bzl", _py_unpacked_wheel_rule = "py_unpacked_wheel")
 
@@ -98,6 +98,7 @@ def py_library(name, lazy_deps = [], type_deps = [], **kwargs):
         deps = deps,
         lazy_dep_labels = [str(native.package_relative_label(dep)) for dep in lazy_deps],
         lazy_untraced = is_select(eager_deps),
+        dep_labels = dep_labels(eager_deps),
         **kwargs
     )
     declare_lazy_node(
