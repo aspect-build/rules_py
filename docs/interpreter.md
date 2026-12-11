@@ -1,6 +1,6 @@
-# `aspect_rules_py` Python Interpreters
+# `rules_py` Python Interpreters
 
-`aspect_rules_py` provides its own Python interpreter provisioning, backed by
+`rules_py` provides its own Python interpreter provisioning, backed by
 [python-build-standalone](https://github.com/astral-sh/python-build-standalone)
 (PBS). This replaces the need to use `rules_python`'s `python.toolchain()` for
 interpreter management.
@@ -29,13 +29,32 @@ import libraries. Regular runtimes also expose stable-ABI headers.
 Free-threaded runtimes expose only the full ABI; the `abi3t` ABI introduced
 by [PEP 803](https://peps.python.org/pep-0803/) is not yet modeled.
 
+**Precompiled standard library.** With `--@rules_py//py:precompile=pycache`,
+the runtime of a provisioned interpreter also ships the bytecode of its
+standard library, compiled to `__pycache__/` beside each module by a build
+action with the exec-tools interpreter of the same version, in the
+invalidation mode of `--@rules_py//py:pyc_invalidation_mode`. Python only
+reads it where the interpreter's files are real files next to that bytecode:
+in the interpreter's layer of a `py_image_layer` image, and on executors that
+materialize action inputs as files. Runfiles and sandboxes made of symlinks
+do not benefit: CPython resolves its executable to the fetched repository and
+looks for the standard library there, where this bytecode is not. The
+interpreter repository itself only lists the sources, so it holds the same
+files whichever host fetched it. CPython's test suites, the bundled
+`site-packages` and the optional features are not compiled. Only the flag
+turns this on: a `py_binary` or `py_test` with `precompile = "pycache"` while
+the flag is `off` gets bytecode for its own sources and deps, not for the
+standard library, because an attribute cannot change the configuration of
+the toolchain. Build actions run the exec-tools interpreter, which compiles
+this bytecode and therefore does not carry it.
+
 ## Quickstart
 
 ```starlark
 # MODULE.bazel
-bazel_dep(name = "aspect_rules_py", version = "1.6.7")  # Or later
+bazel_dep(name = "rules_py", version = "<version>")  # See https://github.com/aspect-build/rules_py/releases
 
-interpreters = use_extension("@aspect_rules_py//py:extensions.bzl", "python_interpreters")
+interpreters = use_extension("@rules_py//py:extensions.bzl", "python_interpreters")
 interpreters.toolchain(
     python_version = "3.12",
 )
@@ -47,7 +66,7 @@ register_toolchains("@python_interpreters//:all")
 Select the build-wide Python version in `.bazelrc`:
 
 ```text
-common --@aspect_rules_py//py:python_version=3.12
+common --@rules_py//py:python_version=3.12
 ```
 
 That's all you need. The extension uses a set of default PBS release dates that
@@ -61,7 +80,7 @@ full range of available Python versions. Use `configure()` to pin to specific
 releases or to include versions that have been dropped from newer releases:
 
 ```starlark
-interpreters = use_extension("@aspect_rules_py//py:extensions.bzl", "python_interpreters")
+interpreters = use_extension("@rules_py//py:extensions.bzl", "python_interpreters")
 interpreters.configure(
     releases = ["20260303", "20241002"],
 )
@@ -106,6 +125,24 @@ interpreters.configure(
 The `base_url` must point to a directory structure matching PBS releases, where
 `{base_url}/{date}/SHA256SUMS` and `{base_url}/{date}/{asset}` are valid paths.
 
+## Using a checked-in SHA256SUMS
+
+To resolve the release index without network access, check in the
+`SHA256SUMS` file of the release and point `sha256sums` at it:
+
+```starlark
+interpreters.configure(
+    releases = ["20260303"],
+    sha256sums = {"20260303": "//third_party/pbs:SHA256SUMS.20260303"},
+)
+```
+
+The extension reads the file instead of downloading
+`{base_url}/{date}/SHA256SUMS`. Archives are still downloaded from `base_url`.
+Each key must be a resolved release date present in `releases`: when `releases`
+contains `"latest"`, the key must be the resolved date (using `"latest"` as a
+key fails with `not in releases`).
+
 ## Module scoping
 
 The `configure()` tag and the `pre_release` flag on `toolchain()` are only
@@ -129,13 +166,13 @@ There are two layers of version control, from broadest to most specific.
 
 ### 1. A build-wide version (.bazelrc)
 
-Set `--@aspect_rules_py//py:python_version` in `.bazelrc` to lock the
+Set `--@rules_py//py:python_version` in `.bazelrc` to lock the
 entire build to a specific version and keep the selection explicit in version
 control:
 
 ```
 # .bazelrc
-common --@aspect_rules_py//py:python_version=3.12
+common --@rules_py//py:python_version=3.12
 ```
 
 This flag can also be overridden on the command line for one-off testing against
@@ -143,7 +180,7 @@ a different version:
 
 ```sh
 # Quick smoke-test on 3.11 without editing any files
-bazel test //... --@aspect_rules_py//py:python_version=3.11
+bazel test //... --@rules_py//py:python_version=3.11
 ```
 
 ### 2. Per-target overrides (python_version attribute)
@@ -153,7 +190,7 @@ can pin to a specific version using the `python_version` attribute. This takes
 precedence over the flag:
 
 ```starlark
-load("@aspect_rules_py//py:defs.bzl", "py_binary")
+load("@rules_py//py:defs.bzl", "py_binary")
 
 py_binary(
     name = "app",
@@ -179,7 +216,7 @@ versions:
 
 | Mechanism                               | Scope                  | Set by                     |
 | --------------------------------------- | ---------------------- | -------------------------- |
-| `--@aspect_rules_py//py:python_version` | Whole build            | `.bazelrc` or command line |
+| `--@rules_py//py:python_version` | Whole build            | `.bazelrc` or command line |
 | `python_version` attribute              | Single target          | `BUILD.bazel`              |
 
 The target attribute takes precedence over the build-wide flag.
@@ -194,7 +231,7 @@ free-threaded mode with the build setting:
 
 ```shell
 bazel build \
-    --@aspect_rules_py//py/private/interpreter:freethreaded=true \
+    --@rules_py//py/private/interpreter:freethreaded=true \
     //...
 ```
 
@@ -314,7 +351,7 @@ This interpreter provisioning is designed to coexist with `rules_python`:
   `interpreter_path` rather than an in-build `interpreter` file) are not
   supported; rules_py requires a registered, in-build interpreter.
 - Build actions that run an interpreter (wheel installation, site-packages
-  merging) resolve `@aspect_rules_py//py/private/toolchain:exec_tools_toolchain_type`,
+  merging) resolve `@rules_py//py/private/toolchain:exec_tools_toolchain_type`,
   registered by `interpreters.toolchain()`. The exec interpreter follows the
   Python version flags when the hub provisions that version; otherwise it
   falls back to the hub's highest provisioned version — including the hub
@@ -325,7 +362,7 @@ This interpreter provisioning is designed to coexist with `rules_python`:
 
 Note that runtimes provisioned by `interpreters.toolchain()` carry
 `rules_python`'s public `PyRuntimeInfo` (re-exported from
-`@aspect_rules_py//py:defs.bzl`), so `rules_python`-defined executables and
+`@rules_py//py:defs.bzl`), so `rules_python`-defined executables and
 their downstream consumers (`py_zipapp_binary`, `py_interpreter`) analyze and
 run on them. No coverage tool is bundled, so `rules_python`-rule coverage on
 these runtimes is unavailable.

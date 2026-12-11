@@ -9,9 +9,11 @@ attrs to the auto-generated sibling.
 load("@bazel_lib//lib:expand_make_vars.bzl", "expand_locations", "expand_variables")
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@hermetic_launcher//launcher:lib.bzl", "launcher")
+load("//py/private:import_dirs_info.bzl", "ImportDirsInfo")
 load("//py/private:py_info.bzl", "PyInfo")
 load("//py/private:py_info_interop.bzl", "RulesPythonPyInfo", "get_transitive_sources", "has_py_info")
 load("//py/private:py_semantics.bzl", _py_semantics = "semantics")
+load("//py/private:pyc.bzl", "PRECOMPILE_ATTRS", "PYC_OUTPUT_GROUP", "PycInfo", "data_pyc_of", "precompile_mode", "pyc_of")
 load("//py/private:transitions.bzl", "reset_python_flags_transition", "venv_python_transition")
 load(":types.bzl", "VirtualenvInfo", "venv_root")
 
@@ -97,7 +99,12 @@ def _py_venv_exec_impl(ctx):
     #   [N]  main module path (runfiles-resolved)
     # The launcher runtime resolves transformed-arg positions through
     # the Bazel runfiles manifest, then `execve`s the venv python.
-    executable_launcher = ctx.actions.declare_file(ctx.attr.name)
+    # Windows finds and starts programs by their extension, so the
+    # Windows stub needs `.exe`.
+    executable_name = ctx.attr.name
+    if ctx.target_platform_has_constraint(ctx.attr._windows_constraint[platform_common.ConstraintValueInfo]):
+        executable_name += ".exe"
+    executable_launcher = ctx.actions.declare_file(executable_name)
     embedded_args, transformed_args = launcher.args_from_entrypoint(vinfo.bin_python)
     for flag in flags:
         embedded_args, transformed_args = launcher.append_embedded_arg(
@@ -137,6 +144,17 @@ def _py_venv_exec_impl(ctx):
     if ctx.attr.include_console_scripts:
         runfiles = runfiles.merge(ctx.runfiles(transitive_files = vinfo.console_scripts))
 
+    # The exported bytecode covers what PyInfo.transitive_sources does: the
+    # venv's own sources and deps. Python `data` targets' bytecode goes in
+    # this binary's runfiles only, beside the sources they carry there.
+    pyc = pyc_of([venv])
+    tag = venv[PycInfo].tag
+    data_pyc = data_pyc_of(ctx.attr.data, tag)
+    precompile = precompile_mode(ctx)
+    runfiles_without_pyc = depset([executable_launcher], transitive = [runfiles.files])
+    if precompile == "pycache":
+        runfiles = runfiles.merge(ctx.runfiles(transitive_files = depset(transitive = [pyc, data_pyc])))
+
     instrumented_files_info = coverage_common.instrumented_files_info(
         ctx,
         source_attributes = ["main"],
@@ -157,28 +175,39 @@ def _py_venv_exec_impl(ctx):
             # launcher will run with. `srcs` / `deps` live on the
             # sibling venv, not on this rule.
             imports = vinfo.imports,
+            pyi_imports = vinfo.pyi_imports,
             transitive_pyi_files = vinfo.transitive_pyi_files,
             transitive_sources = vinfo.transitive_sources,
             virtual_dependencies = depset(),
             virtual_resolutions = depset(),
         ),
+        venv[ImportDirsInfo],
         instrumented_files_info,
         RunEnvironmentInfo(
             environment = passed_env,
             inherited_environment = inherited_env,
         ),
+        OutputGroupInfo(**{PYC_OUTPUT_GROUP: pyc}),
+        PycInfo(
+            transitive = pyc,
+            own = depset(),
+            precompile = precompile,
+            runfiles_without_pyc = runfiles_without_pyc,
+            tag = tag,
+            runfiles_bytecode = depset(transitive = [pyc, data_pyc]) if precompile == "pycache" else depset(),
+        ),
     ]
 
     if ctx.attr._emit_rules_python_providers[BuildSettingInfo].value:
         providers.append(RulesPythonPyInfo(
-            imports = vinfo.imports,
+            imports = depset(transitive = [vinfo.imports, vinfo.pyi_imports]),
             transitive_pyi_files = vinfo.transitive_pyi_files,
             transitive_sources = vinfo.transitive_sources,
         ))
 
     return providers
 
-_attrs = dict({
+_attrs = PRECOMPILE_ATTRS | dict({
     "env": attr.string_dict(
         doc = "Environment variables to set when running the binary.",
         default = {},
@@ -189,9 +218,10 @@ _attrs = dict({
     ),
     "include_console_scripts": attr.bool(
         default = False,
-        doc = """Add the venv's wheel-declared `bin/<name>` console-script wrappers to this
-binary's runfiles so subprocesses can invoke them by name via `PATH`. Off by default: each
-wrapper is one action and one runfile per binary and most binaries never spawn one.""",
+        doc = """Add the venv's wheel-declared `bin/<name>` console-script wrappers, and its
+`bin/activate`, to this binary's runfiles so subprocesses can invoke them by name via `PATH`.
+Off by default: each wrapper is one action and one runfile per binary and most binaries never
+spawn one.""",
     ),
     "main": attr.label(
         allow_single_file = True,
@@ -272,11 +302,18 @@ that must match the terminal's Python environment in `deps`.
         doc = "Python source files. Forwarded to the sibling py_venv.",
         allow_files = [".py"],
     ),
+    "pyi_srcs": attr.label_list(
+        doc = "Type definition files, typically `.pyi` stubs. Forwarded to the sibling py_venv.",
+        allow_files = True,
+    ),
     "_allowlist_function_transition": attr.label(
         default = "@bazel_tools//tools/allowlists/function_transition_allowlist",
     ),
     "_emit_rules_python_providers": attr.label(
         default = "//py/private:emit_rules_python_providers",
+    ),
+    "_windows_constraint": attr.label(
+        default = "@platforms//os:windows",
     ),
 })
 
@@ -291,6 +328,15 @@ _test_attrs = dict({
         executable = True,
         cfg = "exec",
     ),
+    # Magic attribute that makes Bazel run its C/C++ coverage collector after
+    # the test, so profiles written by instrumented native code the test loads
+    # (e.g. extension modules) end up in coverage.dat, as for cc_test.
+    # See TestActionBuilder.java; rules_python's py_test sets the same.
+    "_collect_cc_coverage": attr.label(
+        default = "@bazel_tools//tools/test:collect_cc_coverage",
+        executable = True,
+        cfg = "exec",
+    ),
 })
 
 py_venv_exec = rule(
@@ -299,6 +345,7 @@ py_venv_exec = rule(
     attrs = _attrs,
     executable = True,
     toolchains = [launcher.finalizer_toolchain_type, launcher.template_toolchain_type],
+    provides = [DefaultInfo, ImportDirsInfo, PyInfo, PycInfo],
 )
 
 py_venv_exec_test = rule(
@@ -307,4 +354,5 @@ py_venv_exec_test = rule(
     attrs = _attrs | _test_attrs,
     test = True,
     toolchains = [launcher.finalizer_toolchain_type, launcher.template_toolchain_type],
+    provides = [DefaultInfo, ImportDirsInfo, PyInfo, PycInfo],
 )

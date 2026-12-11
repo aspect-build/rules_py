@@ -7,7 +7,7 @@ The `python_version` attribute must refer to a python toolchain version
 which has been registered in the `MODULE.bazel` file, e.g.:
 
 ```starlark
-interpreters = use_extension("@aspect_rules_py//py:extensions.bzl", "python_interpreters")
+interpreters = use_extension("@rules_py//py:extensions.bzl", "python_interpreters")
 interpreters.toolchain(python_version = "3.10")
 interpreters.toolchain(python_version = "3.12")
 use_repo(interpreters, "python_interpreters")
@@ -33,8 +33,8 @@ load(
     _py_layer_tier = "py_layer_tier",
 )
 load("//py/private:py_info.bzl", _PyInfo = "PyInfo")
-load("//py/private:py_library.bzl", _py_library = "py_library")
-load("//py/private:py_pex_binary.bzl", _py_pex_binary = "py_pex_binary")
+load("//py/private:py_library_macro.bzl", _py_library = "py_library")
+load("//py/private:py_pex_binary_macro.bzl", _py_pex_binary = "py_pex_binary")
 load("//py/private:py_pytest_main.bzl", _py_pytest_main = "py_pytest_main")
 load("//py/private:py_pytest_test.bzl", _py_pytest_test = "py_pytest_test")
 load("//py/private:py_unittest_test.bzl", _py_unittest_test = "py_unittest_test")
@@ -108,8 +108,8 @@ def py_binary(name, srcs = [], main = None, **kwargs):
     """Build and run a Python binary.
 
     Splits the call into a sibling `py_venv` (which carries srcs / deps
-    / imports / virtual_deps / resolutions / package_collisions /
-    include_*_site_packages / interpreter_options) plus a thin launcher
+    / pyi_deps / imports / virtual_deps / resolutions / package_collisions /
+    include_*_site_packages / indexed_imports / interpreter_options) plus a thin launcher
     rule that exec's that venv's interpreter. Set `expose_venv = True`
     to make the sibling a first-class `:{name}.venv` target — runnable
     (`bazel run :{name}.venv` drops into the hermetic interpreter) and

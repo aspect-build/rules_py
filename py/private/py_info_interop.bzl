@@ -14,7 +14,7 @@ the other.
 The reverse direction (a `@rules_python` rule consuming a rules_py target) is
 not part of the steady-state design. It exists only as a migration
 compatibility layer: under
-`--@aspect_rules_py//py:emit_rules_python_providers`, rules_py rules
+`--@rules_py//py:emit_rules_python_providers`, rules_py rules
 additionally emit the `@rules_python` providers a `py_*` target from that
 ruleset demands, so a half-converted tree keeps building. A fully migrated
 tree leaves the flag off.
@@ -44,6 +44,16 @@ def get_transitive_pyi_files(target):
         return target[PyInfo].transitive_pyi_files
     if RulesPythonPyInfo in target:
         return target[RulesPythonPyInfo].transitive_pyi_files
+    return depset()
+
+def get_pyi_imports(target):
+    """Return the type-check-only import roots from rules_py's `PyInfo`.
+
+    `@rules_python`'s `PyInfo` has no such field: it merges `pyi_deps` import
+    roots straight into `imports`, which rules_py already reads.
+    """
+    if PyInfo in target:
+        return getattr(target[PyInfo], "pyi_imports", depset())
     return depset()
 
 def get_transitive_sources(target):

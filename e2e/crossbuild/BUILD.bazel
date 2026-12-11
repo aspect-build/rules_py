@@ -1,12 +1,5 @@
 load("@bazel_lib//lib:write_source_files.bzl", "write_source_files")
 
-# The BUILD file sdist_build generates for every source build in this
-# workspace, pinned so the wiring each sdist receives is a reviewable diff:
-# which toolchains reach its action, whether a Rust sysroot layer, vendored
-# crates or a cargo_lock target are emitted, and which build deps it gets.
-# Toolchains must appear only where the sdist's backend needs them.
-#
-# To update after an intentional change: bazel run //:sdist_build_snapshots
 write_source_files(
     name = "sdist_build_snapshots",
     files = {

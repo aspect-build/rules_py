@@ -2,9 +2,9 @@
 
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
 load("//uv/private:normalize_name.bzl", "normalize_name")
-load("//uv/private/extension:defs.bzl", "dedupe_shared_installs", "map_scc_installs", "parse_declared_console_script", "parse_rust_toolchains", "resolve_rust_toolchain", "shared_install_key")
+load("//uv/private/extension:defs.bzl", "dedupe_shared_installs", "map_scc_installs", "parse_declared_console_script", "parse_rust_toolchains", "resolve_rust_toolchain", "shared_bdist_exclusions", "shared_install_key")
 load("//uv/private/extension:graph_utils.bzl", "collect_build_deps")
-load("//uv/private/extension:lockfile.bzl", "url_basename")
+load("//uv/private/extension:lockfile.bzl", "DYNAMIC_VERSION", "build_marker_graph", "normalize_deps", "url_basename")
 
 def _url_basename_test_impl(ctx):
     env = unittest.begin(ctx)
@@ -54,6 +54,32 @@ def _url_basename_test_impl(ctx):
     return unittest.end(env)
 
 url_basename_test = unittest.make(_url_basename_test_impl)
+
+def _dynamic_version_test_impl(ctx):
+    env = unittest.begin(ctx)
+
+    # uv.lock records of source trees with `dynamic = ["version"]` have no `version`.
+    lock = {"package": [
+        {"name": "app", "source": {"editable": "."}, "dependencies": [{"name": "lib"}]},
+        {"name": "lib", "source": {"editable": "lib"}, "dependencies": [{"name": "six"}]},
+        {"name": "six", "version": "1.17.0", "source": {"registry": "https://pypi.org/simple"}},
+    ]}
+
+    default_versions, package_versions, lock = normalize_deps("lock", lock)
+    asserts.equals(env, ("lock", "lib", DYNAMIC_VERSION, "__base__"), default_versions["lib"])
+    asserts.equals(env, {DYNAMIC_VERSION: 1}, package_versions["app"])
+    asserts.equals(env, DYNAMIC_VERSION, lock["package"][0]["dependencies"][0]["version"])
+
+    graph = build_marker_graph("lock", lock)
+    asserts.equals(env, {
+        ("lock", "app", DYNAMIC_VERSION, "__base__"): {("lock", "lib", DYNAMIC_VERSION, "__base__"): {"": 1}},
+        ("lock", "lib", DYNAMIC_VERSION, "__base__"): {("lock", "six", "1.17.0", "__base__"): {"": 1}},
+        ("lock", "six", "1.17.0", "__base__"): {},
+    }, graph)
+
+    return unittest.end(env)
+
+dynamic_version_test = unittest.make(_dynamic_version_test_impl)
 
 def _declared_console_script_test_impl(ctx):
     env = unittest.begin(ctx)
@@ -164,6 +190,33 @@ def _dedupe_shared_installs_test_impl(ctx):
 
 dedupe_shared_installs_test = unittest.make(_dedupe_shared_installs_test_impl)
 
+def _shared_bdist_exclusions_test_impl(ctx):
+    env = unittest.begin(ctx)
+
+    def whls(*names):
+        return {name + ".whl": "@{}//:whl".format(name) for name in names}
+
+    mapped = shared_bdist_exclusions({
+        # Same globs in a different order, with a duplicate: still agreeing.
+        "a1": _install_cfg(whls("whl__a"), exclude_glob = ["**/*.rst", "**/tests"]),
+        "a2": _install_cfg(whls("whl__a"), exclude_glob = ["**/tests", "**/*.rst", "**/tests"]),
+        # Different globs: conflicting.
+        "b1": _install_cfg(whls("whl__b"), exclude_glob = ["**/tests"]),
+        "b2": _install_cfg(whls("whl__b", "whl__c")),
+        # A missing wheel label (unresolved bdist) is skipped.
+        "c1": _install_cfg({"none.whl": None}),
+    })
+
+    asserts.equals(env, {
+        "whl__a": ["**/*.rst", "**/tests"],
+        "whl__c": [],
+    }, mapped.exclusions)
+    asserts.equals(env, {"whl__b": True}, mapped.conflicting)
+
+    return unittest.end(env)
+
+shared_bdist_exclusions_test = unittest.make(_shared_bdist_exclusions_test_impl)
+
 def _map_scc_installs_transitive_cycle_test_impl(ctx):
     env = unittest.begin(ctx)
     r, a, b = [("proj", name, "1", "__base__") for name in ["r", "a", "b"]]
@@ -257,6 +310,10 @@ def defs_test_suite():
         url_basename_test,
     )
     unittest.suite(
+        "dynamic_version_tests",
+        dynamic_version_test,
+    )
+    unittest.suite(
         "declared_console_script_tests",
         declared_console_script_test,
     )
@@ -272,6 +329,10 @@ def defs_test_suite():
         "rust_toolchain_tests",
         rust_toolchain_scope_test,
         rust_toolchain_errors_test,
+    )
+    unittest.suite(
+        "shared_bdist_exclusions_tests",
+        shared_bdist_exclusions_test,
     )
     unittest.suite(
         "map_scc_installs_tests",

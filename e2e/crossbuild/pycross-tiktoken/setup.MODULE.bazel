@@ -6,7 +6,7 @@ emits the toolchain plus the exec-platform sysroot into the generated
 pep517_native_whl.
 """
 
-uv = use_extension("@aspect_rules_py//uv:extensions.bzl", "uv")
+uv = use_extension("@rules_py//uv:extensions.bzl", "uv")
 uv.declare_hub(hub_name = "pypi_pycross_tiktoken")
 uv.project(
     default_build_dependencies = [

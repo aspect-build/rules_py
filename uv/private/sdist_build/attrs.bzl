@@ -11,6 +11,7 @@ def validate_build_attrs(
         cargo_lock,
         supported,
         toolchains,
+        cc_deps,
         error):
     """Fails when a configured source-build attribute is unsupported.
 
@@ -25,6 +26,7 @@ def validate_build_attrs(
         cargo_lock: A user-supplied Cargo.lock, or None.
         supported: Names of attributes consumed by the selected build path.
         toolchains: Toolchains used by the wheel-build action.
+        cc_deps: CcInfo targets whose headers and archives feed the native build.
         error: Failure message with one `{}` slot for unsupported names.
     """
     active = []
@@ -46,6 +48,8 @@ def validate_build_attrs(
         active.append("cargo_lock")
     if toolchains:
         active.append("toolchains")
+    if cc_deps:
+        active.append("cc_deps")
     unsupported = [name for name in active if name not in supported]
     if unsupported:
         fail(error.format(", ".join(unsupported)))

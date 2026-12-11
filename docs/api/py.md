@@ -9,7 +9,7 @@ The `python_version` attribute must refer to a python toolchain version
 which has been registered in the `MODULE.bazel` file, e.g.:
 
 ```starlark
-interpreters = use_extension("@aspect_rules_py//py:extensions.bzl", "python_interpreters")
+interpreters = use_extension("@rules_py//py:extensions.bzl", "python_interpreters")
 interpreters.toolchain(python_version = "3.10")
 interpreters.toolchain(python_version = "3.12")
 use_repo(interpreters, "python_interpreters")
@@ -22,7 +22,7 @@ register_toolchains("@python_interpreters//:all")
 ## current_py_toolchain
 
 <pre>
-load("@aspect_rules_py//py:defs.bzl", "current_py_toolchain")
+load("@rules_py//py:defs.bzl", "current_py_toolchain")
 
 current_py_toolchain(<a href="#current_py_toolchain-name">name</a>)
 </pre>
@@ -75,7 +75,7 @@ bazel_env(
 ## py_layer_compressor
 
 <pre>
-load("@aspect_rules_py//py:defs.bzl", "py_layer_compressor")
+load("@rules_py//py:defs.bzl", "py_layer_compressor")
 
 py_layer_compressor(<a href="#py_layer_compressor-name">name</a>, <a href="#py_layer_compressor-args">args</a>, <a href="#py_layer_compressor-extension">extension</a>, <a href="#py_layer_compressor-tool">tool</a>)
 </pre>
@@ -124,7 +124,7 @@ The program runs inside the tar action, so prefer a Bazel-built binary or a
 ## py_layer_tier
 
 <pre>
-load("@aspect_rules_py//py:defs.bzl", "py_layer_tier")
+load("@rules_py//py:defs.bzl", "py_layer_tier")
 
 py_layer_tier(<a href="#py_layer_tier-name">name</a>, <a href="#py_layer_tier-allow_non_oci_layers">allow_non_oci_layers</a>, <a href="#py_layer_tier-compression">compression</a>, <a href="#py_layer_tier-compressors">compressors</a>, <a href="#py_layer_tier-group">group</a>, <a href="#py_layer_tier-groups">groups</a>,
               <a href="#py_layer_tier-interpreter_group">interpreter_group</a>, <a href="#py_layer_tier-owner">owner</a>, <a href="#py_layer_tier-root">root</a>, <a href="#py_layer_tier-strip_prefix">strip_prefix</a>)
@@ -144,69 +144,11 @@ Must not be testonly. `py_image_layer` transitions the `//py:layer_tier` flag to
 | <a id="py_layer_tier-compression"></a>compression |  Maps group name → [algorithm] or [algorithm, level]. Applies to every layer this tier names: the whole-group tar, each subpath-split tar, the multi-member merged tar, the interpreter tar, and first-party group tars.<br><br>`algorithm` is any bsdtar (libarchive) write filter: `none`, `gzip`, `bzip2`, `xz`, `lzma`, `lzop`, `lz4`, `lrzip`, `zstd`, or `compress`. `lzop` and `lrzip` shell out to a same-named binary that must exist inside the action — use `compressors` for a hermetic equivalent. `none` and `compress` take no level.<br><br>`level` is optional; omit it to take libarchive's default for that filter. Example: {"heavy_pkgs": ["zstd", "19"], "cold": ["xz"]}. Untouched groups default to gzip -6.   | <a href="https://bazel.build/rules/lib/core/dict">Dictionary: String -> List of strings</a> | optional |  `{}`  |
 | <a id="py_layer_tier-compressors"></a>compressors |  Maps a `py_layer_compressor` target → group name, for compressors libarchive has no filter for. bsdtar pipes the layer through the program. A group may appear here or in `compression`, not both.   | <a href="https://bazel.build/rules/lib/core/dict">Dictionary: Label -> String</a> | optional |  `{}`  |
 | <a id="py_layer_tier-group"></a>group |  Numeric gid owning every file in every layer this tier produces. Default: '0' (root).   | String | optional |  `"0"`  |
-| <a id="py_layer_tier-groups"></a>groups |  Maps @pip//package → group name (whole pip package), @pip//package:glob → group name (pip subpath split), or //some/first_party:lib → group name (first-party PyInfo target). First-party main-repo labels may be written as //pkg:name; fully-qualified forms like @@//pkg:name are also accepted. A pip package may appear as a whole-package key OR with subpath globs, not both.   | <a href="https://bazel.build/rules/lib/core/dict">Dictionary: String -> String</a> | optional |  `{}`  |
-| <a id="py_layer_tier-interpreter_group"></a>interpreter_group |  When non-empty, the Python interpreter runfiles resolved from the binary's py toolchain are emitted as their own layer under this name instead of being bundled into the default source layer.   | String | optional |  `""`  |
+| <a id="py_layer_tier-groups"></a>groups |  Maps @pip//package → group name (whole pip package; the hub's own name works too, e.g. @pypi//package), @pip//package:glob → group name (pip subpath split), or //some/first_party:lib → group name (first-party PyInfo target). First-party main-repo labels may be written as //pkg:name; fully-qualified forms like @@//pkg:name are also accepted. A pip package may appear as a whole-package key OR with subpath globs, not both.   | <a href="https://bazel.build/rules/lib/core/dict">Dictionary: String -> String</a> | optional |  `{}`  |
+| <a id="py_layer_tier-interpreter_group"></a>interpreter_group |  The Python interpreter runfiles resolved from the binary's py toolchain are emitted as their own layer under this name, so a change to the sources does not rebuild and re-push the interpreter. Set to "" to bundle them into the default source layer instead.   | String | optional |  `"interpreter"`  |
 | <a id="py_layer_tier-owner"></a>owner |  Numeric uid owning every file in every layer this tier produces. Default: '0' (root).   | String | optional |  `"0"`  |
 | <a id="py_layer_tier-root"></a>root |  Root path in the image. Default: '/app'.   | String | optional |  `"/app"`  |
 | <a id="py_layer_tier-strip_prefix"></a>strip_prefix |  Prefix stripped from source file paths. Empty means use the binary's short_path.   | String | optional |  `""`  |
-
-
-<a id="py_library"></a>
-
-## py_library
-
-<pre>
-load("@aspect_rules_py//py:defs.bzl", "py_library")
-
-py_library(<a href="#py_library-name">name</a>, <a href="#py_library-deps">deps</a>, <a href="#py_library-srcs">srcs</a>, <a href="#py_library-data">data</a>, <a href="#py_library-imports">imports</a>, <a href="#py_library-resolutions">resolutions</a>, <a href="#py_library-virtual_deps">virtual_deps</a>)
-</pre>
-
-
-
-**ATTRIBUTES**
-
-
-| Name  | Description | Type | Mandatory | Default |
-| :------------- | :------------- | :------------- | :------------- | :------------- |
-| <a id="py_library-name"></a>name |  A unique name for this target.   | <a href="https://bazel.build/concepts/labels#target-names">Name</a> | required |  |
-| <a id="py_library-deps"></a>deps |  Targets that produce Python code, commonly `py_library` rules.   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
-| <a id="py_library-srcs"></a>srcs |  Python source files.<br><br>`.pyi` type stubs listed here are carried as `PyInfo.transitive_pyi_files` rather than as runtime sources.   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
-| <a id="py_library-data"></a>data |  Runtime dependencies of the program.<br><br>The transitive closure of the `data` dependencies will be available in the `.runfiles` folder for this binary/test. The program may optionally use the Runfiles lookup library to locate the data files, see https://pypi.org/project/bazel-runfiles/. Data is analyzed in the inherited caller configuration. Put artifacts that must match the terminal's Python environment in `deps`.   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `[]`  |
-| <a id="py_library-imports"></a>imports |  List of import directories to be added to the PYTHONPATH.   | List of strings | optional |  `[]`  |
-| <a id="py_library-resolutions"></a>resolutions |  Satisfy a virtual_dep with a mapping from external package name to the label of an installed package that provides it. See virtual_deps.   | Dictionary: String -> Label | optional |  `{}`  |
-| <a id="py_library-virtual_deps"></a>virtual_deps |  -   | List of strings | optional |  `[]`  |
-
-
-<a id="py_pex_binary"></a>
-
-## py_pex_binary
-
-<pre>
-load("@aspect_rules_py//py:defs.bzl", "py_pex_binary")
-
-py_pex_binary(<a href="#py_pex_binary-name">name</a>, <a href="#py_pex_binary-binary">binary</a>, <a href="#py_pex_binary-inherit_path">inherit_path</a>, <a href="#py_pex_binary-inject_env">inject_env</a>, <a href="#py_pex_binary-python_interpreter_constraints">python_interpreter_constraints</a>,
-              <a href="#py_pex_binary-python_shebang">python_shebang</a>)
-</pre>
-
-Build a pex executable from a py_binary.
-
-`bazel run` on the pex gets the `binary`'s `env` and `env_inherit`, with
-`BAZEL_TARGET`, `BAZEL_TARGET_NAME` and `BAZEL_WORKSPACE` naming the pex.
-`env` paths must use `$(rlocationpath)`: the pex resolves runfiles from its own
-archive, so `$(rootpath)`, `$(location)` and `$(execpath)` values do not exist.
-Outside of Bazel only `inject_env` applies.
-
-**ATTRIBUTES**
-
-
-| Name  | Description | Type | Mandatory | Default |
-| :------------- | :------------- | :------------- | :------------- | :------------- |
-| <a id="py_pex_binary-name"></a>name |  A unique name for this target.   | <a href="https://bazel.build/concepts/labels#target-names">Name</a> | required |  |
-| <a id="py_pex_binary-binary"></a>binary |  The py_binary target to package.   | <a href="https://bazel.build/concepts/labels">Label</a> | required |  |
-| <a id="py_pex_binary-inherit_path"></a>inherit_path |  Whether to inherit the `sys.path` (aka PYTHONPATH) of the environment that the binary runs in.<br><br>Use `false` to not inherit `sys.path`; use `fallback` to inherit `sys.path` after packaged dependencies; and use `prefer` to inherit `sys.path` before packaged dependencies.   | String | optional |  `""`  |
-| <a id="py_pex_binary-inject_env"></a>inject_env |  Environment variables to set when running the pex binary.   | <a href="https://bazel.build/rules/lib/core/dict">Dictionary: String -> String</a> | optional |  `{}`  |
-| <a id="py_pex_binary-python_interpreter_constraints"></a>python_interpreter_constraints |  Python interpreter versions this PEX binary is compatible with. A list of semver strings. The placeholder strings `{major}`, `{minor}`, `{patch}` are substituted with the version of the `binary`'s own interpreter, the one the PEX is built for.   | List of strings | optional |  `["CPython=={major}.{minor}.*"]`  |
-| <a id="py_pex_binary-python_shebang"></a>python_shebang |  -   | String | optional |  `"#!/usr/bin/env python3"`  |
 
 
 <a id="py_unpacked_wheel"></a>
@@ -214,7 +156,7 @@ Outside of Bazel only `inject_env` applies.
 ## py_unpacked_wheel
 
 <pre>
-load("@aspect_rules_py//py:defs.bzl", "py_unpacked_wheel")
+load("@rules_py//py:defs.bzl", "py_unpacked_wheel")
 
 py_unpacked_wheel(<a href="#py_unpacked_wheel-name">name</a>, <a href="#py_unpacked_wheel-src">src</a>, <a href="#py_unpacked_wheel-console_scripts">console_scripts</a>, <a href="#py_unpacked_wheel-data_files">data_files</a>, <a href="#py_unpacked_wheel-namespace_entries">namespace_entries</a>, <a href="#py_unpacked_wheel-namespace_top_levels">namespace_top_levels</a>,
                   <a href="#py_unpacked_wheel-top_levels">top_levels</a>)
@@ -241,7 +183,7 @@ py_unpacked_wheel(<a href="#py_unpacked_wheel-name">name</a>, <a href="#py_unpac
 ## whl_filegroup
 
 <pre>
-load("@aspect_rules_py//py:defs.bzl", "whl_filegroup")
+load("@rules_py//py:defs.bzl", "whl_filegroup")
 
 whl_filegroup(<a href="#whl_filegroup-name">name</a>, <a href="#whl_filegroup-pattern">pattern</a>, <a href="#whl_filegroup-runfiles">runfiles</a>, <a href="#whl_filegroup-whl">whl</a>)
 </pre>
@@ -292,9 +234,10 @@ from the already extracted whl file.
 ## PyInfo
 
 <pre>
-load("@aspect_rules_py//py:defs.bzl", "PyInfo")
+load("@rules_py//py:defs.bzl", "PyInfo")
 
-PyInfo(<a href="#PyInfo-transitive_sources">transitive_sources</a>, <a href="#PyInfo-transitive_pyi_files">transitive_pyi_files</a>, <a href="#PyInfo-imports">imports</a>, <a href="#PyInfo-virtual_dependencies">virtual_dependencies</a>, <a href="#PyInfo-virtual_resolutions">virtual_resolutions</a>)
+PyInfo(<a href="#PyInfo-transitive_sources">transitive_sources</a>, <a href="#PyInfo-transitive_pyi_files">transitive_pyi_files</a>, <a href="#PyInfo-imports">imports</a>, <a href="#PyInfo-pyi_imports">pyi_imports</a>, <a href="#PyInfo-virtual_dependencies">virtual_dependencies</a>,
+       <a href="#PyInfo-virtual_resolutions">virtual_resolutions</a>)
 </pre>
 
 Python source, import-path, and virtual-dependency information for a target's dependency closure.
@@ -304,8 +247,9 @@ Python source, import-path, and virtual-dependency information for a target's de
 | Name  | Description |
 | :------------- | :------------- |
 | <a id="PyInfo-transitive_sources"></a>transitive_sources |  depset[File] — postorder depset of first-party `.py` sources in the transitive closure.    |
-| <a id="PyInfo-transitive_pyi_files"></a>transitive_pyi_files |  depset[File] — postorder depset of `.pyi` type stubs in the transitive closure.    |
+| <a id="PyInfo-transitive_pyi_files"></a>transitive_pyi_files |  depset[File] — postorder depset of files needed only for type checking: `.pyi` type stubs in the transitive closure, plus the sources and stubs of any `pyi_deps`.    |
 | <a id="PyInfo-imports"></a>imports |  depset[str] — import roots to place on `sys.path` (rlocation-root-relative).    |
+| <a id="PyInfo-pyi_imports"></a>pyi_imports |  depset[str] — import roots needed only for type checking, from `pyi_deps` in the transitive closure. Optional: providers built without it are read as empty.    |
 | <a id="PyInfo-virtual_dependencies"></a>virtual_dependencies |  depset[str] — names of required virtual dependencies, independent of their resolution status.    |
 | <a id="PyInfo-virtual_resolutions"></a>virtual_resolutions |  depset[struct(virtual, target)] — virtual-dependency-name to concrete-target resolutions.    |
 
@@ -315,7 +259,7 @@ Python source, import-path, and virtual-dependency information for a target's de
 ## PyLayerCompressorInfo
 
 <pre>
-load("@aspect_rules_py//py:defs.bzl", "PyLayerCompressorInfo")
+load("@rules_py//py:defs.bzl", "PyLayerCompressorInfo")
 
 PyLayerCompressorInfo(<a href="#PyLayerCompressorInfo-args">args</a>, <a href="#PyLayerCompressorInfo-executable">executable</a>, <a href="#PyLayerCompressorInfo-extension">extension</a>, <a href="#PyLayerCompressorInfo-files_to_run">files_to_run</a>)
 </pre>
@@ -337,7 +281,7 @@ A custom layer compressor: a program bsdtar pipes the archive through.
 ## PyLayerTierInfo
 
 <pre>
-load("@aspect_rules_py//py:defs.bzl", "PyLayerTierInfo")
+load("@rules_py//py:defs.bzl", "PyLayerTierInfo")
 
 PyLayerTierInfo(<a href="#PyLayerTierInfo-whole_groups">whole_groups</a>, <a href="#PyLayerTierInfo-subpath_groups">subpath_groups</a>, <a href="#PyLayerTierInfo-compression">compression</a>, <a href="#PyLayerTierInfo-compressors">compressors</a>, <a href="#PyLayerTierInfo-codecs">codecs</a>, <a href="#PyLayerTierInfo-multi_member_groups">multi_member_groups</a>,
                 <a href="#PyLayerTierInfo-interpreter_group">interpreter_group</a>, <a href="#PyLayerTierInfo-root">root</a>, <a href="#PyLayerTierInfo-strip_prefix">strip_prefix</a>, <a href="#PyLayerTierInfo-owner">owner</a>, <a href="#PyLayerTierInfo-group">group</a>)
@@ -354,7 +298,7 @@ Layer tier for py_image_layer: how pip packages are grouped and compressed.
 | <a id="PyLayerTierInfo-compression"></a>compression |  dict[str, list[str]] — group name → [algorithm, level], as written on the rule.    |
 | <a id="PyLayerTierInfo-compressors"></a>compressors |  dict[str, PyLayerCompressorInfo] — group name → custom compressor.    |
 | <a id="PyLayerTierInfo-codecs"></a>codecs |  dict[str, struct] — group name → resolved codec (bsdtar flags + file extension).    |
-| <a id="PyLayerTierInfo-multi_member_groups"></a>multi_member_groups |  dict[str, True] — group names with 2+ members in whole_groups.    |
+| <a id="PyLayerTierInfo-multi_member_groups"></a>multi_member_groups |  set[str] — group names with 2+ members in whole_groups.    |
 | <a id="PyLayerTierInfo-interpreter_group"></a>interpreter_group |  str — group name for the Python interpreter layer; '' disables.    |
 | <a id="PyLayerTierInfo-root"></a>root |  str — root path in the image (e.g. '/app').    |
 | <a id="PyLayerTierInfo-strip_prefix"></a>strip_prefix |  str — prefix stripped from source file paths; empty means use binary short_path.    |
@@ -367,7 +311,7 @@ Layer tier for py_image_layer: how pip packages are grouped and compressed.
 ## PyRuntimeInfo
 
 <pre>
-load("@aspect_rules_py//py:defs.bzl", "PyRuntimeInfo")
+load("@rules_py//py:defs.bzl", "PyRuntimeInfo")
 
 PyRuntimeInfo(*, <a href="#PyRuntimeInfo-implementation_name">implementation_name</a>, <a href="#PyRuntimeInfo-interpreter_path">interpreter_path</a>, <a href="#PyRuntimeInfo-interpreter">interpreter</a>, <a href="#PyRuntimeInfo-files">files</a>, <a href="#PyRuntimeInfo-coverage_tool">coverage_tool</a>,
               <a href="#PyRuntimeInfo-coverage_files">coverage_files</a>, <a href="#PyRuntimeInfo-pyc_tag">pyc_tag</a>, <a href="#PyRuntimeInfo-python_version">python_version</a>, <a href="#PyRuntimeInfo-stub_shebang">stub_shebang</a>, <a href="#PyRuntimeInfo-bootstrap_template">bootstrap_template</a>,
@@ -417,7 +361,7 @@ the same conventions as the standard CPython interpreter.
 ## PyWheelsInfo
 
 <pre>
-load("@aspect_rules_py//py:defs.bzl", "PyWheelsInfo")
+load("@rules_py//py:defs.bzl", "PyWheelsInfo")
 
 PyWheelsInfo(<a href="#PyWheelsInfo-wheels">wheels</a>)
 </pre>
@@ -445,7 +389,7 @@ of whether its metadata was available during analysis.
 ## py_binary
 
 <pre>
-load("@aspect_rules_py//py:defs.bzl", "py_binary")
+load("@rules_py//py:defs.bzl", "py_binary")
 
 py_binary(<a href="#py_binary-name">name</a>, <a href="#py_binary-srcs">srcs</a>, <a href="#py_binary-main">main</a>, <a href="#py_binary-kwargs">**kwargs</a>)
 </pre>
@@ -453,8 +397,8 @@ py_binary(<a href="#py_binary-name">name</a>, <a href="#py_binary-srcs">srcs</a>
 Build and run a Python binary.
 
 Splits the call into a sibling `py_venv` (which carries srcs / deps
-/ imports / virtual_deps / resolutions / package_collisions /
-include_*_site_packages / interpreter_options) plus a thin launcher
+/ pyi_deps / imports / virtual_deps / resolutions / package_collisions /
+include_*_site_packages / indexed_imports / interpreter_options) plus a thin launcher
 rule that exec's that venv's interpreter. Set `expose_venv = True`
 to make the sibling a first-class `:{name}.venv` target — runnable
 (`bazel run :{name}.venv` drops into the hermetic interpreter) and
@@ -479,7 +423,7 @@ workspace symlink in one step, set `expose_venv_link = True`.
 ## py_image_layer
 
 <pre>
-load("@aspect_rules_py//py:defs.bzl", "py_image_layer")
+load("@rules_py//py:defs.bzl", "py_image_layer")
 
 py_image_layer(<a href="#py_image_layer-name">name</a>, <a href="#py_image_layer-binary">binary</a>, <a href="#py_image_layer-groups">groups</a>, <a href="#py_image_layer-group_execution_requirements">group_execution_requirements</a>, <a href="#py_image_layer-group_compress_levels">group_compress_levels</a>,
                <a href="#py_image_layer-group_compression">group_compression</a>, <a href="#py_image_layer-group_compressors">group_compressors</a>, <a href="#py_image_layer-allow_non_oci_layers">allow_non_oci_layers</a>,
@@ -506,6 +450,11 @@ or pin a tier to a specific rule via the `py_layer_tier` attr below.
   5. Ungrouped pip packages → one squashed rule-created tar.
   6. Remaining first-party Python source files → the "default" layer.
 
+Binaries built with `precompile = "pycache"` (or `--@rules_py//py:precompile=pycache`)
+ship each first-party source's `__pycache__/` bytecode in the same layer as the
+source: a first-party group's layer or the "default" layer. All binaries of one
+`py_image_layer` must share a precompile mode.
+
 
 **PARAMETERS**
 
@@ -523,10 +472,50 @@ or pin a tier to a specific rule via the `py_layer_tier` attr below.
 | <a id="py_image_layer-warn_remote_cache_threshold_mb"></a>warn_remote_cache_threshold_mb |  Threshold for large package warnings.   |  `200` |
 | <a id="py_image_layer-warn_layer_count"></a>warn_layer_count |  Warn when total layers exceed this. Default: 90.   |  `90` |
 | <a id="py_image_layer-platform"></a>platform |  Platform transition target.   |  `None` |
-| <a id="py_image_layer-layer_tier"></a>layer_tier |  Optional py_layer_tier target pinned for this rule. Sets the `@aspect_rules_py//py:layer_tier` label_flag via the rule transition, overriding any command-line value for this rule's subgraph.   |  `None` |
+| <a id="py_image_layer-layer_tier"></a>layer_tier |  Optional py_layer_tier target pinned for this rule. Sets the `@rules_py//py:layer_tier` label_flag via the rule transition, overriding any command-line value for this rule's subgraph.   |  `None` |
 | <a id="py_image_layer-launcher_dir"></a>launcher_dir |  Absolute image directory for the binary launchers. Defaults to /app/bin with multiple binaries. Set RUNFILES_DIR=/app.runfiles in the image.   |  `""` |
 | <a id="py_image_layer-binaries"></a>binaries |  Alternative to binary. A nonempty list of py_binary targets to include in the image.   |  `None` |
 | <a id="py_image_layer-kwargs"></a>kwargs |  Forwarded to inner rule.   |  none |
+
+
+<a id="py_library"></a>
+
+## py_library
+
+<pre>
+load("@rules_py//py:defs.bzl", "py_library")
+
+py_library(<a href="#py_library-name">name</a>, <a href="#py_library-lazy_deps">lazy_deps</a>, <a href="#py_library-kwargs">**kwargs</a>)
+</pre>
+
+A Python library: sources, their deps, and the imports they leave out of the build graph.
+
+`deps` are imports run when a module loads; they must be acyclic.
+`lazy_deps` name imports Python resolves later, inside function bodies,
+which may form cycles.
+
+With `--experimental_dormant_deps`, they become dormant dependencies of a
+sibling `<name>.lazy` node (tagged `manual`), which records them without an
+edge and summarizes those reachable through `deps`. Without the flag,
+`lazy_deps` join `deps`, so a build behaves as if they had been listed
+there: an acyclic one works, a cyclic one fails as it always has.
+
+The node of a library points at `<dep>.lazy` for each dep of the same
+repository. Deps of other repositories (wheels, `rules_python` targets,
+libraries of other modules) and a `select()` in `deps` are left out. A dep
+of the same repository that is not a `py_library`, such as an alias or a
+`rules_python` or proto target, needs a `<dep>.lazy` beside it: an alias to
+the node of the library it stands for, or to `@rules_py//py:no_lazy_graph`.
+
+
+**PARAMETERS**
+
+
+| Name  | Description | Default Value |
+| :------------- | :------------- | :------------- |
+| <a id="py_library-name"></a>name |  Name of the library.   |  none |
+| <a id="py_library-lazy_deps"></a>lazy_deps |  Libraries imported inside function bodies, which may form cycles with this one. Until materialization can follow one lazy edge to the next, list the transitive closure: if `:b` lazily imports `:c`, a library that lazily imports `:b` lists both.   |  `[]` |
+| <a id="py_library-kwargs"></a>kwargs |  Attributes of the `py_library` rule: `srcs`, `deps`, `pyi_deps`, `pyi_srcs`, `data`, `imports`, `resolutions`, `type_check`, `virtual_deps` and the common attributes.   |  none |
 
 
 <a id="py_pytest_main"></a>
@@ -534,7 +523,7 @@ or pin a tier to a specific rule via the `py_layer_tier` attr below.
 ## py_pytest_main
 
 <pre>
-load("@aspect_rules_py//py:defs.bzl", "py_pytest_main")
+load("@rules_py//py:defs.bzl", "py_pytest_main")
 
 py_pytest_main(<a href="#py_pytest_main-name">name</a>, <a href="#py_pytest_main-py_library">py_library</a>, <a href="#py_pytest_main-deps">deps</a>, <a href="#py_pytest_main-data">data</a>, <a href="#py_pytest_main-testonly">testonly</a>, <a href="#py_pytest_main-kwargs">**kwargs</a>)
 </pre>
@@ -552,7 +541,7 @@ an importable `main()` for custom setup/teardown around pytest).
 | Name  | Description | Default Value |
 | :------------- | :------------- | :------------- |
 | <a id="py_pytest_main-name"></a>name |  The name of the runable target that updates the test entry file.   |  none |
-| <a id="py_pytest_main-py_library"></a>py_library |  Use this attribute to override the default py_library rule.   |  `<rule py_library>` |
+| <a id="py_pytest_main-py_library"></a>py_library |  Use this attribute to override the default py_library rule.   |  `<function py_library from //py/private:py_library_macro.bzl>` |
 | <a id="py_pytest_main-deps"></a>deps |  A list containing the pytest library target, e.g., @pypi_pytest//:pkg.   |  `[]` |
 | <a id="py_pytest_main-data"></a>data |  A list of data dependencies to pass to the py_library target.   |  `[]` |
 | <a id="py_pytest_main-testonly"></a>testonly |  A boolean indicating if the py_library target is testonly.   |  `True` |
@@ -564,7 +553,7 @@ an importable `main()` for custom setup/teardown around pytest).
 ## py_pytest_test
 
 <pre>
-load("@aspect_rules_py//py:defs.bzl", "py_pytest_test")
+load("@rules_py//py:defs.bzl", "py_pytest_test")
 
 py_pytest_test(<a href="#py_pytest_test-name">name</a>, <a href="#py_pytest_test-srcs">srcs</a>, <a href="#py_pytest_test-deps">deps</a>, <a href="#py_pytest_test-pytest_args">pytest_args</a>, <a href="#py_pytest_test-chdir">chdir</a>, <a href="#py_pytest_test-resolutions">resolutions</a>, <a href="#py_pytest_test-kwargs">**kwargs</a>)
 </pre>
@@ -605,7 +594,7 @@ and shadow that distribution for the code under test. `consider_namespace_packag
 ## py_runtime
 
 <pre>
-load("@aspect_rules_py//py:defs.bzl", "py_runtime")
+load("@rules_py//py:defs.bzl", "py_runtime")
 
 py_runtime(<a href="#py_runtime-attrs">**attrs</a>)
 </pre>
@@ -636,7 +625,7 @@ This macro affects the following args:
 ## py_runtime_pair
 
 <pre>
-load("@aspect_rules_py//py:defs.bzl", "py_runtime_pair")
+load("@rules_py//py:defs.bzl", "py_runtime_pair")
 
 py_runtime_pair(<a href="#py_runtime_pair-name">name</a>, <a href="#py_runtime_pair-py2_runtime">py2_runtime</a>, <a href="#py_runtime_pair-py3_runtime">py3_runtime</a>, <a href="#py_runtime_pair-attrs">**attrs</a>)
 </pre>
@@ -712,7 +701,7 @@ register_toolchains("//my_pkg:my_toolchain")
 ## py_test
 
 <pre>
-load("@aspect_rules_py//py:defs.bzl", "py_test")
+load("@rules_py//py:defs.bzl", "py_test")
 
 py_test(<a href="#py_test-name">name</a>, <a href="#py_test-srcs">srcs</a>, <a href="#py_test-main">main</a>, <a href="#py_test-kwargs">**kwargs</a>)
 </pre>
@@ -741,7 +730,7 @@ more. To drive a suite with a framework, use the purpose-oriented macros
 ## py_unittest_test
 
 <pre>
-load("@aspect_rules_py//py:defs.bzl", "py_unittest_test")
+load("@rules_py//py:defs.bzl", "py_unittest_test")
 
 py_unittest_test(<a href="#py_unittest_test-name">name</a>, <a href="#py_unittest_test-srcs">srcs</a>, <a href="#py_unittest_test-deps">deps</a>, <a href="#py_unittest_test-resolutions">resolutions</a>, <a href="#py_unittest_test-kwargs">**kwargs</a>)
 </pre>
@@ -778,7 +767,7 @@ ORed, `*` is fnmatch). Unknown args are rejected rather than ignored.
 ## py_venv
 
 <pre>
-load("@aspect_rules_py//py:defs.bzl", "py_venv")
+load("@rules_py//py:defs.bzl", "py_venv")
 
 py_venv(<a href="#py_venv-freethreaded">freethreaded</a>, <a href="#py_venv-kwargs">**kwargs</a>)
 </pre>
@@ -799,7 +788,7 @@ py_venv(<a href="#py_venv-freethreaded">freethreaded</a>, <a href="#py_venv-kwar
 ## py_venv_link
 
 <pre>
-load("@aspect_rules_py//py:defs.bzl", "py_venv_link")
+load("@rules_py//py:defs.bzl", "py_venv_link")
 
 py_venv_link(<a href="#py_venv_link-name">name</a>, <a href="#py_venv_link-venv">venv</a>, <a href="#py_venv_link-link_name">link_name</a>, <a href="#py_venv_link-kwargs">**kwargs</a>)
 </pre>
@@ -812,6 +801,11 @@ runfiles tree. The command prints `venv`'s nested path below that link;
 preserving the runfiles directory layout keeps the venv's relative paths
 valid for Python and IDEs. This requires directory-based runfiles; a
 manifest alone cannot expose a runfiles tree.
+
+The linked tree is a developer environment, so `include_console_scripts`
+defaults to `True` here, unlike on binaries: the link carries the venv's
+console-script wrappers and its `bin/activate`. Pass
+`include_console_scripts = False` to link the interpreter alone.
 
 
 **PARAMETERS**
@@ -830,7 +824,7 @@ manifest alone cannot expose a runfiles tree.
 ## py_wheel
 
 <pre>
-load("@aspect_rules_py//py:defs.bzl", "py_wheel")
+load("@rules_py//py:defs.bzl", "py_wheel")
 
 py_wheel(<a href="#py_wheel-name">name</a>, <a href="#py_wheel-twine">twine</a>, <a href="#py_wheel-twine_binary">twine_binary</a>, <a href="#py_wheel-publish_args">publish_args</a>, <a href="#py_wheel-kwargs">**kwargs</a>)
 </pre>
@@ -922,5 +916,56 @@ Now you can run a command like the following, which publishes to https://test.py
 | <a id="py_wheel-twine_binary"></a>twine_binary |  A label of the external location of a binary target for twine.   |  `Label("@rules_python//tools/publish:twine")` |
 | <a id="py_wheel-publish_args"></a>publish_args |  arguments passed to twine, e.g. ["--repository-url", "https://pypi.my.org/simple/"]. These are subject to make var expansion, as with the `args` attribute. Note that you can also pass additional args to the bazel run command as in the example above.   |  `[]` |
 | <a id="py_wheel-kwargs"></a>kwargs |  other named parameters passed to the underlying [py_wheel rule](#py_wheel_rule)   |  none |
+
+
+<a id="py_pex_binary"></a>
+
+## py_pex_binary
+
+<pre>
+load("@rules_py//py:defs.bzl", "py_pex_binary")
+
+py_pex_binary(*, <a href="#py_pex_binary-name">name</a>, <a href="#py_pex_binary-args">args</a>, <a href="#py_pex_binary-binary">binary</a>, <a href="#py_pex_binary-compatible_with">compatible_with</a>, <a href="#py_pex_binary-deprecation">deprecation</a>, <a href="#py_pex_binary-exec_compatible_with">exec_compatible_with</a>,
+              <a href="#py_pex_binary-exec_properties">exec_properties</a>, <a href="#py_pex_binary-features">features</a>, <a href="#py_pex_binary-inherit_path">inherit_path</a>, <a href="#py_pex_binary-inject_env">inject_env</a>, <a href="#py_pex_binary-output_licenses">output_licenses</a>, <a href="#py_pex_binary-package_metadata">package_metadata</a>,
+              <a href="#py_pex_binary-python_interpreter_constraints">python_interpreter_constraints</a>, <a href="#py_pex_binary-python_shebang">python_shebang</a>, <a href="#py_pex_binary-restricted_to">restricted_to</a>, <a href="#py_pex_binary-scie">scie</a>, <a href="#py_pex_binary-tags">tags</a>,
+              <a href="#py_pex_binary-target_compatible_with">target_compatible_with</a>, <a href="#py_pex_binary-testonly">testonly</a>, <a href="#py_pex_binary-toolchains">toolchains</a>, <a href="#py_pex_binary-visibility">visibility</a>)
+</pre>
+
+Build a pex executable from a py_binary.
+
+`bazel run` on the pex gets the `binary`'s `env` and `env_inherit`, with
+`BAZEL_TARGET`, `BAZEL_TARGET_NAME` and `BAZEL_WORKSPACE` naming the pex.
+`env` paths must use `$(rlocationpath)`: the pex resolves runfiles from its own
+archive, so `$(rootpath)`, `$(location)` and `$(execpath)` values do not exist.
+Outside of Bazel only `inject_env` applies.
+
+A plain pex's target is of kind `py_pex_binary`, a scie's of kind `py_pex_scie_binary`.
+
+**ATTRIBUTES**
+
+
+| Name  | Description | Type | Mandatory | Default |
+| :------------- | :------------- | :------------- | :------------- | :------------- |
+| <a id="py_pex_binary-name"></a>name |  A unique name for this macro instance. Normally, this is also the name for the macro's main or only target. The names of any other targets that this macro might create will be this name with a string suffix.   | <a href="https://bazel.build/concepts/labels#target-names">Name</a> | required |  |
+| <a id="py_pex_binary-args"></a>args |  <a href="https://bazel.build/reference/be/common-definitions#binary.args">Inherited rule attribute</a>   | List of strings | optional |  `None`  |
+| <a id="py_pex_binary-binary"></a>binary |  The py_binary target to package.   | <a href="https://bazel.build/concepts/labels">Label</a> | required |  |
+| <a id="py_pex_binary-compatible_with"></a>compatible_with |  <a href="https://bazel.build/reference/be/common-definitions#common.compatible_with">Inherited rule attribute</a>   | <a href="https://bazel.build/concepts/labels">List of labels</a>; <a href="https://bazel.build/reference/be/common-definitions#configurable-attributes">nonconfigurable</a> | optional |  `None`  |
+| <a id="py_pex_binary-deprecation"></a>deprecation |  <a href="https://bazel.build/reference/be/common-definitions#common.deprecation">Inherited rule attribute</a>   | String; <a href="https://bazel.build/reference/be/common-definitions#configurable-attributes">nonconfigurable</a> | optional |  `None`  |
+| <a id="py_pex_binary-exec_compatible_with"></a>exec_compatible_with |  <a href="https://bazel.build/reference/be/common-definitions#common.exec_compatible_with">Inherited rule attribute</a>   | <a href="https://bazel.build/concepts/labels">List of labels</a>; <a href="https://bazel.build/reference/be/common-definitions#configurable-attributes">nonconfigurable</a> | optional |  `None`  |
+| <a id="py_pex_binary-exec_properties"></a>exec_properties |  <a href="https://bazel.build/reference/be/common-definitions#common.exec_properties">Inherited rule attribute</a>   | <a href="https://bazel.build/rules/lib/core/dict">Dictionary: String -> String</a> | optional |  `None`  |
+| <a id="py_pex_binary-features"></a>features |  <a href="https://bazel.build/reference/be/common-definitions#common.features">Inherited rule attribute</a>   | List of strings | optional |  `None`  |
+| <a id="py_pex_binary-inherit_path"></a>inherit_path |  Whether to inherit the `sys.path` (aka PYTHONPATH) of the environment that the binary runs in.<br><br>Use `false` to not inherit `sys.path`; use `fallback` to inherit `sys.path` after packaged dependencies; and use `prefer` to inherit `sys.path` before packaged dependencies.   | String | optional |  `None`  |
+| <a id="py_pex_binary-inject_env"></a>inject_env |  Environment variables to set when running the pex binary.   | <a href="https://bazel.build/rules/lib/core/dict">Dictionary: String -> String</a> | optional |  `None`  |
+| <a id="py_pex_binary-output_licenses"></a>output_licenses |  <a href="https://bazel.build/reference/be/common-definitions#binary.output_licenses">Inherited rule attribute</a>   | List of strings | optional |  `None`  |
+| <a id="py_pex_binary-package_metadata"></a>package_metadata |  <a href="https://bazel.build/reference/be/common-definitions#common.package_metadata">Inherited rule attribute</a>   | <a href="https://bazel.build/concepts/labels">List of labels</a>; <a href="https://bazel.build/reference/be/common-definitions#configurable-attributes">nonconfigurable</a> | optional |  `None`  |
+| <a id="py_pex_binary-python_interpreter_constraints"></a>python_interpreter_constraints |  Python interpreter versions this PEX binary is compatible with. A list of semver strings. The placeholder strings `{major}`, `{minor}`, `{patch}` are substituted with the version of the `binary`'s own interpreter, the one the PEX is built for.   | List of strings | optional |  `None`  |
+| <a id="py_pex_binary-python_shebang"></a>python_shebang |  -   | String | optional |  `None`  |
+| <a id="py_pex_binary-restricted_to"></a>restricted_to |  <a href="https://bazel.build/reference/be/common-definitions#common.restricted_to">Inherited rule attribute</a>   | <a href="https://bazel.build/concepts/labels">List of labels</a>; <a href="https://bazel.build/reference/be/common-definitions#configurable-attributes">nonconfigurable</a> | optional |  `None`  |
+| <a id="py_pex_binary-scie"></a>scie |  Build a [scie](https://docs.pex-tool.org/scie.html): a native executable that bundles the PEX with the python-build-standalone interpreter the `binary` runs on, so that it runs without any Python installed. `eager` embeds the interpreter. The scie is the target's executable, named after the target; the PEX itself is in the `pex` output group.<br><br>The binary's interpreter must come from rules_py's `python_interpreters` extension. The target and the build host must each be Linux or macOS, on x86_64 or aarch64; they need not match. On any other target platform the target is incompatible, so that `bazel build //...` skips it. Only the target platform is checked that way: on any other build host, such as Windows, building it fails.   | String; <a href="https://bazel.build/reference/be/common-definitions#configurable-attributes">nonconfigurable</a> | optional |  `""`  |
+| <a id="py_pex_binary-tags"></a>tags |  <a href="https://bazel.build/reference/be/common-definitions#common.tags">Inherited rule attribute</a>   | List of strings; <a href="https://bazel.build/reference/be/common-definitions#configurable-attributes">nonconfigurable</a> | optional |  `None`  |
+| <a id="py_pex_binary-target_compatible_with"></a>target_compatible_with |  <a href="https://bazel.build/reference/be/common-definitions#common.target_compatible_with">Inherited rule attribute</a>   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `None`  |
+| <a id="py_pex_binary-testonly"></a>testonly |  <a href="https://bazel.build/reference/be/common-definitions#common.testonly">Inherited rule attribute</a>   | Boolean; <a href="https://bazel.build/reference/be/common-definitions#configurable-attributes">nonconfigurable</a> | optional |  `None`  |
+| <a id="py_pex_binary-toolchains"></a>toolchains |  <a href="https://bazel.build/reference/be/common-definitions#common.toolchains">Inherited rule attribute</a>   | <a href="https://bazel.build/concepts/labels">List of labels</a> | optional |  `None`  |
+| <a id="py_pex_binary-visibility"></a>visibility |  The visibility to be passed to this macro's exported targets. It always implicitly includes the location where this macro is instantiated, so this attribute only needs to be explicitly set if you want the macro's targets to be additionally visible somewhere else.   | <a href="https://bazel.build/concepts/labels">List of labels</a>; <a href="https://bazel.build/reference/be/common-definitions#configurable-attributes">nonconfigurable</a> | optional |  |
 
 

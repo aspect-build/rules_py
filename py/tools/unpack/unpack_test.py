@@ -65,7 +65,7 @@ def _load_unpack(path: Path) -> ModuleType:
     return module
 
 
-def _record_rows(site_packages: Path) -> list[tuple[str, str, str]]:
+def _record_rows(site_packages: Path) -> list[list[str]]:
     record_path = next(site_packages.glob("*.dist-info/RECORD"))
     with record_path.open(newline="", encoding="utf-8") as record:
         return list(csv.reader(record))
@@ -197,7 +197,7 @@ def main() -> None:
             hashed_names.add(path.name)
             return original_sha256(path)
 
-        unpack_module._sha256 = recording_sha256
+        setattr(unpack_module, "_sha256", recording_sha256)
         unpack_module.install_wheel(
             f"{sys.version_info.major}.{sys.version_info.minor}",
             record_out,
@@ -209,7 +209,7 @@ def main() -> None:
         assert (record_site_packages / "fixture" / "collision.py").read_bytes() == b"VALUE = 2\n"
         assert (
             record_site_packages / "record_fixture-1.0.dist-info" / "INSTALLER"
-        ).read_bytes() == b"aspect_rules_py"
+        ).read_bytes() == b"rules_py"
         assert (
             record_site_packages / "record_fixture-1.0.dist-info" / "REQUESTED"
         ).read_bytes() == b""
@@ -999,6 +999,7 @@ else:
         )
 
         distribution, = importlib.metadata.distributions(path=[str(filtered_site_packages)])
+        assert distribution.files is not None
         recorded = {str(path): path for path in distribution.files}
         assert "demo/keep.py" in recorded
         assert "../../../share/demo/retained.txt" in recorded
@@ -1034,6 +1035,7 @@ else:
                 assert path.hash is None and path.size is None
                 continue
             assert path.size == installed.stat().st_size
+            assert path.hash is not None, name
             assert path.hash.mode == "sha256"
             digest = urlsafe_b64encode(hashlib.sha256(installed.read_bytes()).digest())
             assert path.hash.value == digest.decode().rstrip("=")
@@ -1369,6 +1371,19 @@ else:
                 )
             )
             assert "Invalid console script name" in rejected_entry_point.stderr
+
+        # Bytecode must not depend on the output directory, which differs per
+        # configuration (bazel-out/<cfg>/bin/...).
+        relocatable_wheel = root / "relocatable-1.0-py3-none-any.whl"
+        _write_wheel(relocatable_wheel, "relocatable", {"relocatable/__init__.py": b"VALUE = 1\n"})
+        relocatable_pyc = f"relocatable/__pycache__/__init__.{sys.implementation.cache_tag}.pyc"
+        relocatable_bytes = []
+        for cfg in ("k8-fastbuild", "k8-opt"):
+            relocatable_out = root / cfg / "bin" / "relocatable.install"
+            relocated = _run_unpack(unpack, relocatable_wheel, relocatable_out, Path(sys.executable))
+            assert relocated.returncode == 0, relocated.stdout + relocated.stderr
+            relocatable_bytes.append((_site_packages(relocatable_out) / relocatable_pyc).read_bytes())
+        assert relocatable_bytes[0] == relocatable_bytes[1], "pyc embeds the output directory"
 
 
 if __name__ == "__main__":

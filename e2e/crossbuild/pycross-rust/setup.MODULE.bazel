@@ -7,7 +7,7 @@ every such build. //pycross-tiktoken inherits it; //pycross-rust-rs overrides
 it for its own lock.
 """
 
-uv = use_extension("@aspect_rules_py//uv:extensions.bzl", "uv")
+uv = use_extension("@rules_py//uv:extensions.bzl", "uv")
 uv.declare_hub(hub_name = "pypi_pycross_rust")
 uv.rust_toolchain(
     toolchain = "@rules_rust//rust/toolchain:current_rust_toolchain",

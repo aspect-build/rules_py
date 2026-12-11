@@ -10,7 +10,7 @@ on one ruleset's toolchain layout. The two rulesets coexist here because each
 carries its own `rules_rust` repository and therefore its own toolchain type.
 """
 
-uv = use_extension("@aspect_rules_py//uv:extensions.bzl", "uv")
+uv = use_extension("@rules_py//uv:extensions.bzl", "uv")
 uv.declare_hub(hub_name = "pypi_pycross_rust_rs")
 uv.rust_toolchain(
     lock = "//pycross-rust-rs:uv.lock",

@@ -1,6 +1,6 @@
-load("@aspect_rules_py//uv:defs.bzl", "gazelle_python_manifest")
 load("@bazel_lib//lib:transitions.bzl", "platform_transition_filegroup")
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
+load("@rules_py//uv:defs.bzl", "gazelle_python_manifest")
 load(":wheel_selection_probe.bzl", "wheel_selection_probe")
 
 # Regression test for `gazelle_python_manifest(platform_parent = ...)`
@@ -40,8 +40,8 @@ platform(
         "@platforms//os:linux",
     ],
     flags = [
-        "--@aspect_rules_py//uv/private/constraints/platform:platform_libc=glibc",
-        "--@aspect_rules_py//uv/private/constraints/platform:platform_version=2.28",
+        "--@rules_py//uv/private/constraints/platform:platform_libc=glibc",
+        "--@rules_py//uv/private/constraints/platform:platform_version=2.28",
     ],
 )
 
@@ -93,10 +93,12 @@ platform_transition_filegroup(
 # wheel *selection* follows the parent. Transitions the hub's index filegroup
 # through the same macro-generated platform and snapshots which wheel variant
 # each dependency resolved to — native packages must come out `linux_x86_64`,
-# never the host's, and never an sdist fallback. The constraint probe above
+# never the host's, and never a fallback. The constraint probe above
 # discriminates on any host; this one additionally fails if selection snaps
 # back to the host on non-linux-x86_64 hosts, or if a lock change quietly
-# drops a dependency to an sdist fallback for the cross-compiled platform.
+# leaves a dependency with no wheel for the cross-compiled platform, which
+# then resolves to another platform's wheel (or, having no wheel at all, to
+# an sdist build).
 platform_transition_filegroup(
     name = "selected_whls",
     srcs = ["@pypi_uv_deps_650//:gazelle_index_whls"],
