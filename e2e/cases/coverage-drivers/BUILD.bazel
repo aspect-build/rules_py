@@ -1,3 +1,4 @@
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_py//py:defs.bzl", "py_library", "py_pytest_test", "py_test", "py_unittest_test")
 
 # `bazel coverage` end-to-end regression for both test drivers. Each test
@@ -139,6 +140,43 @@ py_unittest_test(
     deps = [
         ":lib",
         "@pypi_coverage_drivers//coverage",
+    ],
+)
+
+# A coverage config too large for an environment variable must still reach the
+# subprocess. A test gets one from a few hundred instrumented files; `omit`
+# patterns stand in for them here, enough to pass the largest limit there is
+# (2 MiB, on Linux with 64 KiB pages).
+write_file(
+    name = "oversized_coveragerc",
+    out = "rcfiles/oversized.coveragerc",
+    content = [
+        "[run]",
+        "branch = True",
+        "omit =",
+    ] + [
+        "    */omitted-%s-%d/*" % (
+            "x" * 1000,
+            i,
+        )
+        for i in range(2000)
+    ],
+)
+
+py_pytest_test(
+    name = "coverage_pytest_subprocess_oversized_config_test",
+    srcs = [
+        "cov_oversized_config_test.py",
+        "cov_subprocess_test.py",
+    ],
+    data = [":oversized_coveragerc"],
+    dep_group = "coverage-drivers",
+    env = {"COVERAGE_RCFILE": "coverage-drivers/rcfiles/oversized.coveragerc"},
+    imports = ["."],
+    deps = [
+        ":lib",
+        "@pypi_coverage_drivers//coverage",
+        "@pypi_coverage_drivers//pytest",
     ],
 )
 
