@@ -22,6 +22,7 @@ import os
 import importlib.abc
 import importlib.machinery
 import json
+import posixpath
 import re
 import sys
 import tarfile
@@ -67,6 +68,7 @@ _REQ_NAME_RE = re.compile(r"^([A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?)")
 
 class ConfigureContext(TypedDict, total=False):
     src: str
+    cargo_lock: str
     version: str
     deps: list[str]
     available_deps: dict[str, str]
@@ -74,6 +76,10 @@ class ConfigureContext(TypedDict, total=False):
 
 class _OptionalDetectionResult(TypedDict, total=False):
     backend_path: list[str]
+    cargo_crates: list[dict[str, str]]
+    cargo_manifest: str
+    cargo_workspace_root: str
+    cargo_workspace_root_rel: str
 
 
 class DetectionResult(_OptionalDetectionResult):
@@ -403,6 +409,240 @@ def _parse_setup_py_requires(content: str) -> tuple[list[str], list[str]]:
 
 # --- Detection ---
 
+def _parse_cargo_lock(content: str) -> list[dict[str, str]]:
+    """The dependency crates a Cargo.lock pins: name, version, source, checksum.
+
+    Packages without a `source` are the workspace's own crates (the root
+    package, path dependencies) and are already in the sdist; everything else
+    is what cargo would otherwise fetch at build time.
+
+    Raises:
+        ValueError: when the lock cannot be parsed — an empty file, malformed
+            TOML, or no tomllib. Callers must reject it: an unparsed lock
+            would otherwise silently degrade the build into resolving crates
+            online, whatever this lock actually pinned.
+    """
+    if not content:
+        raise ValueError("the file is empty")
+    if tomllib is None:
+        raise ValueError("parsing a Cargo.lock requires Python >= 3.11 (tomllib)")
+    try:
+        data = tomllib.loads(content)
+    except tomllib.TOMLDecodeError as e:
+        raise ValueError(f"invalid TOML: {e}") from e
+    crates = []
+    for pkg in data.get("package", []):
+        source = pkg.get("source")
+        if not source:
+            continue
+        crates.append({
+            "name": str(pkg.get("name", "")),
+            "version": str(pkg.get("version", "")),
+            "source": str(source),
+            "checksum": str(pkg.get("checksum", "")),
+        })
+    return crates
+
+
+def _parse_maturin_manifest_path(pyproject_content: str) -> str | None:
+    """The [tool.maturin] manifest-path value, or None when unset."""
+    if tomllib is None:
+        return None
+    try:
+        data = tomllib.loads(pyproject_content)
+    except tomllib.TOMLDecodeError:
+        return None
+    tool = data.get("tool", {})
+    maturin = tool.get("maturin", {}) if isinstance(tool, dict) else {}
+    value = maturin.get("manifest-path") if isinstance(maturin, dict) else None
+    return value if isinstance(value, str) and value else None
+
+
+def _parse_setuptools_rust_manifests(pyproject_content: str) -> list[str]:
+    """Manifest paths declared under [tool.setuptools-rust] ext-modules/bins."""
+    if tomllib is None:
+        return []
+    try:
+        data = tomllib.loads(pyproject_content)
+    except tomllib.TOMLDecodeError:
+        return []
+    tool = data.get("tool", {})
+    st_rust = tool.get("setuptools-rust", {}) if isinstance(tool, dict) else {}
+    if not isinstance(st_rust, dict):
+        return []
+    paths: list[str] = []
+    for section in ("ext-modules", "bins"):
+        entries = st_rust.get(section)
+        if not isinstance(entries, list):
+            continue
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            rel = entry.get("path", "Cargo.toml")
+            if isinstance(rel, str) and rel:
+                paths.append(rel)
+    return paths
+
+
+def _manifest_has_workspace(content: str | None) -> bool:
+    """Whether a Cargo.toml declares a [workspace] table."""
+    if not content or tomllib is None:
+        return False
+    try:
+        data = tomllib.loads(content)
+    except tomllib.TOMLDecodeError:
+        return False
+    return isinstance(data.get("workspace"), dict)
+
+
+def _workspace_root_for_manifest(
+    manifest: str,
+    manifest_set: set[str],
+    workspace_cache: dict[str, bool],
+    read_fn: Callable[[str], str | None],
+) -> str:
+    """The [workspace] root Cargo.toml governing `manifest`, or `manifest` itself."""
+    def _is_workspace(path_str: str) -> bool:
+        if path_str not in workspace_cache:
+            workspace_cache[path_str] = _manifest_has_workspace(read_fn(path_str))
+        return workspace_cache[path_str]
+
+    if _is_workspace(manifest):
+        return manifest
+    parent = PurePosixPath(manifest).parent
+    for ancestor in parent.parents:
+        candidate = str(ancestor / "Cargo.toml") if str(ancestor) != "." else "Cargo.toml"
+        if candidate in manifest_set and _is_workspace(candidate):
+            return candidate
+    return manifest
+
+
+def _shared_workspace_root(
+    target_manifests: Sequence[str],
+    all_manifests: Sequence[str],
+    read_fn: Callable[[str], str | None],
+) -> str | None:
+    """The common [workspace] root manifest if every target manifest belongs to it, else None."""
+    manifest_set = set(all_manifests)
+    workspace_cache: dict[str, bool] = {}
+    roots = {
+        _workspace_root_for_manifest(manifest, manifest_set, workspace_cache, read_fn)
+        for manifest in target_manifests
+    }
+    return next(iter(roots)) if len(roots) == 1 else None
+
+
+def _resolve_cargo_layout(
+    members: Sequence[str],
+    build_backend: str | None,
+    declared: Sequence[str],
+    pyproject_path: str | None,
+    pyproject_content: str | None,
+    read_fn: Callable[[str], str | None],
+) -> tuple[str | None, str | None]:
+    """Return `(manifest, workspace_root_manifest)` for a Rust sdist, or `(None, None)`.
+
+    maturin honors `[tool.maturin] manifest-path`, else keeps the manifest
+    next to pyproject.toml. setuptools-rust honors declarative
+    `[[tool.setuptools-rust.ext-modules]]` and `[[tool.setuptools-rust.bins]]`
+    manifest paths in pyproject.toml; when omitted, a single manifest or a
+    single Cargo workspace covering all shipped manifests resolves cleanly,
+    while multiple independent workspaces fail explicitly.
+
+    Raises:
+        ValueError: when a Rust build's manifest or workspace cannot be determined.
+    """
+    if build_backend == "maturin":
+        is_rust = True
+    else:
+        is_rust = "setuptools_rust" in declared
+    if not is_rust:
+        return None, None
+
+    manifests = sorted(
+        (m for m in members if PurePosixPath(m).name == "Cargo.toml"),
+        key=lambda m: (len(PurePosixPath(m).parts), m),
+    )
+    manifest_set = set(manifests)
+    workspace_cache: dict[str, bool] = {}
+
+    def _with_workspace(manifest: str) -> tuple[str, str]:
+        return manifest, _workspace_root_for_manifest(manifest, manifest_set, workspace_cache, read_fn)
+
+    base = PurePosixPath(pyproject_path).parent if pyproject_path else PurePosixPath(".")
+    if build_backend == "maturin":
+        selected = None
+        if pyproject_content:
+            rel = _parse_maturin_manifest_path(pyproject_content)
+            if rel:
+                selected = posixpath.normpath(str(PurePosixPath(base, rel)))
+                if selected not in members:
+                    raise ValueError(
+                        f"maturin's [tool.maturin] manifest-path '{rel}' does not exist in the sdist"
+                    )
+                return _with_workspace(selected)
+        selected = str(base / "Cargo.toml")
+        if selected in members:
+            return _with_workspace(selected)
+        raise ValueError("the maturin sdist has no Cargo.toml next to pyproject.toml; nothing to lock or build")
+
+    if pyproject_content:
+        declared_rels = _parse_setuptools_rust_manifests(pyproject_content)
+        if declared_rels:
+            selected_list: list[str] = []
+            for rel in declared_rels:
+                resolved = posixpath.normpath(str(PurePosixPath(base, rel)))
+                if resolved not in members:
+                    raise ValueError(
+                        f"setuptools-rust's [tool.setuptools-rust] manifest path '{rel}' does not exist in the sdist"
+                    )
+                if resolved not in selected_list:
+                    selected_list.append(resolved)
+            if len(selected_list) == 1:
+                return _with_workspace(selected_list[0])
+            root = _shared_workspace_root(selected_list, manifests, read_fn)
+            if root:
+                return root, root
+            raise ValueError(
+                "setuptools-rust declares manifests across independent Cargo workspaces ({}); "
+                "a single cargo_lock cannot represent this layout".format(", ".join(selected_list))
+            )
+
+    if len(manifests) == 1:
+        return _with_workspace(manifests[0])
+    if not manifests:
+        raise ValueError("the sdist declares setuptools-rust but ships no Cargo.toml")
+    root = _shared_workspace_root(manifests, manifests, read_fn)
+    if root:
+        return root, root
+    raise ValueError(
+        "the sdist ships {} Cargo.toml files across independent Cargo workspaces ({}) and the one "
+        "setuptools-rust builds is named in setup.py, which rules_py cannot parse; vendoring or "
+        "injecting a Cargo.lock for this layout is not supported".format(len(manifests), ", ".join(manifests))
+    )
+
+
+def _find_cargo_lock(members: Sequence[str], workspace_root_manifest: str | None) -> str | None:
+    """The sdist's Cargo.lock: always the workspace root's lock for Rust builds.
+
+    Cargo resolves dependencies against the Cargo.lock at the workspace root,
+    ignoring any stale lock sitting beside a workspace member. When
+    `workspace_root_manifest` is known, only that workspace root's Cargo.lock
+    is accepted. Non-Rust sdists keep the lenient shallowest fallback (they
+    never drive vendoring).
+    """
+    locks = [m for m in members if PurePosixPath(m).name == "Cargo.lock"]
+    if not locks:
+        return None
+    if workspace_root_manifest:
+        parent = PurePosixPath(workspace_root_manifest).parent
+        expected = "Cargo.lock" if str(parent) == "." else str(parent / "Cargo.lock")
+        return expected if expected in locks else None
+    shallowest = min(len(PurePosixPath(m).parts) for m in locks)
+    shallow = sorted(m for m in locks if len(PurePosixPath(m).parts) == shallowest)
+    return shallow[0]
+
+
 def _find_config_file(members: Sequence[str], filename: str) -> str | None:
     """Find a config file, accounting for the typical top-level sdist directory."""
     if filename in members:
@@ -481,11 +721,13 @@ def detect(archive_path: str, context: ConfigureContext) -> DetectionResult:
         declared = []
         build_backend = None
         backend_path = None
+        pyproject_content = None
 
         pyproject_path = _find_config_file(members, "pyproject.toml")
         if pyproject_path:
             content = read_fn(pyproject_path)
             if content:
+                pyproject_content = content
                 requires, build_backend, backend_path = _parse_pyproject_build_system(content)
                 declared.extend(requires)
 
@@ -551,6 +793,51 @@ def detect(archive_path: str, context: ConfigureContext) -> DetectionResult:
                     _parse_setup_py_requires(setup_py_content)
                 )
                 declared.extend(setup_py_setup_requires)
+
+        # Last: the Rust layout. `declared` is complete by now, which the
+        # manifest resolution depends on (setuptools-rust may be declared in
+        # setup.py's setup_requires).
+        cargo_manifest, cargo_workspace_manifest = _resolve_cargo_layout(
+            members,
+            build_backend,
+            declared,
+            pyproject_path,
+            pyproject_content,
+            read_fn,
+        )
+        cargo_workspace_root: str | None = None
+        cargo_workspace_root_rel: str | None = None
+        if cargo_workspace_manifest is not None:
+            ws_parent = PurePosixPath(cargo_workspace_manifest).parent
+            cargo_workspace_root = str(ws_parent)
+            if rooted:
+                rel_parts = ws_parent.parts[1:]
+                cargo_workspace_root_rel = "/".join(rel_parts) if rel_parts else "."
+            else:
+                cargo_workspace_root_rel = str(ws_parent)
+        cargo_crates = None
+        context_lock = context.get("cargo_lock")
+        if context_lock:
+            try:
+                with open(context_lock, encoding="utf-8") as f:
+                    content = f.read()
+                cargo_crates = _parse_cargo_lock(content)
+            except (OSError, ValueError) as e:
+                raise ValueError(
+                    f"the Cargo.lock declared via uv.override_package(cargo_lock = ...) ({context_lock}) is unusable: {e}. "
+                    "Regenerate it with `bazel run <the sdist_build repository>//:cargo_lock` or drop the override."
+                ) from e
+        else:
+            cargo_lock_path = _find_cargo_lock(members, cargo_workspace_manifest)
+            if cargo_lock_path:
+                content = read_fn(cargo_lock_path) or ""
+                try:
+                    cargo_crates = _parse_cargo_lock(content)
+                except ValueError as e:
+                    raise ValueError(
+                        f"{cargo_lock_path}, shipped in the sdist, is unusable: {e}. The build would resolve crates online; "
+                        "fix or drop it, or replace it with uv.override_package(cargo_lock = ...)."
+                    ) from e
     finally:
         close_fn()
 
@@ -607,6 +894,14 @@ def detect(archive_path: str, context: ConfigureContext) -> DetectionResult:
     }
     if backend_path is not None:
         result["backend_path"] = backend_path
+    if cargo_manifest is not None:
+        result["cargo_manifest"] = cargo_manifest
+    if cargo_workspace_root is not None:
+        result["cargo_workspace_root"] = cargo_workspace_root
+    if cargo_workspace_root_rel is not None:
+        result["cargo_workspace_root_rel"] = cargo_workspace_root_rel
+    if cargo_crates is not None:
+        result["cargo_crates"] = cargo_crates
     return result
 
 
@@ -626,6 +921,9 @@ def main() -> None:
 
     try:
         result = detect(archive_path, context)
+    except ValueError as e:
+        print(f"Error inspecting {archive_path}: {e}", file=sys.stderr)
+        sys.exit(2)
     except Exception as e:
         print(f"Error inspecting {archive_path}: {e}", file=sys.stderr)
         sys.exit(1)
