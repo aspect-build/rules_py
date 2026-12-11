@@ -917,6 +917,27 @@ class RemapRustPathsTest(unittest.TestCase):
         self.assertEqual({}, env)
 
 
+class RemapRustPathsWindowsTest(unittest.TestCase):
+    def _remap(self, env: dict[str, str]) -> dict[str, str]:
+        with mock.patch.object(os, "name", "nt"):
+            build_helper._remap_rust_paths(env, "unused", "C:/sandbox/execroot")
+        return env
+
+    def test_remap_extends_the_rustflags_the_build_set(self) -> None:
+        env = self._remap({"RUSTFLAGS": "-C target-feature=+crt-static"})
+        self.assertEqual(
+            "-C\x1ftarget-feature=+crt-static\x1f--remap-path-prefix=C:/sandbox/execroot=.",
+            env["CARGO_ENCODED_RUSTFLAGS"],
+        )
+
+    def test_remap_extends_encoded_rustflags(self) -> None:
+        env = self._remap({"CARGO_ENCODED_RUSTFLAGS": "-g"})
+        self.assertEqual("-g\x1f--remap-path-prefix=C:/sandbox/execroot=.", env["CARGO_ENCODED_RUSTFLAGS"])
+
+    def test_without_rustflags_the_package_keeps_its_own(self) -> None:
+        self.assertEqual({"RUSTC": "rustc.exe"}, self._remap({"RUSTC": "rustc.exe"}))
+
+
 class StabilizeSbomsTest(unittest.TestCase):
     _SBOM = "pkg-1.0.dist-info/sboms/pkg.cyclonedx.json"
     _RECORD = "pkg-1.0.dist-info/RECORD"
