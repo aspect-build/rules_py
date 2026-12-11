@@ -1595,6 +1595,11 @@ PARSER.add_argument("--target-os", default="", help="Target platform OS the whee
 PARSER.add_argument("--target-libc", default="", help="Target platform C library the wheel must link against (glibc, musl, libsystem)")
 PARSER.add_argument("--target-cpu", default="", help="Target platform CPU the wheel must be tagged for (x86_64, aarch64, ...)")
 
+def _open_build_log() -> io.TextIOWrapper:
+    """A scratch file for the backend's output that survives bytes which are not valid text."""
+    return TemporaryFile(mode="w+", encoding="utf-8", errors="replace")
+
+
 def main() -> None:
     opts, _ = PARSER.parse_known_args()
 
@@ -1733,7 +1738,7 @@ def main() -> None:
     # After the cross setup, which finds the toolchain sysroot from RUSTC.
     _remap_rust_paths(build_env, tmp_root, os.getcwd())
 
-    with TemporaryFile(mode="w+") as build_log:
+    with _open_build_log() as build_log:
         try:
             if opts.monitor_memory:
                 # Generated build tools include this dependency only when the
