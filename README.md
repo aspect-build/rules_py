@@ -424,13 +424,15 @@ py_layer_tier(
 
 `group_compress_levels` is the gzip-only shorthand on `py_image_layer`: a group
 listed there is gzip at that level even when the default is another codec. So a
-group's codec comes from the first of:
+layer that `py_image_layer` creates takes its codec from the first of:
 
 1. `py_image_layer`'s `group_compression` or `group_compressors`;
 2. the tier's `compression` or `compressors`;
 3. `py_image_layer`'s `group_compress_levels` (gzip);
 4. the tier's `default_compression`;
 5. `--@rules_py//py:layer_compression`.
+
+The tier's pip-package layers only go through steps 2, 4 and 5.
 
 For a different implementation of a codec — `pigz`, a tuned `zstd` — declare a
 `py_layer_compressor`. bsdtar pipes the archive through the program, so anything
