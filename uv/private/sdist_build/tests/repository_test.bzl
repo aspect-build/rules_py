@@ -51,7 +51,10 @@ _TOOLCHAIN = "@rules_rust//rust/toolchain:current_rust_toolchain"
 # The canonical spelling mirrors what the extension hands the repo rule.
 _TOOLCHAIN_LABEL = Label("@@rules_rust+//rust/toolchain:current_rust_toolchain")
 _TOOLCHAIN_CANONICAL = str(_TOOLCHAIN_LABEL)
-_TOOLCHAIN_TYPE = "@@rules_rust+//rust:toolchain_type"
+_TOOLCHAIN_TYPE_LABEL = Label("@@rules_rust+//rust:toolchain_type")
+_TOOLCHAIN_TYPE = str(_TOOLCHAIN_TYPE_LABEL)
+_CONSUMER_ALIAS_LABEL = Label("@@//tools:my_rust_toolchain")
+_CONSUMER_ALIAS_CANONICAL = str(_CONSUMER_ALIAS_LABEL)
 
 def _is_rust_build_test_impl(ctx):
     env = unittest.begin(ctx)
@@ -160,6 +163,23 @@ def _rust_wiring_test_impl(ctx):
         '    name = "cargo_lock",\n    output = "third_party/pkg.Cargo.lock",\n' in declared.target,
         "a declared lock is regenerated in place; got: " + declared.target,
     )
+
+    aliased = wiring(
+        _CONSUMER_ALIAS_LABEL,
+        rust_inspection,
+        [],
+        rust_toolchain_type = _TOOLCHAIN_TYPE_LABEL,
+    )
+    asserts.true(
+        env,
+        'make_rust_native_whl_rule(Label("{}"))'.format(_TOOLCHAIN_TYPE) in aliased.rust_bzl,
+        "an explicit toolchain_type overrides repo inference for consumer aliases; got: " + aliased.rust_bzl,
+    )
+    asserts.equals(
+        env,
+        [_CONSUMER_ALIAS_CANONICAL, ":rust_host_sysroot"],
+        aliased.toolchains,
+    )
     return unittest.end(env)
 
 rust_wiring_test = unittest.make(_rust_wiring_test_impl)
@@ -226,3 +246,77 @@ def _missing_rust_toolchain_test_impl(ctx):
     return unittest.end(env)
 
 missing_rust_toolchain_test = unittest.make(_missing_rust_toolchain_test_impl)
+
+def _configure_result_test_impl(ctx):
+    env = unittest.begin(ctx)
+    check = sdist_build_test_util.check_configure_result
+
+    asserts.equals(env, None, check("r", 0, "", False), "exit 0 succeeds")
+    asserts.equals(env, None, check("r", 0, "", True), "exit 0 with cargo_lock succeeds")
+    asserts.equals(env, None, check("r", 1, "transient error", False), "exit 1 without cargo_lock falls back")
+
+    hard_err = check("r", 2, "malformed Cargo.lock", False)
+    asserts.true(
+        env,
+        hard_err != None and "malformed Cargo.lock" in hard_err and "r" in hard_err,
+        "exit 2 must fail even without a declared cargo_lock; got: {}".format(hard_err),
+    )
+
+    lock_err = check("r", 1, "unexpected failure", True)
+    asserts.true(
+        env,
+        lock_err != None and "unexpected failure" in lock_err,
+        "any nonzero exit must fail when cargo_lock is declared; got: {}".format(lock_err),
+    )
+    return unittest.end(env)
+
+configure_result_test = unittest.make(_configure_result_test_impl)
+
+def _cargo_lock_wiring_test_impl(ctx):
+    env = unittest.begin(ctx)
+    wire = sdist_build_test_util.cargo_lock_wiring
+    crate = {"name": "ahash", "version": "0.8.11", "source": "registry+https://github.com/rust-lang/crates.io-index", "checksum": "e89d"}
+
+    non_empty = wire("r", [crate], _NESTED_LOCK, True)
+    asserts.true(env, non_empty.vendor)
+    asserts.equals(env, '\n    cargo_lock = "@@//third_party:pkg.Cargo.lock",', non_empty.cargo_lock_attr)
+    asserts.equals(env, None, non_empty.warning)
+    asserts.equals(env, None, non_empty.error)
+
+    workspace_only_declared = wire("r", [], _NESTED_LOCK, True)
+    asserts.false(env, workspace_only_declared.vendor, "valid empty lock needs no vendor directory")
+    asserts.equals(
+        env,
+        '\n    cargo_lock = "@@//third_party:pkg.Cargo.lock",',
+        workspace_only_declared.cargo_lock_attr,
+        "a valid workspace-only cargo_lock override must still be forwarded to the build",
+    )
+    asserts.equals(env, None, workspace_only_declared.warning, "a valid workspace-only lock must not emit the missing-lock warning")
+    asserts.equals(env, None, workspace_only_declared.error)
+
+    workspace_only_shipped = wire("r", [], None, True)
+    asserts.false(env, workspace_only_shipped.vendor)
+    asserts.equals(env, "", workspace_only_shipped.cargo_lock_attr)
+    asserts.equals(env, None, workspace_only_shipped.warning)
+    asserts.equals(env, None, workspace_only_shipped.error)
+
+    no_lock = wire("r", None, None, True)
+    asserts.false(env, no_lock.vendor)
+    asserts.equals(env, "", no_lock.cargo_lock_attr)
+    asserts.true(env, no_lock.warning != None and "ships no Cargo.lock" in no_lock.warning)
+    asserts.equals(env, None, no_lock.error)
+
+    declared_but_missing_graph = wire("r", None, _NESTED_LOCK, True)
+    asserts.true(env, declared_but_missing_graph.error != None and "cargo_lock" in declared_but_missing_graph.error)
+
+    declared_not_rust = wire("r", None, _NESTED_LOCK, False)
+    asserts.true(env, declared_not_rust.error != None and "not wired for a Rust build" in declared_not_rust.error)
+
+    plain_native = wire("r", None, None, False)
+    asserts.false(env, plain_native.vendor)
+    asserts.equals(env, "", plain_native.cargo_lock_attr)
+    asserts.equals(env, None, plain_native.warning)
+    asserts.equals(env, None, plain_native.error)
+    return unittest.end(env)
+
+cargo_lock_wiring_test = unittest.make(_cargo_lock_wiring_test_impl)

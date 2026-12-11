@@ -875,25 +875,6 @@ def test_setup_cfg_and_setup_py_merged() -> None:
     assert "cython" in result["build_requires"]
 
 
-if __name__ == "__main__":
-    failures = []
-    test_fns = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
-    for fn in test_fns:
-        try:
-            fn()
-            print(f"  PASS  {fn.__name__}")
-        except Exception as e:
-            print(f"  FAIL  {fn.__name__}: {e}")
-            failures.append(fn.__name__)
-
-    total = len(test_fns)
-    passed = total - len(failures)
-    print(f"\n{passed} passed, {len(failures)} failed (of {total})")
-    if failures:
-        print(f"Failures: {', '.join(failures)}")
-        sys.exit(1)
-
-
 # --- Cargo.lock ---
 
 _CARGO_LOCK = """\
@@ -929,7 +910,7 @@ def test_cargo_lock_crates() -> None:
     })
     result = detect(archive, {})
     # Workspace crates (no source) are in the sdist already; everything else is a fetch.
-    assert result["cargo_crates"] == [
+    assert result.get("cargo_crates") == [
         {
             "name": "ahash",
             "version": "0.8.11",
@@ -966,7 +947,7 @@ def test_context_cargo_lock_replaces_the_sdists() -> None:
             'checksum = "abcd"\n'
         )
     result = detect(archive, {"cargo_lock": provided})
-    assert [c["name"] for c in result["cargo_crates"]] == ["bstr"]
+    assert [c["name"] for c in result.get("cargo_crates", [])] == ["bstr"]
 
 
 def test_nested_cargo_lock_is_found() -> None:
@@ -977,7 +958,7 @@ def test_nested_cargo_lock_is_found() -> None:
         "pkg-1.0/src/_pkg/src/lib.rs": "",
     })
     result = detect(archive, {})
-    assert [c["name"] for c in result["cargo_crates"]] == ["ahash", "pyo3-fork"]
+    assert [c["name"] for c in result.get("cargo_crates", [])] == ["ahash", "pyo3-fork"]
 
 
 def test_shallowest_cargo_lock_wins() -> None:
@@ -988,7 +969,7 @@ def test_shallowest_cargo_lock_wins() -> None:
         "pkg-1.0/src/lib.rs": "",
     })
     result = detect(archive, {})
-    assert [c["name"] for c in result["cargo_crates"]] == ["ahash", "pyo3-fork"]
+    assert [c["name"] for c in result.get("cargo_crates", [])] == ["ahash", "pyo3-fork"]
 
 
 def test_malformed_context_cargo_lock_is_rejected() -> None:
@@ -1043,7 +1024,7 @@ def test_maturin_manifest_path_is_resolved() -> None:
         "pkg-1.0/src/lib.rs": "",
     })
     result = detect(archive, {})
-    assert result["cargo_manifest"] == "pkg-1.0/rust/Cargo.toml"
+    assert result.get("cargo_manifest") == "pkg-1.0/rust/Cargo.toml"
 
 
 def test_maturin_manifest_path_missing_is_rejected() -> None:
@@ -1094,12 +1075,122 @@ def test_independent_workspaces_locks_are_rejected() -> None:
 
 
 def test_cargo_lock_without_registry_crates_is_valid() -> None:
-    # A valid lock pinning no external crates is workspace-only: vendoring
-    # nothing is correct, not a discard — distinct from a malformed lock.
     archive = _make_tar_gz({
         "pkg-1.0/": None,
         "pkg-1.0/Cargo.lock": '[[package]]\nname = "pkg"\nversion = "1.0.0"\n',
         "pkg-1.0/src/lib.rs": "",
     })
     result = detect(archive, {})
-    assert result["cargo_crates"] == []
+    assert result.get("cargo_crates") == []
+
+
+def test_setuptools_rust_declarative_ext_modules_path_is_resolved() -> None:
+    archive = _make_tar_gz({
+        "pkg-1.0/": None,
+        "pkg-1.0/pyproject.toml": (
+            "[build-system]\n"
+            "requires = ['setuptools', 'setuptools-rust']\n"
+            "build-backend = 'setuptools.build_meta'\n\n"
+            "[[tool.setuptools-rust.ext-modules]]\n"
+            "target = 'pkg._native'\n"
+            "path = 'rust/Cargo.toml'\n"
+        ),
+        "pkg-1.0/rust/Cargo.toml": '[package]\nname = "rust"\nversion = "0.1.0"\n',
+        "pkg-1.0/other/Cargo.toml": '[package]\nname = "other"\nversion = "0.1.0"\n',
+        "pkg-1.0/src/lib.rs": "",
+    })
+    result = detect(archive, {})
+    assert result.get("cargo_manifest") == "pkg-1.0/rust/Cargo.toml", result
+
+
+def test_setuptools_rust_declarative_bins_shared_workspace_is_resolved() -> None:
+    archive = _make_tar_gz({
+        "pkg-1.0/": None,
+        "pkg-1.0/pyproject.toml": (
+            "[build-system]\n"
+            "requires = ['setuptools', 'setuptools-rust']\n"
+            "build-backend = 'setuptools.build_meta'\n\n"
+            "[[tool.setuptools-rust.ext-modules]]\n"
+            "target = 'pkg._native'\n"
+            "path = 'crates/ext/Cargo.toml'\n\n"
+            "[[tool.setuptools-rust.bins]]\n"
+            "target = 'pkg-cli'\n"
+            "path = 'crates/cli/Cargo.toml'\n"
+        ),
+        "pkg-1.0/Cargo.toml": '[workspace]\nmembers = ["crates/*"]\n',
+        "pkg-1.0/crates/ext/Cargo.toml": '[package]\nname = "ext"\nversion = "0.1.0"\n',
+        "pkg-1.0/crates/cli/Cargo.toml": '[package]\nname = "cli"\nversion = "0.1.0"\n',
+        "pkg-1.0/crates/ext/src/lib.rs": "",
+    })
+    result = detect(archive, {})
+    assert result.get("cargo_manifest") == "pkg-1.0/Cargo.toml", result
+
+
+def test_setuptools_rust_declarative_independent_workspaces_are_rejected() -> None:
+    archive = _make_tar_gz({
+        "pkg-1.0/": None,
+        "pkg-1.0/pyproject.toml": (
+            "[build-system]\n"
+            "requires = ['setuptools', 'setuptools-rust']\n"
+            "build-backend = 'setuptools.build_meta'\n\n"
+            "[[tool.setuptools-rust.ext-modules]]\n"
+            "target = 'pkg._one'\n"
+            "path = 'one/Cargo.toml'\n\n"
+            "[[tool.setuptools-rust.bins]]\n"
+            "target = 'two-cli'\n"
+            "path = 'two/Cargo.toml'\n"
+        ),
+        "pkg-1.0/one/Cargo.toml": '[package]\nname = "one"\nversion = "0.1.0"\n',
+        "pkg-1.0/two/Cargo.toml": '[package]\nname = "two"\nversion = "0.1.0"\n',
+        "pkg-1.0/one/src/lib.rs": "",
+    })
+    try:
+        detect(archive, {})
+        assert False, "independent workspaces declared in pyproject.toml must fail"
+    except ValueError as e:
+        assert "workspace" in str(e).lower(), str(e)
+
+
+def test_setuptools_rust_single_workspace_multiple_manifests_is_resolved() -> None:
+    archive = _make_tar_gz({
+        "pkg-1.0/": None,
+        "pkg-1.0/pyproject.toml": "[build-system]\nrequires = ['setuptools-rust']\nbuild-backend = 'setuptools.build_meta'\n",
+        "pkg-1.0/setup.py": "from setuptools_rust import RustExtension\n",
+        "pkg-1.0/Cargo.toml": '[workspace]\nmembers = ["crates/*"]\n',
+        "pkg-1.0/crates/ext/Cargo.toml": '[package]\nname = "ext"\nversion = "0.1.0"\n',
+        "pkg-1.0/crates/ext/src/lib.rs": "",
+    })
+    result = detect(archive, {})
+    assert result.get("cargo_manifest") == "pkg-1.0/Cargo.toml", result
+
+
+def test_cli_exits_2_on_malformed_cargo_lock() -> None:
+    import subprocess
+    archive = _make_tar_gz({
+        "pkg-1.0/": None,
+        "pkg-1.0/Cargo.lock": "not toml [",
+        "pkg-1.0/src/lib.rs": "",
+    })
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "detect_native.py")
+    proc = subprocess.run([sys.executable, script, archive], capture_output=True, text=True)
+    assert proc.returncode == 2, f"expected exit 2, got {proc.returncode}: {proc.stderr}"
+    assert "shipped in the sdist" in proc.stderr, proc.stderr
+
+
+if __name__ == "__main__":
+    failures = []
+    test_fns = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
+    for fn in test_fns:
+        try:
+            fn()
+            print(f"  PASS  {fn.__name__}")
+        except Exception as e:
+            print(f"  FAIL  {fn.__name__}: {e}")
+            failures.append(fn.__name__)
+
+    total = len(test_fns)
+    passed = total - len(failures)
+    print(f"\n{passed} passed, {len(failures)} failed (of {total})")
+    if failures:
+        print(f"Failures: {', '.join(failures)}")
+        sys.exit(1)

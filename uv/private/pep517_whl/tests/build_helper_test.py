@@ -886,6 +886,63 @@ class InjectCargoLockTest(unittest.TestCase):
             build_helper._inject_cargo_lock(worktree, "/nonexistent/Cargo.lock", "/bin/true")
         self.assertIsNone(build_helper._inject_cargo_lock(worktree, "", None))
 
+    def test_setuptools_rust_declarative_ext_module_path_is_honored(self) -> None:
+        worktree, lock, cargo = self._tree(
+            path.join("rust", "Cargo.toml"),
+            pyproject=(
+                "[build-system]\n"
+                'requires = ["setuptools", "setuptools-rust"]\n'
+                'build-backend = "setuptools.build_meta"\n\n'
+                "[[tool.setuptools-rust.ext-modules]]\n"
+                'target = "pkg._native"\n'
+                'path = "rust/Cargo.toml"\n'
+            ),
+        )
+        other = path.join(worktree, "extra", "Cargo.toml")
+        makedirs(path.dirname(other))
+        with open(other, "w") as f:
+            f.write('[package]\nname = "other"\nversion = "0.1.0"\n')
+        self.assertEqual(
+            path.join(worktree, "rust", "Cargo.lock"),
+            build_helper._inject_cargo_lock(worktree, lock, cargo),
+        )
+
+    def test_setuptools_rust_single_workspace_multiple_manifests_resolves_root(self) -> None:
+        worktree, lock, cargo = self._tree(
+            "Cargo.toml",
+            pyproject=(
+                "[build-system]\n"
+                'requires = ["setuptools", "setuptools-rust"]\n'
+                'build-backend = "setuptools.build_meta"\n'
+            ),
+        )
+        with open(path.join(worktree, "Cargo.toml"), "w") as f:
+            f.write('[workspace]\nmembers = ["crates/ext"]\n')
+        member = path.join(worktree, "crates", "ext", "Cargo.toml")
+        makedirs(path.dirname(member))
+        with open(member, "w") as f:
+            f.write('[package]\nname = "ext"\nversion = "0.1.0"\n')
+        self.assertEqual(
+            path.join(worktree, "Cargo.lock"),
+            build_helper._inject_cargo_lock(worktree, lock, cargo),
+        )
+
+    def test_setuptools_rust_independent_workspaces_are_rejected(self) -> None:
+        worktree, lock, cargo = self._tree(
+            path.join("a", "Cargo.toml"),
+            pyproject=(
+                "[build-system]\n"
+                'requires = ["setuptools", "setuptools-rust"]\n'
+                'build-backend = "setuptools.build_meta"\n'
+            ),
+        )
+        other = path.join(worktree, "b", "Cargo.toml")
+        makedirs(path.dirname(other))
+        with open(other, "w") as f:
+            f.write('[package]\nname = "b"\nversion = "0.1.0"\n')
+        with self.assertRaises(SystemExit):
+            build_helper._inject_cargo_lock(worktree, lock, cargo)
+
 
 class ForbidBackendToolchainDownloadsTest(unittest.TestCase):
     def test_maturin_may_not_download_rust(self) -> None:
@@ -920,6 +977,13 @@ class CargoOfflineTest(unittest.TestCase):
         env = {"CARGO": "/tc/bin/cargo", "CARGO_HOME": tmp}
         build_helper._configure_cargo_offline(env, "")
         self.assertNotIn("CARGO_NET_OFFLINE", env)
+        self.assertFalse(path.exists(path.join(tmp, "config.toml")))
+
+    def test_declared_workspace_only_lock_still_forbids_network(self) -> None:
+        tmp = tempfile.mkdtemp()
+        env = {"CARGO": "/tc/bin/cargo", "CARGO_HOME": tmp}
+        build_helper._configure_cargo_offline(env, "", has_cargo_lock=True)
+        self.assertEqual("true", env["CARGO_NET_OFFLINE"])
         self.assertFalse(path.exists(path.join(tmp, "config.toml")))
 
 

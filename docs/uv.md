@@ -487,6 +487,11 @@ wired to it. Either ruleset works:
   ```
 
   then `toolchain = "@rules_rust_rs//rust/toolchain:current_rust_toolchain"`.
+- A consumer-defined `alias()` or wrapper exposing rules_rust's toolchain
+  providers: pass `toolchain_type` alongside `toolchain` (for example
+  `toolchain_type = "@rules_rust//rust:toolchain_type"`), because the ruleset's
+  toolchain type cannot be inferred from an alias in another package or
+  repository.
 
 Scope a declaration with `lock` to the project's `uv.lock`; every Rust sdist
 of that project builds with it, and no other package is touched:

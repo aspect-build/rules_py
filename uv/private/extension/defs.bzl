@@ -231,48 +231,67 @@ def _parse_hubs(module_ctx):
 
     return hub_specs
 
+def _resolve_rust_toolchain_type(toolchain, toolchain_type, module_name):
+    """Resolve the rules_rust toolchain_type for one `uv.rust_toolchain()` tag."""
+    if toolchain_type != None:
+        return struct(label = toolchain_type, error = None)
+    if toolchain.repo_name and toolchain.package == "rust/toolchain":
+        return struct(label = Label("@@%s//rust:toolchain_type" % toolchain.repo_name), error = None)
+    return struct(
+        label = None,
+        error = (
+            "uv.rust_toolchain() in module '{}': cannot infer `toolchain_type` from '{}'; " +
+            "pass `toolchain_type` explicitly (e.g. `toolchain_type = \"@rules_rust//rust:toolchain_type\"`)."
+        ).format(module_name, toolchain),
+    )
+
 def parse_rust_toolchains(tags, project_locks, module_name):
     """Index a module's `uv.rust_toolchain()` tags by scope.
 
     Args:
-        tags: The module's `rust_toolchain` tags (anything with `lock` and
-            `toolchain` fields).
+        tags: The module's `rust_toolchain` tags (anything with `lock`,
+            `toolchain`, and optional `toolchain_type` fields).
         project_locks: Lock labels of the module's own `uv.project()` tags.
         module_name: For error messages.
 
     Returns:
-        struct(default, by_lock, error): `default` is the module-wide tag or
-        None; `by_lock` maps a lock label to its tag; `error` is the message
-        to fail with, or None. Two tags with the same scope and an unknown
-        lock are errors.
+        struct(default, by_lock, error): `default` is the module-wide entry or
+        None; `by_lock` maps a lock label to its entry; `error` is the message
+        to fail with, or None. Each entry is `struct(toolchain, toolchain_type)`.
+        Two tags with the same scope, an unknown lock, or a target whose
+        toolchain_type cannot be inferred without an explicit `toolchain_type`
+        are errors.
     """
     default = None
     by_lock = {}
     for tag in tags:
+        resolved_type = _resolve_rust_toolchain_type(tag.toolchain, getattr(tag, "toolchain_type", None), module_name)
+        if resolved_type.error:
+            return struct(default = None, by_lock = {}, error = resolved_type.error)
+        entry = struct(toolchain = tag.toolchain, toolchain_type = resolved_type.label)
         if tag.lock != None and tag.lock not in project_locks:
             err = "uv.rust_toolchain() refers to lock '{}', but module '{}' has no uv.project() for that lock.".format(tag.lock, module_name)
         elif tag.lock != None:
             err = "uv.rust_toolchain() in module '{}': lock '{}' is declared twice.".format(module_name, tag.lock) if tag.lock in by_lock else None
-            by_lock[tag.lock] = tag
+            by_lock[tag.lock] = entry
         else:
             err = "uv.rust_toolchain() in module '{}': more than one module-wide declaration; scope all but one with `lock`.".format(module_name) if default != None else None
-            default = tag
+            default = entry
         if err:
             return struct(default = None, by_lock = {}, error = err)
     return struct(default = default, by_lock = by_lock, error = None)
 
 def resolve_rust_toolchain(rust_toolchains, lock):
-    """The Rust toolchain for one project's sdists: its lock's declaration, else the module's, else None.
+    """The Rust toolchain entry for one project's sdists: its lock's declaration, else the module's, else None.
 
     Args:
         rust_toolchains: As returned by parse_rust_toolchains.
         lock: The project's lock label.
 
     Returns:
-        The toolchain label, or None.
+        `struct(toolchain, toolchain_type)`, or None.
     """
-    tag = rust_toolchains.by_lock.get(lock) or rust_toolchains.default
-    return tag.toolchain if tag != None else None
+    return rust_toolchains.by_lock.get(lock) or rust_toolchains.default
 
 def _parse_projects(module_ctx, hub_specs):
     """Resolve every `uv.project()` declaration into repository-rule inputs.
@@ -698,6 +717,7 @@ def _parse_projects(module_ctx, hub_specs):
                         monitor_memory = pkg_override.monitor_memory
                         resource_set = pkg_override.resource_set
 
+                    project_rust_toolchain = resolve_rust_toolchain(rust_toolchains, project.lock)
                     sbuild_specs[sbuild_id] = struct(
                         src = sdist,
                         deps = ["@{0}//:{1}".format(*it) for it in build_deps],
@@ -714,7 +734,8 @@ def _parse_projects(module_ctx, hub_specs):
                         cargo_lock = cargo_lock,
                         monitor_memory = monitor_memory,
                         resource_set = resource_set,
-                        rust_toolchain = resolve_rust_toolchain(rust_toolchains, project.lock),
+                        rust_toolchain = project_rust_toolchain.toolchain if project_rust_toolchain != None else None,
+                        rust_toolchain_type = project_rust_toolchain.toolchain_type if project_rust_toolchain != None else None,
                     )
 
                     has_sbuild = True
@@ -997,6 +1018,8 @@ def _uv_impl(module_ctx):
             sbuild_kwargs["cargo_lock"] = sbuild_cfg.cargo_lock
         if sbuild_cfg.rust_toolchain:
             sbuild_kwargs["rust_toolchain"] = sbuild_cfg.rust_toolchain
+        if sbuild_cfg.rust_toolchain_type:
+            sbuild_kwargs["rust_toolchain_type"] = sbuild_cfg.rust_toolchain_type
         if sbuild_cfg.monitor_memory:
             sbuild_kwargs["monitor_memory"] = True
         if sbuild_cfg.resource_set != "default":
@@ -1199,9 +1222,18 @@ _rust_toolchain_tag = tag_class(
         "toolchain": attr.label(
             mandatory = True,
             doc = "A rules_rust `current_rust_toolchain`-style target: any target exposing rules_rust's " +
-                  "toolchain providers, from rules_rust or rules_rs. Every sdist in scope whose build backend " +
-                  "is maturin or setuptools-rust gets it, plus rules_py's exec-configured sysroot layer, wired " +
-                  "into its build automatically; other sdists ignore it.",
+                  "toolchain providers, from rules_rust, rules_rs, or a consumer alias (pass " +
+                  "`toolchain_type` when `toolchain` is not a `//rust/toolchain:*` target in an external " +
+                  "repository). Every sdist in scope whose build backend is maturin or setuptools-rust " +
+                  "gets it, plus rules_py's exec-configured sysroot layer, wired into its build " +
+                  "automatically; other sdists ignore it.",
+        ),
+        "toolchain_type": attr.label(
+            mandatory = False,
+            doc = "The rules_rust `//rust:toolchain_type` label resolved in the wheel action's execution " +
+                  "group. Defaults to `//rust:toolchain_type` in `toolchain`'s repository when `toolchain` " +
+                  "is a `//rust/toolchain:*` target in an external repository; required otherwise (such as " +
+                  "consumer-defined aliases).",
         ),
         "lock": attr.label(
             mandatory = False,

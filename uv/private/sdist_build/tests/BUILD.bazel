@@ -9,7 +9,9 @@ building its `:whl` exercises the fallback the extension must preserve.
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load(
     ":repository_test.bzl",
+    "cargo_lock_wiring_test",
     "config_settings_attr_test",
+    "configure_result_test",
     "crate_vendoring_test",
     "env_attr_test",
     "is_rust_build_test",
@@ -24,6 +26,10 @@ build_test(
 )
 
 config_settings_attr_test(name = "config_settings_attr_test")
+
+configure_result_test(name = "configure_result_test")
+
+cargo_lock_wiring_test(name = "cargo_lock_wiring_test")
 
 env_attr_test(name = "env_attr_test")
 

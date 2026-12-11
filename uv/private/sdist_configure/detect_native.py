@@ -22,6 +22,7 @@ import os
 import importlib.abc
 import importlib.machinery
 import json
+import posixpath
 import re
 import sys
 import tarfile
@@ -454,22 +455,89 @@ def _parse_maturin_manifest_path(pyproject_content: str) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+def _parse_setuptools_rust_manifests(pyproject_content: str) -> list[str]:
+    """Manifest paths declared under [tool.setuptools-rust] ext-modules/bins."""
+    if tomllib is None:
+        return []
+    try:
+        data = tomllib.loads(pyproject_content)
+    except tomllib.TOMLDecodeError:
+        return []
+    tool = data.get("tool", {})
+    st_rust = tool.get("setuptools-rust", {}) if isinstance(tool, dict) else {}
+    if not isinstance(st_rust, dict):
+        return []
+    paths: list[str] = []
+    for section in ("ext-modules", "bins"):
+        entries = st_rust.get(section)
+        if not isinstance(entries, list):
+            continue
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            rel = entry.get("path", "Cargo.toml")
+            if isinstance(rel, str) and rel:
+                paths.append(rel)
+    return paths
+
+
+def _manifest_has_workspace(content: str | None) -> bool:
+    """Whether a Cargo.toml declares a [workspace] table."""
+    if not content or tomllib is None:
+        return False
+    try:
+        data = tomllib.loads(content)
+    except tomllib.TOMLDecodeError:
+        return False
+    return isinstance(data.get("workspace"), dict)
+
+
+def _shared_workspace_root(
+    target_manifests: Sequence[str],
+    all_manifests: Sequence[str],
+    read_fn: Callable[[str], str | None],
+) -> str | None:
+    """The common [workspace] root manifest if every target manifest belongs to it, else None."""
+    manifest_set = set(all_manifests)
+    workspace_cache: dict[str, bool] = {}
+
+    def _is_workspace(manifest: str) -> bool:
+        if manifest not in workspace_cache:
+            workspace_cache[manifest] = _manifest_has_workspace(read_fn(manifest))
+        return workspace_cache[manifest]
+
+    roots: set[str] = set()
+    for manifest in target_manifests:
+        if _is_workspace(manifest):
+            roots.add(manifest)
+            continue
+        found = None
+        parent = PurePosixPath(manifest).parent
+        for ancestor in parent.parents:
+            candidate = str(ancestor / "Cargo.toml") if str(ancestor) != "." else "Cargo.toml"
+            if candidate in manifest_set and _is_workspace(candidate):
+                found = candidate
+                break
+        roots.add(found or manifest)
+    return next(iter(roots)) if len(roots) == 1 else None
+
+
 def _resolve_cargo_manifest(
     members: Sequence[str],
     build_backend: str | None,
     declared: Sequence[str],
     pyproject_path: str | None,
     pyproject_content: str | None,
+    read_fn: Callable[[str], str | None],
 ) -> str | None:
     """The Cargo.toml member the build backend builds, or None for non-Rust sdists.
 
     maturin honors `[tool.maturin] manifest-path`, else keeps the manifest
-    next to pyproject.toml. setuptools-rust names its manifest inside
-    setup.py, which cannot be parsed statically: with more than one
-    Cargo.toml that layout is not representable here and detection rejects
-    it — the shallowest manifest is not necessarily the one the backend
-    builds, and guessing by path depth generates and injects locks for the
-    wrong workspace.
+    next to pyproject.toml. setuptools-rust honors declarative
+    `[[tool.setuptools-rust.ext-modules]]` and `[[tool.setuptools-rust.bins]]`
+    manifest paths in pyproject.toml; when omitted, a single manifest or a
+    single Cargo workspace covering all shipped manifests resolves cleanly,
+    while multiple independent workspaces fail explicitly.
 
     Raises:
         ValueError: when a Rust build's manifest cannot be determined.
@@ -485,13 +553,13 @@ def _resolve_cargo_manifest(
         (m for m in members if PurePosixPath(m).name == "Cargo.toml"),
         key=lambda m: (len(PurePosixPath(m).parts), m),
     )
+    base = PurePosixPath(pyproject_path).parent if pyproject_path else PurePosixPath(".")
     if build_backend == "maturin":
-        base = PurePosixPath(pyproject_path).parent if pyproject_path else PurePosixPath(".")
         selected = None
         if pyproject_content:
             rel = _parse_maturin_manifest_path(pyproject_content)
             if rel:
-                selected = str(PurePosixPath(base, rel))
+                selected = posixpath.normpath(str(PurePosixPath(base, rel)))
                 if selected not in members:
                     raise ValueError(
                         f"maturin's [tool.maturin] manifest-path '{rel}' does not exist in the sdist"
@@ -502,14 +570,39 @@ def _resolve_cargo_manifest(
             return selected
         raise ValueError("the maturin sdist has no Cargo.toml next to pyproject.toml; nothing to lock or build")
 
+    if pyproject_content:
+        declared_rels = _parse_setuptools_rust_manifests(pyproject_content)
+        if declared_rels:
+            selected_list: list[str] = []
+            for rel in declared_rels:
+                resolved = posixpath.normpath(str(PurePosixPath(base, rel)))
+                if resolved not in members:
+                    raise ValueError(
+                        f"setuptools-rust's [tool.setuptools-rust] manifest path '{rel}' does not exist in the sdist"
+                    )
+                if resolved not in selected_list:
+                    selected_list.append(resolved)
+            if len(selected_list) == 1:
+                return selected_list[0]
+            root = _shared_workspace_root(selected_list, manifests, read_fn)
+            if root:
+                return root
+            raise ValueError(
+                "setuptools-rust declares manifests across independent Cargo workspaces ({}); "
+                "a single cargo_lock cannot represent this layout".format(", ".join(selected_list))
+            )
+
     if len(manifests) == 1:
         return manifests[0]
     if not manifests:
         raise ValueError("the sdist declares setuptools-rust but ships no Cargo.toml")
+    root = _shared_workspace_root(manifests, manifests, read_fn)
+    if root:
+        return root
     raise ValueError(
-        "the sdist ships {} Cargo.toml files ({}) and the one setuptools-rust builds is named "
-        "in setup.py, which rules_py cannot parse; vendoring or injecting a Cargo.lock for this "
-        "layout is not supported".format(len(manifests), ", ".join(manifests))
+        "the sdist ships {} Cargo.toml files across independent Cargo workspaces ({}) and the one "
+        "setuptools-rust builds is named in setup.py, which rules_py cannot parse; vendoring or "
+        "injecting a Cargo.lock for this layout is not supported".format(len(manifests), ", ".join(manifests))
     )
 
 
@@ -698,15 +791,16 @@ def detect(archive_path: str, context: ConfigureContext) -> DetectionResult:
             declared,
             pyproject_path,
             pyproject_content,
+            read_fn,
         )
         cargo_crates = None
         context_lock = context.get("cargo_lock")
         if context_lock:
-            with open(context_lock, encoding="utf-8") as f:
-                content = f.read()
             try:
+                with open(context_lock, encoding="utf-8") as f:
+                    content = f.read()
                 cargo_crates = _parse_cargo_lock(content)
-            except ValueError as e:
+            except (OSError, ValueError) as e:
                 raise ValueError(
                     f"the Cargo.lock declared via uv.override_package(cargo_lock = ...) ({context_lock}) is unusable: {e}. "
                     "Regenerate it with `bazel run <the sdist_build repository>//:cargo_lock` or drop the override."
@@ -792,6 +886,9 @@ def main() -> None:
 
     try:
         result = detect(archive_path, context)
+    except ValueError as e:
+        print(f"Error inspecting {archive_path}: {e}", file=sys.stderr)
+        sys.exit(2)
     except Exception as e:
         print(f"Error inspecting {archive_path}: {e}", file=sys.stderr)
         sys.exit(1)

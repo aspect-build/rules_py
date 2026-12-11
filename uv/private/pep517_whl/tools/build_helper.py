@@ -1251,15 +1251,81 @@ def _configure_cargo_cross_env(build_env: dict[str, str], tmpdir: str, target_os
     build_env["MATURIN_PEP517_ARGS"] = (interpreter_arg + " " + existing).strip()
 
 
+def _setuptools_rust_manifests(pyproject_data: Mapping[str, object] | None) -> list[str]:
+    """Manifest paths declared under [tool.setuptools-rust] ext-modules/bins."""
+    tool = (pyproject_data or {}).get("tool", {})
+    st_rust = tool.get("setuptools-rust", {}) if isinstance(tool, dict) else {}
+    if not isinstance(st_rust, dict):
+        return []
+    paths: list[str] = []
+    for section in ("ext-modules", "bins"):
+        entries = st_rust.get(section)
+        if not isinstance(entries, list):
+            continue
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            rel = entry.get("path", "Cargo.toml")
+            if isinstance(rel, str) and rel:
+                paths.append(rel)
+    return paths
+
+
+def _manifest_has_workspace(manifest_path: str) -> bool:
+    """Whether a Cargo.toml declares a [workspace] table."""
+    try:
+        with open(manifest_path, "rb") as f:
+            data = tomllib.load(f)
+    except (OSError, tomllib.TOMLDecodeError):
+        return False
+    return isinstance(data.get("workspace"), dict)
+
+
+def _shared_workspace_root(
+    worktree: str,
+    target_manifests: list[str],
+    all_manifests: list[str],
+) -> str | None:
+    """The common [workspace] root manifest if every target manifest belongs to it, else None."""
+    norm_worktree = path.normpath(worktree)
+    manifest_set = {path.normpath(m) for m in all_manifests}
+    workspace_cache: dict[str, bool] = {}
+
+    def _is_workspace(manifest: str) -> bool:
+        if manifest not in workspace_cache:
+            workspace_cache[manifest] = _manifest_has_workspace(manifest)
+        return workspace_cache[manifest]
+
+    roots: set[str] = set()
+    for raw_manifest in target_manifests:
+        manifest = path.normpath(raw_manifest)
+        if _is_workspace(manifest):
+            roots.add(manifest)
+            continue
+        found = None
+        parent = path.dirname(path.dirname(manifest))
+        while True:
+            candidate = path.join(parent, "Cargo.toml")
+            if candidate in manifest_set and _is_workspace(candidate):
+                found = candidate
+                break
+            if parent == norm_worktree or path.dirname(parent) == parent:
+                break
+            parent = path.dirname(parent)
+        roots.add(found or manifest)
+    return next(iter(roots)) if len(roots) == 1 else None
+
+
 def _resolve_cargo_manifest(worktree: str, pyproject_data: Mapping[str, object] | None) -> str:
     """The Cargo.toml the backend builds, mirroring the configure tool's resolution.
 
     maturin honors `[tool.maturin] manifest-path`, else keeps the manifest
     next to pyproject.toml. Injection runs after pre_build_patches, so the
-    manifest may be a file a patch added. setuptools-rust names its manifest
-    in setup.py: with a single manifest that one is it, with several the
-    layout is not representable and the build fails instead of locking the
-    wrong workspace.
+    manifest may be a file a patch added. setuptools-rust honors declarative
+    `[[tool.setuptools-rust.ext-modules]]` and `[[tool.setuptools-rust.bins]]`
+    manifest paths; when omitted, a single manifest or a single Cargo workspace
+    resolves cleanly, while independent workspaces fail explicitly instead of
+    locking the wrong workspace.
     """
     manifests = sorted(glob.glob(path.join(worktree, "**", "Cargo.toml"), recursive=True), key=lambda m: (m.count(os.sep), m))
     if not manifests:
@@ -1282,11 +1348,41 @@ def _resolve_cargo_manifest(worktree: str, pyproject_data: Mapping[str, object] 
             return sibling
         print("Error: the maturin sdist has no Cargo.toml next to pyproject.toml", file=sys.stderr)
         raise SystemExit(1)
+
+    declared_rels = _setuptools_rust_manifests(pyproject_data)
+    if declared_rels:
+        selected: list[str] = []
+        for rel in declared_rels:
+            manifest = path.normpath(path.join(worktree, rel))
+            if not path.exists(manifest):
+                print(
+                    f"Error: [tool.setuptools-rust] manifest path '{rel}' does not exist in the unpacked sdist",
+                    file=sys.stderr,
+                )
+                raise SystemExit(1)
+            if manifest not in selected:
+                selected.append(manifest)
+        if len(selected) == 1:
+            return selected[0]
+        root = _shared_workspace_root(worktree, selected, manifests)
+        if root:
+            return root
+        print(
+            "Error: [tool.setuptools-rust] declares manifests across independent Cargo workspaces; "
+            "injecting a single Cargo.lock for this layout is not supported",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
+
     if len(manifests) == 1:
         return manifests[0]
+    root = _shared_workspace_root(worktree, manifests, manifests)
+    if root:
+        return root
     print(
-        "Error: the sdist ships {} Cargo.toml files and the one setuptools-rust builds is named in "
-        "setup.py, which rules_py cannot parse; injecting a Cargo.lock for this layout is not supported".format(len(manifests)),
+        "Error: the sdist ships {} Cargo.toml files across independent Cargo workspaces and the one "
+        "setuptools-rust builds is named in setup.py, which rules_py cannot parse; injecting a "
+        "Cargo.lock for this layout is not supported".format(len(manifests)),
         file=sys.stderr,
     )
     raise SystemExit(1)
@@ -1322,21 +1418,24 @@ def _forbid_backend_toolchain_downloads(build_env: dict[str, str]) -> None:
     build_env.setdefault("MATURIN_NO_INSTALL_RUST", "1")
 
 
-def _configure_cargo_offline(build_env: dict[str, str], vendor_dir: str) -> None:
+def _configure_cargo_offline(build_env: dict[str, str], vendor_dir: str, has_cargo_lock: bool = False) -> None:
     """Point cargo at the vendored crates and forbid the network.
 
     CARGO_HOME is the sandbox-local one _compiler_env created for the wired
-    toolchain; without a toolchain there is no cargo to configure.
+    toolchain; without a toolchain there is no cargo to configure. When a
+    declared lock has no external registry crates, cargo still runs offline so
+    it consumes the injected lock instead of resolving over the network.
     """
     cargo_home = build_env.get("CARGO_HOME")
-    if not (vendor_dir and cargo_home):
+    if not cargo_home or not (vendor_dir or has_cargo_lock):
         return
-    makedirs(cargo_home, exist_ok=True)
-    with open(path.join(cargo_home, "config.toml"), "a") as f:
-        f.write(
-            '[source.crates-io]\nreplace-with = "vendored-sources"\n\n'
-            '[source.vendored-sources]\ndirectory = {}\n'.format(json.dumps(_absolutize_path(vendor_dir)))
-        )
+    if vendor_dir:
+        makedirs(cargo_home, exist_ok=True)
+        with open(path.join(cargo_home, "config.toml"), "a") as f:
+            f.write(
+                '[source.crates-io]\nreplace-with = "vendored-sources"\n\n'
+                '[source.vendored-sources]\ndirectory = {}\n'.format(json.dumps(_absolutize_path(vendor_dir)))
+            )
     build_env["CARGO_NET_OFFLINE"] = "true"
 
 
@@ -1902,7 +2001,7 @@ def main() -> None:
     )
 
     _forbid_backend_toolchain_downloads(build_env)
-    _configure_cargo_offline(build_env, opts.cargo_vendor_dir)
+    _configure_cargo_offline(build_env, opts.cargo_vendor_dir, has_cargo_lock=bool(opts.cargo_lock))
     _inject_cargo_lock(t, opts.cargo_lock, build_env.get("CARGO"))
 
     if opts.cc_deps_info:
