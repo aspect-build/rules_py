@@ -1,0 +1,29 @@
+[project]
+name = "conflict-groups"
+version = "0.0.0"
+requires-python = ">=3.10"
+dependencies = []
+
+[dependency-groups]
+conflict_grp_a = [
+    "requests-toolbelt==1.0.0",
+    "requests==2.28.2; sys_platform == 'linux'",
+    "requests==2.31.0; sys_platform != 'linux'",
+]
+conflict_grp_b = [
+    "requests-toolbelt==1.0.0",
+    "requests==2.32.3",
+]
+conflict_grp_c = [
+    "requests-toolbelt==1.0.0",
+    "requests==2.30.0",
+]
+
+[tool.uv]
+conflicts = [
+    [
+        { group = "conflict_grp_a" },
+        { group = "conflict_grp_b" },
+        { group = "conflict_grp_c" },
+    ],
+]

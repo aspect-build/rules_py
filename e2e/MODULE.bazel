@@ -559,6 +559,17 @@ uv.project(
 )
 # }}}
 
+# For cases/uv-conflict-groups
+# Regression: conflicting dependency groups routed via uv's synthetic
+# `extra == 'group-...'` markers must select only each group's locked version.
+# {{{
+uv.project(
+    hub_name = "pypi",
+    lock = "//cases/uv-conflict-groups:uv.lock",
+    pyproject = "//cases/uv-conflict-groups:pyproject.toml",
+)
+# }}}
+
 # For cases/unconstrained-dependencies
 # {{{
 uv.project(

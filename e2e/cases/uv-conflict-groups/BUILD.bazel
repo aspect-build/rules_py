@@ -1,0 +1,58 @@
+load("@aspect_rules_py//py/unstable:defs.bzl", "py_venv_test")
+
+py_venv_test(
+    name = "conflict_group_a",
+    srcs = [
+        "__test__.py",
+    ],
+    env = {
+        "EXPECTED_LINUX_REQUESTS": "2.28.2",
+        "EXPECTED_OTHER_REQUESTS": "2.31.0",
+    },
+    main = "__test__.py",
+    python_version = "3.11",
+    venv = "conflict_grp_a",
+    deps = [
+        "@pypi//requests",
+        "@pypi//requests_toolbelt",
+        "@pypi//urllib3",
+    ],
+)
+
+py_venv_test(
+    name = "conflict_group_b",
+    srcs = [
+        "__test__.py",
+    ],
+    env = {
+        "EXPECTED_LINUX_REQUESTS": "2.32.3",
+        "EXPECTED_OTHER_REQUESTS": "2.32.3",
+    },
+    main = "__test__.py",
+    python_version = "3.11",
+    venv = "conflict_grp_b",
+    deps = [
+        "@pypi//requests",
+        "@pypi//requests_toolbelt",
+        "@pypi//urllib3",
+    ],
+)
+
+py_venv_test(
+    name = "conflict_group_c",
+    srcs = [
+        "__test__.py",
+    ],
+    env = {
+        "EXPECTED_LINUX_REQUESTS": "2.30.0",
+        "EXPECTED_OTHER_REQUESTS": "2.30.0",
+    },
+    main = "__test__.py",
+    python_version = "3.11",
+    venv = "conflict_grp_c",
+    deps = [
+        "@pypi//requests",
+        "@pypi//requests_toolbelt",
+        "@pypi//urllib3",
+    ],
+)
