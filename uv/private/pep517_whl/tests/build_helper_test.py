@@ -9,6 +9,7 @@ guard — before it, importing the module ran the build.
 import base64
 import hashlib
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -569,10 +570,10 @@ class WrapperFlagExtractionTest(unittest.TestCase):
 
 
 class GenerateCrossSiteTest(unittest.TestCase):
-    def _site(self, target_os: str, target_cpu: str) -> str:
+    def _site(self, target_os: str, target_cpu: str, macos_deployment_target: str | None = None) -> str:
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        site_dir = build_helper._generate_cross_site(self.tmp.name, target_os, target_cpu)
+        site_dir = build_helper._generate_cross_site(self.tmp.name, target_os, target_cpu, macos_deployment_target)
         with open(path.join(site_dir, "sitecustomize.py")) as f:
             return f.read()
 
@@ -587,6 +588,31 @@ class GenerateCrossSiteTest(unittest.TestCase):
         self.assertIn("'arm64'", content)
         self.assertNotIn("'aarch64'", content)
         self.assertIn("sys.platform = 'darwin'", content)
+
+    def _run_in_site(self, code: str) -> str:
+        env = {k: v for k, v in os.environ.items() if not k.lower().endswith("_proxy")}
+        env["PYTHONPATH"] = path.join(self.tmp.name, ".cross_site")
+        result = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True)
+        self.assertEqual(0, result.returncode, result.stderr)
+        return result.stdout.strip()
+
+    def test_darwin_site_runs_off_macos(self) -> None:
+        # urllib.request imports _scproxy under sys.platform == "darwin" and
+        # consults it for a dotless host; packaging.tags reads the macOS
+        # version and arch from platform.mac_ver(), whose arguments are only
+        # fallbacks for when the version can't be read.
+        for target_cpu, deployment_target, expected in (
+            ("aarch64", None, "11.0 arm64"),
+            ("x86_64", "10.15", "10.15 x86_64"),
+            ("aarch64", "11", "11.0 arm64"),
+        ):
+            with self.subTest(target_cpu=target_cpu, deployment_target=deployment_target):
+                self._site("darwin", target_cpu, deployment_target)
+                out = self._run_in_site(
+                    "import platform, urllib.request; urllib.request.proxy_bypass('localhost'); "
+                    "v = platform.mac_ver('9.9', ('', '', ''), machine='ppc'); print(v[0], v[2])"
+                )
+                self.assertEqual(expected, out)
 
     def test_manylinux_hook_refuses_compatibility(self) -> None:
         self._site("linux", "x86_64")
