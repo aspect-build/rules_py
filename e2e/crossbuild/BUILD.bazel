@@ -13,8 +13,11 @@ write_source_files(
         "snapshots/sdist_build__pycross_pure_python__filelock__3_17_0.BUILD.bazel": "@sdist_build__pycross_pure_python__filelock__3_17_0//:BUILD.bazel",
         "snapshots/sdist_build__pycross_pure_python__pyproject_metadata__0_8_1.BUILD.bazel": "@sdist_build__pycross_pure_python__pyproject_metadata__0_8_1//:BUILD.bazel",
         "snapshots/sdist_build__pycross_pure_python__tomli__2_2_1.BUILD.bazel": "@sdist_build__pycross_pure_python__tomli__2_2_1//:BUILD.bazel",
+        "snapshots/sdist_build__pycross_rust__pydantic_core__2_47_0.BUILD.bazel": "@sdist_build__pycross_rust__pydantic_core__2_47_0//:BUILD.bazel",
+        "snapshots/sdist_build__pycross_rust_rs__pydantic_core__2_47_0.BUILD.bazel": "@sdist_build__pycross_rust_rs__pydantic_core__2_47_0//:BUILD.bazel",
         "snapshots/sdist_build__pycross_setuptools__pyyaml__6_0_1.BUILD.bazel": "@sdist_build__pycross_setuptools__pyyaml__6_0_1//:BUILD.bazel",
         "snapshots/sdist_build__pycross_setuptools__setproctitle__1_3_2.BUILD.bazel": "@sdist_build__pycross_setuptools__setproctitle__1_3_2//:BUILD.bazel",
         "snapshots/sdist_build__pycross_setuptools__zstandard__0_22_0.BUILD.bazel": "@sdist_build__pycross_setuptools__zstandard__0_22_0//:BUILD.bazel",
+        "snapshots/sdist_build__pycross_tiktoken__tiktoken__0_13_0.BUILD.bazel": "@sdist_build__pycross_tiktoken__tiktoken__0_13_0//:BUILD.bazel",
     },
 )
