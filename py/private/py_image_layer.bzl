@@ -1664,7 +1664,9 @@ def py_image_layer(
         group_execution_requirements: Maps a group name to execution requirement strings.
             The group name "packages" applies to the squashed ungrouped-pip tar.
         group_compress_levels: gzip-only shorthand: maps a group name to a compression
-            level (1-9) for rule-created tars. Default 6. Ignored for any group named by
+            level (1-9) for rule-created tars. A listed group is gzip even when the tier's
+            `default_compression` or `--@rules_py//py:layer_compression` picks another
+            codec; unlisted groups take that default. Ignored for any group named by
             `group_compression`, `group_compressors`, or the tier's `compression`.
         group_compression: Maps a group name to `[algorithm]` or `[algorithm, level]` for
             rule-created tars (non-pip deps, first-party groups, the squashed ungrouped-pip
