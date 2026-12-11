@@ -703,6 +703,10 @@ def _compiler_env(
             env.pop(key, None)
         env["DISTUTILS_USE_SDK"] = "1"
         env["MSSdk"] = "1"
+        # rustc otherwise links with an installed Visual Studio's link.exe, which
+        # a hermetic cl.exe build must not depend on. A package's own env wins.
+        for arch in ("X86_64", "AARCH64"):
+            env.setdefault("CARGO_TARGET_{}_PC_WINDOWS_MSVC_LINKER".format(arch), "rust-lld")
         _add_cargo_and_ant(env, tmpdir)
         return env
 
@@ -1092,10 +1096,20 @@ def _configure_cargo_cross_env(build_env: dict[str, str], tmpdir: str, target_os
 
 def _remap_rust_paths(env: dict[str, str], tmpdir: str, execroot: str) -> None:
     """Map the per-action execroot out of the paths rustc embeds."""
+    flag = "--remap-path-prefix=" + execroot + "=."
+    if os.name == "nt":
+        # Windows can't run the script wrapper. A rustflags variable the build
+        # sets has already replaced the package's own rustflags, so extend it.
+        rustflags = env.get("CARGO_ENCODED_RUSTFLAGS")
+        if rustflags is None and "RUSTFLAGS" in env:
+            rustflags = "\x1f".join(env["RUSTFLAGS"].split())
+        if rustflags is not None:
+            env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(f for f in (rustflags, flag) if f)
+        return
     # A wrapper rather than a rustflags variable, which would replace the
-    # package's own rustflags. Windows can't run the script wrapper.
-    if env.get("RUSTC") and os.name != "nt":
-        _wrap_rustc(env, path.join(tmpdir, ".rules_py_rustc_remap"), ["--remap-path-prefix=" + execroot + "=."])
+    # package's own rustflags.
+    if env.get("RUSTC"):
+        _wrap_rustc(env, path.join(tmpdir, ".rules_py_rustc_remap"), [flag])
 
 
 def _sbom_source_url(source_root: str) -> str:
