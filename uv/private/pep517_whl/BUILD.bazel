@@ -60,3 +60,18 @@ bzl_library(
         "@bazel_lib//lib:resource_sets",
     ],
 )
+
+bzl_library(
+    name = "rust_native_whl",
+    srcs = ["rust_native_whl.bzl"],
+    deps = [
+        ":common",
+        ":pep517_native_whl",
+        "//py/private/toolchain:types",
+    ],
+)
+
+bzl_library(
+    name = "cargo_lock",
+    srcs = ["cargo_lock.bzl"],
+)

@@ -14,7 +14,7 @@ import sys
 import tempfile
 import unittest
 import zipfile
-from os import makedirs, path
+from os import chmod, makedirs, path
 from unittest import mock
 
 from uv.private.pep517_whl.tools import build_helper
@@ -219,6 +219,15 @@ class OverrideToolTest(unittest.TestCase):
         env = {"LDSHARED": "gcc -shared -pthread"}
         build_helper._override_tool(env, "LDSHARED", "/wrap/cc")
         self.assertEqual(env["LDSHARED"], "/wrap/cc -shared -pthread")
+
+
+class NeedsCargoCrossEnvTest(unittest.TestCase):
+    def test_cargo_wired_by_the_rule_is_the_signal(self) -> None:
+        self.assertTrue(build_helper._needs_cargo_cross_env({"CARGO": "/tc/bin/cargo", "RUSTC": "/tc/bin/rustc"}))
+
+    def test_no_rust_toolchain_no_cargo_env(self) -> None:
+        self.assertFalse(build_helper._needs_cargo_cross_env({}))
+        self.assertFalse(build_helper._needs_cargo_cross_env({"CARGO": ""}), "an empty CARGO is not a toolchain")
 
 
 class MakeCompilerWrapperTest(unittest.TestCase):
@@ -428,11 +437,15 @@ class TargetFlagsTest(unittest.TestCase):
 
 
 
-def _run_wrapper(wrapper: str, args: list[str]) -> list[str]:
+def _run_wrapper(wrapper: str, args: list[str], env: dict[str, str] | None = None) -> list[str]:
     import subprocess
 
     result = subprocess.run(
-        [wrapper] + args, capture_output=True, text=True, check=True
+        [wrapper] + args,
+        capture_output=True,
+        text=True,
+        check=True,
+        env={**os.environ, **env} if env else None,
     )
     return result.stdout.split()
 
@@ -711,7 +724,7 @@ class CmakeToolchainFileTest(unittest.TestCase):
         # that is the host's ranlib against the target's archives. The wrapper
         # must route `ar s` (ranlib's POSIX spelling) through our AR.
         content, tmp = self._toolchain("linux", "x86_64")
-        ranlib = path.join(tmp, "cmake_ranlib")
+        ranlib = path.join(tmp, ".rules_py_compilers", "ranlib")
         self.assertIn('set(CMAKE_RANLIB "{}")'.format(ranlib), content)
         with open(ranlib) as f:
             wrapper = f.read()
@@ -793,6 +806,362 @@ class ConfigureCargoCrossEnvTest(unittest.TestCase):
         merged = path.join(tmp, ".rust_sysroot", "lib", "rustlib")
         self.assertTrue(path.islink(path.join(merged, "aarch64-apple-darwin")))
         self.assertTrue(path.islink(path.join(merged, "aarch64-unknown-linux-gnu")))
+
+
+    def test_target_sysroot_from_toolchain_wins_over_rustc_location(self) -> None:
+        # rules_rs-style layout: rustc in one repository, rust-std in another,
+        # both assembled into the toolchain's generated sysroot.
+        tmp = tempfile.mkdtemp()
+        target_rustc = path.join(tmp, "rustc_repo", "bin", "rustc")
+        makedirs(path.dirname(target_rustc))
+        open(target_rustc, "w").close()
+        generated = path.join(tmp, "generated_sysroot")
+        makedirs(path.join(generated, "lib", "rustlib", "aarch64-unknown-linux-gnu"))
+        host_sysroot = path.join(tmp, "host_sysroot")
+        makedirs(path.join(host_sysroot, "lib", "rustlib", "x86_64-unknown-linux-gnu"))
+
+        env = self._env()
+        env["RUSTC"] = target_rustc
+        env["RULES_PY_RUST_SYSROOT"] = generated
+        env["RULES_PY_RUST_HOST_SYSROOT"] = host_sysroot
+        build_helper._configure_cargo_cross_env(env, tmp, "linux", "aarch64", "glibc")
+
+        merged = path.join(tmp, ".rust_sysroot", "lib", "rustlib")
+        self.assertTrue(path.islink(path.join(merged, "aarch64-unknown-linux-gnu")))
+        self.assertTrue(path.islink(path.join(merged, "x86_64-unknown-linux-gnu")))
+
+
+class InjectCargoLockTest(unittest.TestCase):
+    def _tree(self, manifest_rel: str, pyproject: str | None = None) -> tuple[str, str, str]:
+        tmp = tempfile.mkdtemp()
+        manifest = path.join(tmp, "worktree", manifest_rel)
+        makedirs(path.dirname(manifest), exist_ok=True)
+        open(manifest, "w").close()
+        if pyproject is not None:
+            with open(path.join(tmp, "worktree", "pyproject.toml"), "w") as f:
+                f.write(pyproject)
+        # A stub cargo answering `locate-project --workspace` with the crate's
+        # own manifest: the test pins where cargo says the workspace root is.
+        cargo = path.join(tmp, "cargo")
+        with open(cargo, "w") as f:
+            f.write(
+                "#!/bin/sh\n"
+                'while [ "$#" -gt 0 ]; do case "$1" in --manifest-path) manifest="$2";; esac; shift; done\n'
+                'echo "$manifest"\n'
+            )
+        chmod(cargo, 0o755)
+        lock = path.join(tmp, "user.Cargo.lock")
+        with open(lock, "w") as f:
+            f.write("version = 4\n")
+        return path.join(tmp, "worktree"), lock, cargo
+
+    def test_lock_lands_next_to_the_root_manifest(self) -> None:
+        worktree, lock, cargo = self._tree("Cargo.toml")
+        dest = build_helper._inject_cargo_lock(worktree, lock, cargo)
+        self.assertEqual(path.join(worktree, "Cargo.lock"), dest)
+        assert dest is not None
+        with open(dest) as f:
+            self.assertEqual("version = 4\n", f.read())
+
+    def test_nested_manifest_is_found_at_any_depth(self) -> None:
+        # bcrypt keeps its crate under src/_bcrypt/.
+        worktree, lock, cargo = self._tree(path.join("src", "_bcrypt", "Cargo.toml"))
+        self.assertEqual(path.join(worktree, "src", "_bcrypt", "Cargo.lock"), build_helper._inject_cargo_lock(worktree, lock, cargo))
+
+    def test_maturin_manifest_path_is_honored(self) -> None:
+        worktree, lock, cargo = self._tree(
+            path.join("src", "_bcrypt", "Cargo.toml"),
+            pyproject="[build-system]\nbuild-backend = 'maturin'\n\n[tool.maturin]\nmanifest-path = 'src/_bcrypt/Cargo.toml'\n",
+        )
+        deeper = path.join(worktree, "vendor", "dep", "Cargo.toml")
+        makedirs(path.dirname(deeper))
+        open(deeper, "w").close()
+        self.assertEqual(path.join(worktree, "src", "_bcrypt", "Cargo.lock"), build_helper._inject_cargo_lock(worktree, lock, cargo))
+
+    def test_no_manifest_is_a_rejected_inconsistency(self) -> None:
+        # A declared lock over a manifest-less tree cannot be placed; that is
+        # an inconsistent override, not a silent no-op.
+        worktree = tempfile.mkdtemp()
+        with self.assertRaises(SystemExit):
+            build_helper._inject_cargo_lock(worktree, "/nonexistent/Cargo.lock", "/bin/true")
+        self.assertIsNone(build_helper._inject_cargo_lock(worktree, "", None))
+
+    def test_setuptools_rust_declarative_ext_module_path_is_honored(self) -> None:
+        worktree, lock, cargo = self._tree(
+            path.join("rust", "Cargo.toml"),
+            pyproject=(
+                "[build-system]\n"
+                'requires = ["setuptools", "setuptools-rust"]\n'
+                'build-backend = "setuptools.build_meta"\n\n'
+                "[[tool.setuptools-rust.ext-modules]]\n"
+                'target = "pkg._native"\n'
+                'path = "rust/Cargo.toml"\n'
+            ),
+        )
+        other = path.join(worktree, "extra", "Cargo.toml")
+        makedirs(path.dirname(other))
+        with open(other, "w") as f:
+            f.write('[package]\nname = "other"\nversion = "0.1.0"\n')
+        self.assertEqual(
+            path.join(worktree, "rust", "Cargo.lock"),
+            build_helper._inject_cargo_lock(worktree, lock, cargo),
+        )
+
+    def test_setuptools_rust_single_workspace_multiple_manifests_resolves_root(self) -> None:
+        worktree, lock, cargo = self._tree(
+            "Cargo.toml",
+            pyproject=(
+                "[build-system]\n"
+                'requires = ["setuptools", "setuptools-rust"]\n'
+                'build-backend = "setuptools.build_meta"\n'
+            ),
+        )
+        with open(path.join(worktree, "Cargo.toml"), "w") as f:
+            f.write('[workspace]\nmembers = ["crates/ext"]\n')
+        member = path.join(worktree, "crates", "ext", "Cargo.toml")
+        makedirs(path.dirname(member))
+        with open(member, "w") as f:
+            f.write('[package]\nname = "ext"\nversion = "0.1.0"\n')
+        self.assertEqual(
+            path.join(worktree, "Cargo.lock"),
+            build_helper._inject_cargo_lock(worktree, lock, cargo),
+        )
+
+    def test_setuptools_rust_independent_workspaces_are_rejected(self) -> None:
+        worktree, lock, cargo = self._tree(
+            path.join("a", "Cargo.toml"),
+            pyproject=(
+                "[build-system]\n"
+                'requires = ["setuptools", "setuptools-rust"]\n'
+                'build-backend = "setuptools.build_meta"\n'
+            ),
+        )
+        other = path.join(worktree, "b", "Cargo.toml")
+        makedirs(path.dirname(other))
+        with open(other, "w") as f:
+            f.write('[package]\nname = "b"\nversion = "0.1.0"\n')
+        with self.assertRaises(SystemExit):
+            build_helper._inject_cargo_lock(worktree, lock, cargo)
+
+    def test_explicit_workspace_root_places_lock_and_verifies_post_patch_workspace(self) -> None:
+        worktree, lock, cargo = self._tree(path.join("src", "_bcrypt", "Cargo.toml"))
+        dest = build_helper._inject_cargo_lock(worktree, lock, cargo, workspace_root="src/_bcrypt")
+        self.assertEqual(path.join(worktree, "src", "_bcrypt", "Cargo.lock"), dest)
+        assert dest is not None
+        with open(dest) as f:
+            self.assertEqual("version = 4\n", f.read())
+
+        root_tree, root_lock, root_cargo = self._tree("Cargo.toml")
+        root_dest = build_helper._inject_cargo_lock(root_tree, root_lock, root_cargo, workspace_root=".")
+        self.assertEqual(path.join(root_tree, "Cargo.lock"), root_dest)
+
+        with self.assertRaises(SystemExit):
+            build_helper._inject_cargo_lock(worktree, lock, cargo, workspace_root="missing")
+
+        other = path.join(worktree, "Cargo.toml")
+        with open(other, "w") as f:
+            f.write('[package]\nname = "root"\nversion = "0.1.0"\n')
+        mismatch_cargo = path.join(path.dirname(worktree), "cargo_mismatch")
+        with open(mismatch_cargo, "w") as f:
+            f.write(f"#!/bin/sh\necho '{other}'\n")
+        chmod(mismatch_cargo, 0o755)
+        with self.assertRaises(SystemExit):
+            build_helper._inject_cargo_lock(worktree, lock, mismatch_cargo, workspace_root="src/_bcrypt")
+
+
+class ForbidBackendToolchainDownloadsTest(unittest.TestCase):
+    def test_maturin_may_not_download_rust(self) -> None:
+        env: dict[str, str] = {}
+        build_helper._forbid_backend_toolchain_downloads(env)
+        self.assertEqual("1", env["MATURIN_NO_INSTALL_RUST"])
+
+    def test_explicit_package_env_wins(self) -> None:
+        env = {"MATURIN_NO_INSTALL_RUST": "0"}
+        build_helper._forbid_backend_toolchain_downloads(env)
+        self.assertEqual("0", env["MATURIN_NO_INSTALL_RUST"])
+
+
+class CargoOfflineTest(unittest.TestCase):
+    def test_vendor_dir_replaces_crates_io_and_forbids_network(self) -> None:
+        tmp = tempfile.mkdtemp()
+        env = {"CARGO": "/tc/bin/cargo", "CARGO_HOME": path.join(tmp, ".cargo_home")}
+        build_helper._configure_cargo_offline(env, "/exec/external/repo/vendor")
+        with open(path.join(tmp, ".cargo_home", "config.toml")) as f:
+            config = f.read()
+        self.assertIn('[source.crates-io]\nreplace-with = "vendored-sources"', config)
+        self.assertIn('[source.vendored-sources]\ndirectory = "/exec/external/repo/vendor"', config)
+        self.assertEqual("true", env["CARGO_NET_OFFLINE"])
+
+    def test_no_cargo_home_means_no_cargo(self) -> None:
+        env = {"RUSTC": "/usr/bin/rustc"}
+        build_helper._configure_cargo_offline(env, "/vendor")
+        self.assertNotIn("CARGO_NET_OFFLINE", env)
+
+    def test_no_vendor_dir_leaves_cargo_online(self) -> None:
+        tmp = tempfile.mkdtemp()
+        env = {"CARGO": "/tc/bin/cargo", "CARGO_HOME": tmp}
+        build_helper._configure_cargo_offline(env, "")
+        self.assertNotIn("CARGO_NET_OFFLINE", env)
+        self.assertFalse(path.exists(path.join(tmp, "config.toml")))
+
+    def test_declared_workspace_only_lock_still_forbids_network(self) -> None:
+        tmp = tempfile.mkdtemp()
+        env = {"CARGO": "/tc/bin/cargo", "CARGO_HOME": tmp}
+        build_helper._configure_cargo_offline(env, "", has_cargo_lock=True)
+        self.assertEqual("true", env["CARGO_NET_OFFLINE"])
+        self.assertFalse(path.exists(path.join(tmp, "config.toml")))
+
+
+class RustcWrapperTest(unittest.TestCase):
+    """Runs the unified rustc wrapper around an argv-echoing fake rustc."""
+
+    def _fake_rustc(self, tmp: str) -> str:
+        rustc = path.join(tmp, "tc", "bin", "rustc")
+        makedirs(path.dirname(rustc))
+        with open(rustc, "w") as f:
+            f.write('#!/bin/sh\nprintf \'%s\\n\' "$@"\n')
+        os.chmod(rustc, 0o755)
+        return rustc
+
+    def test_target_crates_get_remap_sysroot_and_one_codegen_unit(self) -> None:
+        tmp = tempfile.mkdtemp()
+        env = {"RUSTC": self._fake_rustc(tmp)}
+        build_helper._wrap_rustc(
+            env,
+            path.join(tmp, ".rules_py_rustc"),
+            ["--remap-path-prefix=/exec=.", "--sysroot", "/tc/sysroot"],
+            target_args=["-C", "codegen-units=1"],
+            target_triple="aarch64-unknown-linux-gnu",
+        )
+        argv = _run_wrapper(env["RUSTC"], ["--crate-name", "ext", "--target", "aarch64-unknown-linux-gnu"])
+        self.assertEqual(
+            [
+                "--remap-path-prefix=/exec=.",
+                "--sysroot",
+                "/tc/sysroot",
+                "-C",
+                "codegen-units=1",
+                "--crate-name",
+                "ext",
+                "--target",
+                "aarch64-unknown-linux-gnu",
+            ],
+            argv,
+        )
+
+    def test_exec_platform_crates_keep_cargo_codegen(self) -> None:
+        tmp = tempfile.mkdtemp()
+        env = {"RUSTC": self._fake_rustc(tmp)}
+        build_helper._wrap_rustc(
+            env,
+            path.join(tmp, ".rules_py_rustc"),
+            ["--sysroot", "/tc/sysroot"],
+            target_args=["-C", "codegen-units=1"],
+            target_triple="aarch64-unknown-linux-gnu",
+        )
+        argv = _run_wrapper(env["RUSTC"], ["--crate-name", "build_script_build"])
+        self.assertNotIn("codegen-units=1", argv, "build scripts and proc-macros never reach the wheel")
+
+    def test_native_build_treats_every_crate_as_target(self) -> None:
+        tmp = tempfile.mkdtemp()
+        env = {"RUSTC": self._fake_rustc(tmp)}
+        build_helper._wrap_rustc(
+            env,
+            path.join(tmp, ".rules_py_rustc"),
+            ["--sysroot", "/tc/sysroot"],
+            target_args=["-C", "codegen-units=1"],
+            target_triple=None,
+        )
+        argv = _run_wrapper(env["RUSTC"], ["--crate-name", "ext"])
+        self.assertIn("codegen-units=1", argv)
+
+    def test_cargo_metadata_is_preserved_verbatim(self) -> None:
+        tmp = tempfile.mkdtemp()
+        env = {"RUSTC": self._fake_rustc(tmp)}
+        build_helper._wrap_rustc(
+            env,
+            path.join(tmp, ".rules_py_rustc"),
+            ["--remap-path-prefix=/exec=.", "--sysroot", "/tc/sysroot"],
+            target_args=["-C", "codegen-units=1"],
+            target_triple="aarch64-unknown-linux-gnu",
+        )
+        argv = _run_wrapper(
+            env["RUSTC"],
+            ["--crate-name", "ext", "-C", "metadata=deadbeef", "-Cmetadata=cafe", "--target", "aarch64-unknown-linux-gnu"],
+        )
+        self.assertIn("metadata=deadbeef", argv)
+        self.assertIn("-Cmetadata=cafe", argv)
+
+    def test_native_env_writes_single_wrapper_with_remap_and_sysroot(self) -> None:
+        tmp = tempfile.mkdtemp()
+        real_rustc = self._fake_rustc(tmp)
+        env = {"CARGO": "/tc/bin/cargo", "RUSTC": real_rustc, "RULES_PY_RUST_SYSROOT": "/tc/sysroot"}
+        wrapped = build_helper._configure_cargo_native_env(env, tmp, execroot="/sandbox/execroot")
+        self.assertTrue(wrapped)
+        with open(env["RUSTC"]) as f:
+            content = f.read()
+        self.assertIn(real_rustc, content)
+        argv = _run_wrapper(env["RUSTC"], ["--crate-name", "ext"])
+        self.assertEqual(
+            ["--remap-path-prefix=/sandbox/execroot=.", "--sysroot", "/tc/sysroot", "-C", "codegen-units=1", "--crate-name", "ext"],
+            argv,
+        )
+
+
+
+class CcRsEnvTest(unittest.TestCase):
+    def test_cc_rs_finds_the_wired_toolchain_under_both_spellings(self) -> None:
+        tmp = tempfile.mkdtemp()
+        env = {"CC": "/w/cc", "CXX": "/w/c++", "AR": "/w/ar"}
+        build_helper._cc_rs_env(env, tmp, "aarch64-unknown-linux-gnu")
+        for spelling in ("aarch64-unknown-linux-gnu", "aarch64_unknown_linux_gnu"):
+            self.assertEqual("/w/cc", env["CC_" + spelling])
+            self.assertEqual("/w/c++", env["CXX_" + spelling])
+            self.assertEqual("/w/ar", env["AR_" + spelling])
+            ranlib = env["RANLIB_" + spelling]
+            self.assertTrue(os.access(ranlib, os.X_OK))
+            with open(ranlib) as f:
+                self.assertIn('exec "/w/ar" s "$@"', f.read())
+
+    def test_no_ar_no_archiver_vars(self) -> None:
+        env = {"CC": "/w/cc", "CXX": "/w/c++"}
+        build_helper._cc_rs_env(env, tempfile.mkdtemp(), "x86_64-unknown-linux-gnu")
+        self.assertNotIn("AR_x86_64-unknown-linux-gnu", env)
+        self.assertNotIn("RANLIB_x86_64_unknown_linux_gnu", env)
+        self.assertEqual("/w/cc", env["CC_x86_64_unknown_linux_gnu"])
+
+    def test_cross_env_exports_cc_rs_vars(self) -> None:
+        tmp = tempfile.mkdtemp()
+        env = {"CARGO": "/tc/bin/cargo", "RUSTC": "/tc/bin/rustc", "CC": "/w/cc", "CXX": "/w/c++", "AR": "/w/ar"}
+        build_helper._configure_cargo_cross_env(env, tmp, "linux", "x86_64", "musl")
+        self.assertEqual("/w/cc", env["CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER"])
+        self.assertEqual("/w/cc", env["CC_x86_64-unknown-linux-musl"])
+        self.assertEqual("/w/c++", env["CXX_x86_64_unknown_linux_musl"])
+
+
+class CargoNativeEnvTest(unittest.TestCase):
+    def test_rustc_gets_the_toolchain_sysroot(self) -> None:
+        tmp = tempfile.mkdtemp()
+        env = {"CARGO": "/tc/bin/cargo", "RUSTC": "/tc/bin/rustc", "RULES_PY_RUST_SYSROOT": "/tc/sysroot", "RULES_PY_RUST_HOST_SYSROOT": "/exec/sysroot"}
+        build_helper._configure_cargo_native_env(env, tmp)
+        with open(env["RUSTC"]) as f:
+            content = f.read()
+        self.assertIn("'--sysroot', '/tc/sysroot'", content)
+        self.assertIn("/tc/bin/rustc", content)
+        self.assertTrue(os.access(env["RUSTC"], os.X_OK))
+
+    def test_host_sysroot_is_the_fallback(self) -> None:
+        tmp = tempfile.mkdtemp()
+        env = {"CARGO": "/tc/bin/cargo", "RUSTC": "/tc/bin/rustc", "RULES_PY_RUST_HOST_SYSROOT": "/exec/sysroot"}
+        build_helper._configure_cargo_native_env(env, tmp)
+        with open(env["RUSTC"]) as f:
+            self.assertIn("/exec/sysroot", f.read())
+
+    def test_no_rust_toolchain_leaves_rustc_alone(self) -> None:
+        tmp = tempfile.mkdtemp()
+        env = {"RUSTC": "/usr/bin/rustc"}
+        build_helper._configure_cargo_native_env(env, tmp)
+        self.assertEqual("/usr/bin/rustc", env["RUSTC"])
 
 
 class BuildBackendTest(unittest.TestCase):
