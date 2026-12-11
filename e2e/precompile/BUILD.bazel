@@ -1,0 +1,256 @@
+load("@bazel_lib//lib:transitions.bzl", "platform_transition_filegroup")
+load("@container_structure_test//:defs.bzl", "container_structure_test")
+load("@rules_oci//oci:defs.bzl", "oci_image")
+load("@rules_py//py:defs.bzl", "py_binary", "py_image_layer", "py_library", "py_pex_binary", "py_pytest_test", "py_test", "py_unittest_test")
+load("@rules_python//python:py_library.bzl", rules_python_library = "py_library")
+load(":defs.bzl", "indexed_imports_test", "precompile_value", "sourceless_failure_test")
+
+py_library(
+    name = "greet",
+    srcs = ["greet.py"],
+)
+
+py_library(
+    name = "report",
+    srcs = ["report.py"],
+)
+
+rules_python_library(
+    name = "legacy",
+    srcs = ["legacy.py"],
+)
+
+py_binary(
+    name = "app",
+    srcs = ["app.py"],
+    deps = [
+        ":greet",
+        ":legacy",
+        ":report",
+    ],
+)
+
+# Each explicit mode, whatever the flag: a test only ships sourceless when its
+# own attribute asks for it.
+[
+    py_test(
+        name = "loaders_{}_test".format(mode),
+        srcs = ["loaders_test.py"],
+        env = {"EXPECT": mode},
+        main = "loaders_test.py",
+        precompile = mode,
+        deps = [
+            ":greet",
+            ":legacy",
+            ":report",
+        ],
+    )
+    for mode in [
+        "off",
+        "pycache",
+        "sourceless",
+    ]
+]
+
+py_library(
+    name = "idxpkg",
+    srcs = [
+        "indexed/src/idxpkg/__init__.py",
+        "indexed/src/idxpkg/mod.py",
+    ],
+    imports = ["indexed/src"],
+)
+
+[
+    py_test(
+        name = "indexed_{}_bin".format(mode),
+        srcs = ["indexed/indexed_bytecode_test.py"],
+        env = {
+            "MODE": mode,
+            "PYTHONDONTWRITEBYTECODE": "1",
+        },
+        main = "indexed/indexed_bytecode_test.py",
+        precompile = mode,
+        tags = ["manual"],
+        deps = [":idxpkg"],
+    )
+    for mode in [
+        "pycache",
+        "sourceless",
+    ]
+]
+
+[
+    indexed_imports_test(
+        name = "indexed_{}_test".format(mode),
+        binary = ":indexed_{}_bin".format(mode),
+    )
+    for mode in [
+        "pycache",
+        "sourceless",
+    ]
+]
+
+# Under the sourceless flag, tests ship pycache: discovery by file name and
+# pytest collection need the sources.
+py_test(
+    name = "discover_test",
+    srcs = [
+        "discover/discover_main.py",
+        "discover/test_greet.py",
+    ],
+    main = "discover/discover_main.py",
+    deps = [":greet"],
+)
+
+py_pytest_test(
+    name = "pytest_test",
+    srcs = ["pytest_test.py"],
+    deps = [
+        ":greet",
+        "@pypi//pytest",
+    ],
+)
+
+# Sourceless under `bazel test`; test.sh runs it under `bazel coverage`, which
+# falls back to pycache. A unittest runner, because the test main starts the
+# coverage session.
+py_unittest_test(
+    name = "sourceless_cov_test",
+    srcs = ["cov_test.py"],
+    precompile = "sourceless",
+    deps = [
+        ":greet",
+        "@pypi//coverage",
+    ],
+)
+
+precompile_value(name = "mode")
+
+py_image_layer(
+    name = "app_layers",
+    binary = ":app",
+)
+
+py_test(
+    name = "layers_test",
+    srcs = ["layers_test.py"],
+    args = [
+        "$(rootpath :mode)",
+        "$(rootpaths :app_layers)",
+    ],
+    data = [
+        ":app_layers",
+        ":mode",
+    ],
+    main = "layers_test.py",
+)
+
+py_pex_binary(
+    name = "app_pex",
+    binary = ":app",
+    python_interpreter_constraints = [],
+)
+
+py_binary(
+    name = "sourceless_app",
+    srcs = ["app.py"],
+    main = "app.py",
+    precompile = "sourceless",
+    tags = ["manual"],
+    deps = [
+        ":greet",
+        ":legacy",
+        ":report",
+    ],
+)
+
+py_pex_binary(
+    name = "sourceless_app_pex",
+    binary = ":sourceless_app",
+    python_interpreter_constraints = [],
+    tags = ["manual"],
+)
+
+sourceless_failure_test(
+    name = "sourceless_pex_test",
+    expected_error = "a pex packages sources and compiles them on its own interpreter",
+    target_under_test = ":sourceless_app_pex",
+)
+
+# test.sh builds these under checked-hash: rules_py reuses the bytecode each
+# rules_python library precompiled, which must then be checked-hash too.
+rules_python_library(
+    name = "precompiled",
+    srcs = ["precompiled.py"],
+    precompile = "enabled",
+    precompile_invalidation_mode = "unchecked_hash",
+)
+
+rules_python_library(
+    name = "checked",
+    srcs = ["checked.py"],
+    precompile = "enabled",
+    precompile_invalidation_mode = "checked_hash",
+)
+
+py_binary(
+    name = "unchecked_bin",
+    srcs = ["unchecked_main.py"],
+    main = "unchecked_main.py",
+    deps = [":precompiled"],
+)
+
+py_binary(
+    name = "checked_bin",
+    srcs = ["checked_main.py"],
+    main = "checked_main.py",
+    deps = [":checked"],
+)
+
+# The image runs the app for real: the loaders it reports follow the flag.
+platform(
+    name = "linux",
+    constraint_values = [
+        "@platforms//os:linux",
+        "@platforms//cpu:x86_64",
+    ],
+    flags = ["--@rules_py//uv/private/constraints/platform:platform_libc=glibc"],
+)
+
+oci_image(
+    name = "image",
+    base = "@ubuntu",
+    entrypoint = ["/app"],
+    tars = [":app_layers"],
+)
+
+platform_transition_filegroup(
+    name = "linux_image",
+    srcs = [":image"],
+    target_platform = ":linux",
+)
+
+[
+    config_setting(
+        name = mode,
+        flag_values = {"@rules_py//py:precompile": mode},
+    )
+    for mode in [
+        "off",
+        "pycache",
+        "sourceless",
+    ]
+]
+
+container_structure_test(
+    name = "image_test",
+    configs = select({
+        ":off": ["image_off.yaml"],
+        ":pycache": ["image_pycache.yaml"],
+        ":sourceless": ["image_sourceless.yaml"],
+    }),
+    image = ":linux_image",
+    platform = "linux/amd64",
+    tags = ["requires-docker"],
+)
