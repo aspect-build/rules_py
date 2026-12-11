@@ -57,6 +57,7 @@ def _run_sdist_build(configure_command, exec_result = None, archive_exists = Tru
     """Run sdist_build's implementation with a fake repository_ctx."""
     deleted = []
     executed = []
+    events = []
     files = {}
     metadata = []
 
@@ -71,7 +72,11 @@ def _run_sdist_build(configure_command, exec_result = None, archive_exists = Tru
 
     def _execute(cmd, timeout = 30):
         executed.append((cmd, timeout))
+        events.append("execute")
         return exec_result
+
+    def _watch(target):
+        events.append("watch " + target.basename)
 
     def _file(name, content = ""):
         files[name] = content
@@ -107,7 +112,7 @@ def _run_sdist_build(configure_command, exec_result = None, archive_exists = Tru
         ),
         read = lambda _label: "{}",
         path = _path,
-        watch = lambda _label: None,
+        watch = _watch,
         execute = _execute,
         file = _file,
         delete = _delete,
@@ -118,6 +123,7 @@ def _run_sdist_build(configure_command, exec_result = None, archive_exists = Tru
     return struct(
         result = result,
         deleted = deleted,
+        events = events,
         executed = executed,
         files = files,
         metadata = metadata,
@@ -137,6 +143,12 @@ def _repo_metadata_reproducible_test_impl(ctx):
         exec_result = struct(return_code = 0, stdout = '{"is_native": false, "reproducible": true}', stderr = ""),
     )
     asserts.equals(env, True, opt_in.result.reproducible, "explicit reproducible=true should be reproducible")
+    asserts.equals(
+        env,
+        ["watch pkg-1.0.tar.gz", "execute"],
+        opt_in.events,
+        "the archive must be watched before the configure tool reads it, so its bytes key the repo",
+    )
     asserts.equals(env, 1, len(opt_in.deleted), "scratch _configure_context.json should be deleted")
 
     # Tool explicitly reports `"reproducible": false`.
