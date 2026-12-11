@@ -50,7 +50,7 @@ string_flag(
 
 # Interpreter feature exclusions. Pass one or more --exclude_feature flags to
 # strip optional components from interpreter filegroups. Supported values:
-#   headers, docs, tkinter, idle, ensurepip, config, pydoc, lib2to3, turtle
+#   headers, docs, tkinter, idle, ensurepip, config, pydoc, lib2to3, turtle, ndbm
 #
 # Example .bazelrc:
 #   build:lean --@rules_py//py/private/interpreter:exclude_feature=headers
@@ -62,6 +62,7 @@ string_flag(
 #   build:lean --@rules_py//py/private/interpreter:exclude_feature=pydoc
 #   build:lean --@rules_py//py/private/interpreter:exclude_feature=lib2to3
 #   build:lean --@rules_py//py/private/interpreter:exclude_feature=turtle
+#   build:lean --@rules_py//py/private/interpreter:exclude_feature=ndbm
 exclude_feature_flag(
     name = "exclude_feature",
     build_setting_default = "",
