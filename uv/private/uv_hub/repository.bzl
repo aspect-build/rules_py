@@ -28,12 +28,20 @@ def _hub_impl(repository_ctx):
     # We do this first because everything else hangs off of these config_settings.
     content = [
         """\
+load("@rules_py//uv/private/constraints/dep_group:unknown.bzl", "unknown_dep_group")
+
 alias(
     name = "dep_group",
     actual = "@rules_py//uv/private/constraints/dep_group:dep_group",
     visibility = ["//visibility:public"],
 )
-""",
+
+unknown_dep_group(
+    name = "_unknown_group",
+    groups = {groups},
+    visibility = ["//visibility:public"],
+)
+""".format(groups = repr(sorted(repository_ctx.attr.configurations))),
     ]
 
     # Lay down the dep_group config settings
@@ -180,7 +188,7 @@ def compatible_with(venvs, extra_constraints = []):
         Label("//dep_group:" + it): extra_constraints
         for it in venvs
     }} | {{
-        "//conditions:default": ["@platforms//:incompatible"],
+        "//conditions:default": [Label("//dep_group:_unknown_group")],
     }}
 
 def incompatible_with(venvs, extra_constraints = []):

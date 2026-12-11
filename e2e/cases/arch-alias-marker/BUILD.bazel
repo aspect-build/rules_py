@@ -3,8 +3,10 @@
 # that uses only Python-style arch spellings (arm64/amd64). On every
 # mainstream Bazel host, platform_machine emits aarch64 or x86_64, so the
 # marker only matches once decide_marker normalizes the aliases.
+load("@pypi_arch_alias_marker//:defs.bzl", "compatible_with")
 load("@rules_py//py:defs.bzl", "py_test")
 load(":inactive_marker_test.bzl", "inactive_marker_package_test", "inactive_marker_wheel_test")
+load(":unknown_dep_group_test.bzl", "unknown_dep_group_test")
 
 platform(
     name = "inactive_linux_x86_64",
@@ -39,4 +41,16 @@ inactive_marker_package_test(
 inactive_marker_wheel_test(
     name = "inactive_marker_wheel_test",
     target_under_test = "@pypi_arch_alias_marker//colorama:whl",
+)
+
+filegroup(
+    name = "group_scoped",
+    target_compatible_with = select(compatible_with(["arch_alias_marker"])),
+)
+
+# A dep_group the hub does not define must fail analysis instead of marking
+# the target incompatible and silently skipping it.
+unknown_dep_group_test(
+    name = "unknown_dep_group_test",
+    target_under_test = ":group_scoped",
 )
