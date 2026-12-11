@@ -91,7 +91,7 @@ def _toolchain_impl(ctx):
 container_toolchain = rule(
     implementation = _toolchain_impl,
     attrs = {"tools": attr.label_keyed_string_dict(allow_files = True, cfg = "exec", mandatory = True)},
-    doc = "Map executable labels to tool roles for //py/container:toolchain_type.",
+    doc = "Map executable labels to tool roles for //py/private/experimental:wheel_processor_toolchain_type.",
 )
 
 def container_cc_toolchain(name, tools, target_compatible_with = [], exec_compatible_with = [], target_settings = [], **cc_config_options):

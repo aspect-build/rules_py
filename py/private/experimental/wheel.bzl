@@ -2,7 +2,7 @@
 
 load("@rules_python//python:packaging.bzl", "PyWheelInfo")
 
-_TOOLCHAIN = "//py/container:toolchain_type"
+_TOOLCHAIN = "//py/private/experimental:wheel_processor_toolchain_type"
 
 def _platform_impl(_settings, attr):
     return {"//command_line_option:platforms": str(attr.platform)}
@@ -18,7 +18,7 @@ def _impl(ctx):
     toolchain = ctx.toolchains[_TOOLCHAIN]
     for role in [ctx.attr.python_tool, ctx.attr.processor_tool]:
         if role not in toolchain.tools:
-            fail("Container toolchain is missing tool role: " + role)
+            fail("Wheel processor toolchain is missing tool role: " + role)
     basename = wheel.wheel.basename.rsplit("-", 1)[0] + "-" + ctx.attr.platform_tag + ".whl"
     output = ctx.actions.declare_file(ctx.label.name + "/" + basename)
     name_file = ctx.actions.declare_file(ctx.label.name + ".name")
@@ -51,7 +51,7 @@ def _impl(ctx):
 
 py_wheel_process = rule(
     implementation = _impl,
-    doc = """Build a wheel for platform and process it with execution-image tools.
+    doc = """Build a wheel for platform and process it with execution-toolchain tools.
 
 processor_args substitutes {wheel} with a staged canonical input wheel path
 and {output_dir} with an empty directory. The processor must place exactly one
@@ -59,9 +59,11 @@ wheel there, preserve its distribution/version/build/Python/ABI identity, and
 emit the requested platform tags in its filename and WHEEL metadata. This
 assertion is not an ABI compatibility check; choose a processor that performs
 required validation. platform_tag may contain dot-separated tags in any order.
+The toolchain supplies tools (role names mapped to executable Files), files
+(a depset of tool inputs), and runfiles (a list of FilesToRunProvider values).
 Both the adapter's Python interpreter and the processor are declared tools
-resolved from //py/container:toolchain_type. Set exec_compatible_with to the
-constraint selecting the intended image. Use py_wheel_dist to export the
+resolved from //py/private/experimental:wheel_processor_toolchain_type.
+Set exec_compatible_with to the constraint selecting the intended image. Use py_wheel_dist to export the
 canonical output filename recorded in PyWheelInfo.
 """,
     attrs = {

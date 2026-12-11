@@ -30,6 +30,6 @@ grep -F 'too-recent versioned symbols' "$scratch/rejection.log"
 probe=$(bazel --output_base="$scratch/bazel" cquery @quote_tools//:probe --output=starlark --starlark:expr='target.files.to_list()[0].path')
 docker run --rm --pull=never --network=none \
     -v "$(readlink -f "$scratch/bazel/$probe"):/probe:ro" "$image_2_28" /probe 'trailing argument'
-python3 -m unittest discover -s ../../py/private/container -p 'test_*.py'
+python3 -m unittest discover -s ../../../py/private/experimental -p 'test_*.py'
 bazel --output_base="$scratch/bazel" shutdown
 echo "Execution and rejection logs: $scratch"

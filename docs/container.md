@@ -1,6 +1,6 @@
 # Execution-image tools and wheel processing
 
-Load the generic API from `@rules_py//py:container.bzl`. Image selection,
+Load the generic API from `@rules_py//py:experimental.bzl`. Image selection,
 compiler configuration, and wheel compatibility policy are independent. Any
 execution image can be used if it provides the declared tools and `/bin/sh`
 for the generated shims. Image inspection and downloads are not performed by
@@ -8,10 +8,16 @@ these rules.
 
 ## Tool declarations
 
+The image-specific helpers are example code in
+`docs/examples/manylinux/container_tools.bzl`, rather than public rules.
+Copy them into your project and adapt the paths and compiler configuration.
+Load the upstream wheel rules and `WHEEL_PROCESSOR_TOOLCHAIN_TYPE` from
+`@rules_py//py:experimental.bzl`.
+
 `container_tools` is a repository rule. In `MODULE.bazel`:
 
 ```starlark
-container_tools = use_repo_rule("@rules_py//py:container.bzl", "container_tools")
+container_tools = use_repo_rule("//:container_tools.bzl", "container_tools")
 container_tools(
     name = "image_tools",
     tools = {
@@ -47,11 +53,11 @@ configuration attributes explicitly, including CPU, compiler, ABI, system
 include directories, language standard, and runtime linkage. All C++ shims
 must come from the same `container_tools` repository. No architecture,
 compiler installation, or static-runtime policy is built into this macro.
-See [the complete example](../e2e/manylinux/toolchains/profiles.bzl).
+See [the complete example](examples/manylinux/toolchains/profiles.bzl).
 
 For other actions, `container_toolchain(name, tools = {label: role})` produces
 `ToolchainInfo` with executable files by role. Register it using
-`@rules_py//py/container:toolchain_type` and the desired execution
+`WHEEL_PROCESSOR_TOOLCHAIN_TYPE` from the experimental API and the desired execution
 constraints. Source shims and executable rules with data/runfiles are both
 supported; those files and runfiles trees are declared action inputs.
 

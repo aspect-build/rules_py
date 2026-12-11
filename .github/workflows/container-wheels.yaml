@@ -1,4 +1,4 @@
-name: Container wheel tests
+name: Experimental wheel processing tests
 
 on:
   push:
@@ -16,7 +16,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  container-wheels:
+  wheel-process:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -24,10 +24,8 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: aspect-build/setup-aspect@ebca96eb49ef58c00d4226de8bd3a0813507dd87 # v2026.38.3
-      - name: Fetch pinned execution images
-        run: |
-          docker pull quay.io/pypa/manylinux_2_28_x86_64@sha256:39df0042d5cc900b085aa25a0659368b42a0006c54c474299b785b44c1b4ff82
-          docker pull quay.io/pypa/manylinux2014_x86_64@sha256:f6077fab327d7823d7cee287b93ef63efe3af0e234add7503121247c1475ebec
-      - name: Build and validate container wheels
-        working-directory: e2e/manylinux
+      - name: Test experimental wheel processing
+        run: bazel test //py/private/experimental:process_wheel_test
+      - name: Process a wheel with a toy toolchain
+        working-directory: e2e/wheel-process
         run: bash test.sh

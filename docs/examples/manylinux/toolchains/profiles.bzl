@@ -1,6 +1,7 @@
 """Example image profiles; GCC layout and runtime policy belong to the caller."""
 
-load("@rules_py//py:container.bzl", "container_cc_toolchain", "container_toolchain")
+load("@rules_py//py:experimental.bzl", "WHEEL_PROCESSOR_TOOLCHAIN_TYPE")
+load("//:container_tools.bzl", "container_cc_toolchain", "container_toolchain")
 
 def profile_toolchains(name, compiler_root):
     constraints = ["@platforms//os:linux", "@platforms//cpu:x86_64", "//:env_" + name]
@@ -32,7 +33,7 @@ def profile_toolchains(name, compiler_root):
     )
     native.toolchain(
         name = "processor_" + name,
-        toolchain_type = "@rules_py//py/container:toolchain_type",
+        toolchain_type = WHEEL_PROCESSOR_TOOLCHAIN_TYPE,
         toolchain = ":processor_" + name + "_impl",
         exec_compatible_with = constraints,
     )
