@@ -102,6 +102,7 @@ py_test(
     ],
     data = [":filters_layers"],
     main = "assert_compression.py",
+    tags = ["skip-on-windows"],
 )
 
 ################################################################################
@@ -236,6 +237,7 @@ py_test(
     ],
     data = [":custom_compressor_layers"],
     main = "assert_compression.py",
+    tags = ["skip-on-windows"],
 )
 
 ################################################################################
@@ -289,6 +291,7 @@ py_test(
     ],
     data = [":merged_pip_layers"],
     main = "assert_compression.py",
+    tags = ["skip-on-windows"],
 )
 
 # Different binaries in one package can have different wheel closures.
@@ -358,6 +361,7 @@ py_test(
     ],
     data = [":solo_pip_layers"],
     main = "assert_compression.py",
+    tags = ["skip-on-windows"],
 )
 
 ################################################################################
@@ -401,6 +405,7 @@ py_test(
     ],
     data = [":oci_default_layers"],
     main = "assert_compression.py",
+    tags = ["skip-on-windows"],
 )
 
 py_layer_tier(

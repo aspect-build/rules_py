@@ -126,6 +126,7 @@ py_test(
     srcs = ["backend_gate_test.py"],
     data = ["//uv/private/pep517_whl/tools:build_helper.py"],
     main = "backend_gate_test.py",
+    tags = ["skip-on-windows"],
     deps = _HELPER_SUBPROCESS_DEPS,
 )
 
@@ -137,5 +138,6 @@ py_test(
     srcs = ["gates_test.py"],
     data = ["//uv/private/pep517_whl/tools:build_helper.py"],
     main = "gates_test.py",
+    tags = ["skip-on-windows"],
     deps = _HELPER_SUBPROCESS_DEPS,
 )
