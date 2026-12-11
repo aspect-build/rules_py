@@ -46,8 +46,8 @@ register_toolchains("@rules_py_tools//:all")
 register_toolchains("@llvm//toolchain:all")
 
 # Cross rust toolchain for the maturin case: the extra triples give cargo a
-# target std for each linux CPU; the exec platform's std comes from the
-# ambient toolchain (see rules_py's rust_layer.bzl).
+# target std for each linux CPU; the exec platform's std resolves inside the
+# wheel action's execution group (see rules_py's rust_native_whl.bzl).
 rust = use_extension("@rules_rust//rust:extensions.bzl", "rust")
 rust.toolchain(
     edition = "2021",

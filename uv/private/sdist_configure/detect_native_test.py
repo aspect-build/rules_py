@@ -1177,6 +1177,74 @@ def test_cli_exits_2_on_malformed_cargo_lock() -> None:
     assert "shipped in the sdist" in proc.stderr, proc.stderr
 
 
+def test_workspace_member_uses_workspace_root_lock_over_stale_member_lock() -> None:
+    root_lock = (
+        '[[package]]\nname = "right-crate"\nversion = "1.0.0"\n'
+        'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+        'checksum = "aaaa"\n'
+    )
+    stale_member_lock = (
+        '[[package]]\nname = "stale-member-crate"\nversion = "0.1.0"\n'
+        'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+        'checksum = "bbbb"\n'
+    )
+    archive = _make_tar_gz({
+        "pkg-1.0/": None,
+        "pkg-1.0/pyproject.toml": (
+            "[build-system]\nrequires = []\nbuild-backend = 'maturin'\n\n"
+            "[tool.maturin]\nmanifest-path = 'crates/ext/Cargo.toml'\n"
+        ),
+        "pkg-1.0/Cargo.toml": '[workspace]\nmembers = ["crates/ext"]\n',
+        "pkg-1.0/Cargo.lock": root_lock,
+        "pkg-1.0/crates/ext/Cargo.toml": '[package]\nname = "ext"\nversion = "0.1.0"\n',
+        "pkg-1.0/crates/ext/Cargo.lock": stale_member_lock,
+        "pkg-1.0/crates/ext/src/lib.rs": "",
+    })
+    result = detect(archive, {})
+    assert result.get("cargo_manifest") == "pkg-1.0/crates/ext/Cargo.toml", result
+    assert result.get("cargo_workspace_root") == "pkg-1.0", result
+    assert result.get("cargo_workspace_root_rel") == ".", result
+    assert [c["name"] for c in result.get("cargo_crates", [])] == ["right-crate"], result
+
+
+def test_workspace_member_without_root_lock_ignores_stale_member_lock() -> None:
+    stale_member_lock = (
+        '[[package]]\nname = "stale-member-crate"\nversion = "0.1.0"\n'
+        'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+        'checksum = "bbbb"\n'
+    )
+    archive = _make_tar_gz({
+        "pkg-1.0/": None,
+        "pkg-1.0/pyproject.toml": (
+            "[build-system]\nrequires = []\nbuild-backend = 'maturin'\n\n"
+            "[tool.maturin]\nmanifest-path = 'crates/ext/Cargo.toml'\n"
+        ),
+        "pkg-1.0/Cargo.toml": '[workspace]\nmembers = ["crates/ext"]\n',
+        "pkg-1.0/crates/ext/Cargo.toml": '[package]\nname = "ext"\nversion = "0.1.0"\n',
+        "pkg-1.0/crates/ext/Cargo.lock": stale_member_lock,
+        "pkg-1.0/crates/ext/src/lib.rs": "",
+    })
+    result = detect(archive, {})
+    assert result.get("cargo_workspace_root") == "pkg-1.0", result
+    assert "cargo_crates" not in result, result
+
+
+def test_nested_standalone_crate_reports_nested_workspace_root_rel() -> None:
+    archive = _make_tar_gz({
+        "bcrypt-4.0/": None,
+        "bcrypt-4.0/pyproject.toml": (
+            "[build-system]\nrequires = ['setuptools', 'setuptools-rust']\n"
+            "build-backend = 'setuptools.build_meta'\n"
+        ),
+        "bcrypt-4.0/src/_bcrypt/Cargo.toml": '[package]\nname = "bcrypt"\nversion = "0.1.0"\n',
+        "bcrypt-4.0/src/_bcrypt/src/lib.rs": "",
+    })
+    result = detect(archive, {})
+    assert result.get("cargo_manifest") == "bcrypt-4.0/src/_bcrypt/Cargo.toml", result
+    assert result.get("cargo_workspace_root") == "bcrypt-4.0/src/_bcrypt", result
+    assert result.get("cargo_workspace_root_rel") == "src/_bcrypt", result
+
+
 if __name__ == "__main__":
     failures = []
     test_fns = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]

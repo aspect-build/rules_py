@@ -54,7 +54,7 @@ if [ ! -f "$manifest" ]; then
 fi
 
 "$cargo" generate-lockfile --manifest-path "$manifest"
-lock_dir="$(dirname "$("$cargo" locate-project --workspace --message-format plain --manifest-path "$manifest")")"
+{lock_dir_cmd}
 mkdir -p "$(dirname "$out")"
 cp "$lock_dir/Cargo.lock" "$out"
 
@@ -112,6 +112,9 @@ def _cargo_lock_generator_impl(ctx):
         '(cd "$top" && patch --no-backup-if-mismatch -p{} -i "$runfiles/{}")\n'.format(ctx.attr.pre_build_patch_strip, _runfiles_path(ctx, patch))
         for patch in ctx.files.pre_build_patches
     ])
+    lock_dir_cmd = (
+        'lock_dir="$work/{}"'.format(ctx.attr.workspace_root) if ctx.attr.workspace_root else 'lock_dir="$(dirname "$("$cargo" locate-project --workspace --message-format plain --manifest-path "$manifest")")"'
+    )
     script = ctx.actions.declare_file(ctx.label.name + ".sh")
     ctx.actions.write(
         output = script,
@@ -121,6 +124,7 @@ def _cargo_lock_generator_impl(ctx):
             cargo = _runfiles_path(ctx, cargo),
             rustc = _runfiles_path(ctx, rustc),
             manifest = ctx.attr.manifest,
+            lock_dir_cmd = lock_dir_cmd,
             patch_cmds = patch_cmds,
             default_output = ctx.attr.output or stem + ".Cargo.lock",
             package = package,
@@ -165,6 +169,10 @@ the workspace root.""",
         "manifest": attr.string(
             mandatory = True,
             doc = "The sdist member path of the Cargo.toml the backend builds, as resolved by the configure tool.",
+        ),
+        "workspace_root": attr.string(
+            default = "",
+            doc = "The sdist member directory of the Cargo workspace root resolved by the configure tool.",
         ),
         "pre_build_patches": attr.label_list(
             allow_files = True,

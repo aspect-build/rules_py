@@ -13,7 +13,6 @@ load("//uv/private/pep517_whl:cargo_lock.bzl", "cargo_lock_generator")
 load("//uv/private/pep517_whl:frontend.bzl", "pep517_frontend")
 load("//uv/private/pep517_whl:pep517_native_whl.bzl", "pep517_native_whl")
 load("//uv/private/pep517_whl:pep517_whl.bzl", "pep517_whl")
-load("//uv/private/pep517_whl:rust_layer.bzl", "rust_host_sysroot")
 load(":env_cc_toolchain.bzl", "env_cc_toolchain_config")
 load(
     ":exec_platform_steering_test.bzl",
@@ -59,8 +58,16 @@ load(
     "pep517_native_whl_vendored_crates_test",
     "pep517_whl_console_scripts_test",
     "python_host_platform_test",
-    "rust_host_sysroot_test",
     "target_python_artifacts_test",
+)
+load(
+    ":rust_exec_group_test.bzl",
+    "fake_current_rust_toolchain",
+    "fake_rust_toolchain_provider",
+    "pep517_rust_native_whl_fixture",
+    "rust_exec_group_conflict_env_test",
+    "rust_exec_group_conflict_toolchain_test",
+    "rust_exec_group_selection_test",
 )
 
 package(
@@ -414,16 +421,6 @@ pep517_native_whl_derived_env_test(
 
 fake_rust_toolchain(name = "__fake_rust_toolchain")
 
-rust_host_sysroot(
-    name = "__rust_host_sysroot",
-    actual = ":__fake_rust_toolchain",
-)
-
-rust_host_sysroot_test(
-    name = "rust_host_sysroot_test",
-    target_under_test = ":__rust_host_sysroot",
-)
-
 cargo_lock_generator(
     name = "__cargo_lock",
     manifest = "pkg-1.0/Cargo.toml",
@@ -460,7 +457,6 @@ pep517_native_whl(
     tool = ":__stub_tool",
     toolchains = [
         ":__fake_rust_toolchain",
-        ":__rust_host_sysroot",
     ],
     version = "0.0.1",
 )
@@ -475,9 +471,138 @@ pep517_native_whl_derived_env_test(
         "CARGO",
         "RUSTC",
         "RULES_PY_RUST_SYSROOT",
-        "RULES_PY_RUST_HOST_SYSROOT",
     ],
     target_under_test = ":__derived_rust_env_fixture",
+)
+
+constraint_setting(name = "rust_exec_role")
+
+constraint_value(
+    name = "rust_exec_default",
+    constraint_setting = ":rust_exec_role",
+)
+
+constraint_value(
+    name = "rust_exec_wheel",
+    constraint_setting = ":rust_exec_role",
+)
+
+platform(
+    name = "rust_default_exec_platform",
+    constraint_values = [
+        "@platforms//os:linux",
+        "@platforms//cpu:x86_64",
+        ":rust_exec_default",
+    ],
+)
+
+platform(
+    name = "rust_wheel_exec_platform",
+    constraint_values = [
+        "@platforms//os:linux",
+        "@platforms//cpu:x86_64",
+        ":rust_exec_wheel",
+    ],
+)
+
+toolchain_type(name = "fake_rust_toolchain_type")
+
+fake_rust_toolchain_provider(
+    name = "__rust_tc_default_host_impl",
+    testonly = False,
+    cargo_path = "/default_exec/cargo",
+    rustc_path = "/default_exec/rustc",
+    sysroot_path = "/default_exec/host_sysroot",
+)
+
+toolchain(
+    name = "rust_tc_default_host",
+    exec_compatible_with = [":rust_exec_default"],
+    target_compatible_with = [":rust_exec_default"],
+    toolchain = ":__rust_tc_default_host_impl",
+    toolchain_type = ":fake_rust_toolchain_type",
+)
+
+fake_rust_toolchain_provider(
+    name = "__rust_tc_wheel_host_impl",
+    testonly = False,
+    cargo_path = "/wheel_exec/cargo",
+    rustc_path = "/wheel_exec/rustc",
+    sysroot_path = "/wheel_exec/host_sysroot",
+)
+
+toolchain(
+    name = "rust_tc_wheel_host",
+    exec_compatible_with = [":rust_exec_wheel"],
+    target_compatible_with = [":rust_exec_wheel"],
+    toolchain = ":__rust_tc_wheel_host_impl",
+    toolchain_type = ":fake_rust_toolchain_type",
+)
+
+fake_rust_toolchain_provider(
+    name = "__rust_tc_wheel_to_target_impl",
+    testonly = False,
+    cargo_path = "/wheel_exec/cargo",
+    rustc_path = "/wheel_exec/rustc",
+    sysroot_path = "/wheel_exec/target_sysroot",
+)
+
+toolchain(
+    name = "rust_tc_wheel_to_target",
+    exec_compatible_with = [":rust_exec_wheel"],
+    target_compatible_with = [
+        "@platforms//os:linux",
+        "@platforms//cpu:aarch64",
+    ],
+    toolchain = ":__rust_tc_wheel_to_target_impl",
+    toolchain_type = ":fake_rust_toolchain_type",
+)
+
+fake_current_rust_toolchain(
+    name = "fake_current_rust_toolchain",
+    tags = ["manual"],
+)
+
+pep517_rust_native_whl_fixture(
+    name = "__rust_exec_group_fixture",
+    src = ":__stub_sdist",
+    env = {"RUSTFLAGS": "-C opt-level=2"},
+    tags = ["manual"],
+    tool = ":__stub_tool",
+    version = "0.0.1",
+)
+
+rust_exec_group_selection_test(
+    name = "rust_exec_group_selection_test",
+    target_under_test = ":__rust_exec_group_fixture",
+)
+
+pep517_rust_native_whl_fixture(
+    name = "__rust_exec_group_conflict_toolchain_fixture",
+    src = ":__stub_sdist",
+    tags = ["manual"],
+    tool = ":__stub_tool",
+    toolchains = [":__fake_rust_toolchain"],
+    version = "0.0.1",
+)
+
+rust_exec_group_conflict_toolchain_test(
+    name = "rust_exec_group_conflict_toolchain_test",
+    target_under_test = ":__rust_exec_group_conflict_toolchain_fixture",
+)
+
+pep517_rust_native_whl_fixture(
+    name = "__rust_exec_group_conflict_env_fixture",
+    src = ":__stub_sdist",
+    env = {"RULES_PY_RUST_SYSROOT": "/conflicting/sysroot"},
+    tags = ["manual"],
+    tool = ":__stub_tool",
+    version = "0.0.1",
+)
+
+rust_exec_group_conflict_env_test(
+    name = "rust_exec_group_conflict_env_test",
+    target_under_test = ":__rust_exec_group_conflict_env_fixture",
 )
 
 filegroup(

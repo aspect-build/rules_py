@@ -1002,136 +1002,40 @@ _RUST_TARGET_OS = {
     ("darwin", "libsystem"): "apple-darwin",
 }
 
-# The rustc cargo runs. Sandbox and execroot paths differ per host and per
-# action, so they are remapped away. A single codegen unit keeps LLVM's
-# module ids, which leak into symbol names, stable across hosts; it is
-# applied to target crates only (build scripts and proc-macros never reach
-# the wheel), or to everything in a native build where cargo passes no
-# --target. Cargo's `-C metadata=` hash, which every mangled symbol carries
-# and rustc uses as the crate's stable id, mixes in `rustc -vV` (host triple
-# included) and the paths of host-compiled build scripts; target crates get
-# one derived from host-independent identity instead: the toolchain's
-# release string, the package cargo names in the environment it hands rustc,
-# the crate name, its types, its cfgs, the target and the codegen options
-# that define its profile. Two versions of one package hash apart, and so do
-# the two compilations of one crate a native build makes when the
-# `build-override` profile differs from the normal one (cargo shares them
-# only when the profiles agree). Options carrying paths (`linker`,
-# `link-arg`) are left out: those are per sandbox. `-C extra-filename` stays
-# cargo's so its own artifact names never collide.
-_SIMPLE_RUSTC_WRAPPER = """#!/usr/bin/env python3
-import os
-import sys
-
-os.execv({rustc!r}, [{rustc!r}] + {args!r} + sys.argv[1:])
-"""
-
+# Single rustc wrapper shared by path remapping (#1732) and Cargo sysroot /
+# deterministic codegen setup. Cargo's `-C metadata=` hash is preserved
+# untouched so Cargo's crate-source and dependency-graph collision protection
+# remains intact; wheel reproducibility is therefore same-host (cross-host
+# symbol hash differences from `rustc -vV` are an upstream Cargo limitation).
 _RUSTC_WRAPPER = """#!/usr/bin/env python3
-import hashlib
 import os
 import sys
-
-PROFILE_OPTIONS = {profile_options!r}
-
-manifest_hash = ""
-manifest_dir = os.environ.get("CARGO_MANIFEST_DIR")
-if manifest_dir:
-    try:
-        with open(os.path.join(manifest_dir, "Cargo.toml"), "rb") as f:
-            manifest_hash = hashlib.sha256(f.read()).hexdigest()[:16]
-    except OSError:
-        pass
 
 args = sys.argv[1:]
-final = [{rustc!r}, "--sysroot", {sysroot!r}]
+extra = list({args!r})
 target = {target_triple!r}
-if target is None or target in args:
-    final += ["-C", "codegen-units=1"]
-    identity = [
-        {toolchain!r},
-        os.environ.get("CARGO_PKG_NAME", ""),
-        os.environ.get("CARGO_PKG_VERSION", ""),
-        target or "",
-        manifest_hash,
-    ]
-    crate_types = []
-    cfgs = []
-    codegen = []
-    for i, arg in enumerate(args):
-        if arg == "--crate-name" and i + 1 < len(args):
-            identity.append(args[i + 1])
-        elif arg == "--crate-type" and i + 1 < len(args):
-            crate_types.append(args[i + 1])
-        elif arg == "--cfg" and i + 1 < len(args):
-            cfgs.append(args[i + 1])
-        else:
-            option = None
-            if arg in ("-C", "--codegen") and i + 1 < len(args):
-                option = args[i + 1]
-            elif arg.startswith("-C") and "=" in arg:
-                option = arg[2:]
-            if option is not None and option.split("=", 1)[0] in PROFILE_OPTIONS:
-                codegen.append(option)
-    identity += sorted(crate_types) + sorted(cfgs) + sorted(codegen)
-    metadata = "metadata=" + hashlib.sha256("\\0".join(identity).encode()).hexdigest()[:16]
-    for i, arg in enumerate(args):
-        if arg.startswith("metadata=") and i > 0 and args[i - 1] in ("-C", "--codegen"):
-            args[i] = metadata
-        elif arg.startswith("-Cmetadata="):
-            args[i] = "-C" + metadata
-os.execv(final[0], final + args)
+target_args = {target_args!r}
+if target_args and (target is None or target in args):
+    extra.extend(target_args)
+os.execv({rustc!r}, [{rustc!r}] + extra + args)
 """
 
-# Codegen options cargo derives from the profile: the identity of a
-# compilation of one crate beyond its name, version, cfgs and target.
-_RUSTC_PROFILE_OPTIONS = (
-    "opt-level",
-    "debuginfo",
-    "debug-assertions",
-    "overflow-checks",
-    "panic",
-    "lto",
-    "embed-bitcode",
-    "strip",
-    "target-cpu",
-    "target-feature",
-    "relocation-model",
-    "symbol-mangling-version",
-)
 
-def _wrap_rustc(env: dict[str, str], wrapper_dir: str, args: list[str]) -> None:
-    """Point RUSTC at a wrapper that passes args before the caller's."""
+def _wrap_rustc(
+    env: dict[str, str],
+    wrapper_dir: str,
+    args: list[str],
+    target_args: list[str] | None = None,
+    target_triple: str | None = None,
+) -> None:
+    """Point RUSTC at a single wrapper that prepends args (and optional target-only args)."""
     env["RUSTC"] = _write_generated_file(
         path.join(wrapper_dir, "rustc"),
-        _SIMPLE_RUSTC_WRAPPER.format(rustc=env["RUSTC"], args=args),
-        executable=True,
-    )
-
-
-def _rustc_identity(rustc: str) -> str:
-    """The toolchain's release string (`rustc 1.90.0 (hash date)`): the same on every host.
-
-    Falls back to the binary's name, loudly: symbol hashes then no longer
-    track toolchain upgrades, which is harmless within a build but worth
-    knowing about.
-    """
-    try:
-        return check_output([rustc, "--version"], text=True, stderr=STDOUT).strip()
-    except (OSError, CalledProcessError) as exc:
-        print("Warning: {} --version failed ({}); symbol hashes will not track the toolchain release.".format(rustc, exc), file=sys.stderr)
-        return path.basename(rustc)
-
-
-def _write_rustc_wrapper(tmpdir: str, rustc: str, sysroot: str, target_triple: str | None) -> str:
-    """The rustc cargo runs: explicit sysroot, reproducible codegen and symbol hashes (see _RUSTC_WRAPPER)."""
-    return _write_generated_file(
-        path.join(tmpdir, ".rules_py_rustc", "rustc"),
         _RUSTC_WRAPPER.format(
-            rustc=rustc,
-            sysroot=sysroot,
+            rustc=env["RUSTC"],
+            args=list(args),
+            target_args=list(target_args or []),
             target_triple=target_triple,
-            toolchain=_rustc_identity(rustc),
-            profile_options=_RUSTC_PROFILE_OPTIONS,
         ),
         executable=True,
     )
@@ -1218,12 +1122,19 @@ def _needs_cargo_cross_env(build_env: dict[str, str]) -> bool:
     return bool(build_env.get("CARGO"))
 
 
-def _configure_cargo_cross_env(build_env: dict[str, str], tmpdir: str, target_os: str, target_cpu: str, target_libc: str) -> None:
+def _configure_cargo_cross_env(
+    build_env: dict[str, str],
+    tmpdir: str,
+    target_os: str,
+    target_cpu: str,
+    target_libc: str,
+    execroot: str = "",
+) -> bool:
     """Cross env vars for maturin (Cargo-driven PyO3 builds).
 
     Cargo has no cross auto-detection: it needs an explicit target triple,
     and without CARGO_TARGET_<TRIPLE>_LINKER it links with the host driver
-    and fails.
+    and fails. Returns True when RUSTC was wrapped with execroot remapping.
     """
     os_suffix = _RUST_TARGET_OS.get((target_os, target_libc))
     if not os_suffix:
@@ -1239,10 +1150,20 @@ def _configure_cargo_cross_env(build_env: dict[str, str], tmpdir: str, target_os
     # version. Unused (harmless) for non-PyO3 crates.
     build_env["PYO3_CROSS_PYTHON_VERSION"] = "{}.{}".format(sys.version_info.major, sys.version_info.minor)
 
+    wrapped_with_remap = False
     host_sysroot = build_env.get("RULES_PY_RUST_HOST_SYSROOT")
-    if host_sysroot:
+    if host_sysroot and os.name != "nt":
         merged_sysroot = _merge_rust_sysroot(tmpdir, build_env["RUSTC"], host_sysroot, build_env.get("RULES_PY_RUST_SYSROOT"))
-        build_env["RUSTC"] = _write_rustc_wrapper(tmpdir, build_env["RUSTC"], merged_sysroot, triple)
+        always_args = ["--remap-path-prefix=" + execroot + "=."] if execroot else []
+        always_args.extend(["--sysroot", merged_sysroot])
+        _wrap_rustc(
+            build_env,
+            path.join(tmpdir, ".rules_py_rustc"),
+            always_args,
+            target_args=["-C", "codegen-units=1"],
+            target_triple=triple,
+        )
+        wrapped_with_remap = bool(execroot)
 
     # In cross mode maturin name-parses its -i interpreter argument for a
     # "pythonX.Y"-shaped basename instead of executing it; our venv's
@@ -1253,6 +1174,7 @@ def _configure_cargo_cross_env(build_env: dict[str, str], tmpdir: str, target_os
     interpreter_arg = "--interpreter python{}.{}".format(sys.version_info.major, sys.version_info.minor)
     existing = build_env.get("MATURIN_PEP517_ARGS", "")
     build_env["MATURIN_PEP517_ARGS"] = (interpreter_arg + " " + existing).strip()
+    return wrapped_with_remap
 
 
 def _setuptools_rust_manifests(pyproject_data: Mapping[str, object] | None) -> list[str]:
@@ -1392,13 +1314,31 @@ def _resolve_cargo_manifest(worktree: str, pyproject_data: Mapping[str, object] 
     raise SystemExit(1)
 
 
-def _inject_cargo_lock(worktree: str, lock_path: str, cargo: str | None) -> str | None:
+def _inject_cargo_lock(
+    worktree: str,
+    lock_path: str,
+    cargo: str | None,
+    workspace_root: str = "",
+) -> str | None:
     """Copy a user-supplied Cargo.lock to the workspace root cargo will build.
 
+    When `workspace_root` is supplied by sdist_build (derived once by the
+    configure tool), injects directly there without re-deriving the layout.
     Returns the destination, or None when no lock was declared.
     """
     if not lock_path:
         return None
+    if workspace_root:
+        dest_dir = path.normpath(path.join(worktree, workspace_root))
+        if not path.exists(path.join(dest_dir, "Cargo.toml")):
+            print(
+                f"Error: resolved Cargo workspace root '{workspace_root}' has no Cargo.toml in the unpacked sdist",
+                file=sys.stderr,
+            )
+            raise SystemExit(1)
+        dest = path.join(dest_dir, "Cargo.lock")
+        shutil.copyfile(lock_path, dest)
+        return dest
     if not cargo:
         print("Error: a Cargo.lock was declared but the build has no cargo; the Rust toolchain is not wired", file=sys.stderr)
         raise SystemExit(1)
@@ -1443,19 +1383,29 @@ def _configure_cargo_offline(build_env: dict[str, str], vendor_dir: str, has_car
     build_env["CARGO_NET_OFFLINE"] = "true"
 
 
-def _configure_cargo_native_env(build_env: dict[str, str], tmpdir: str) -> None:
+def _configure_cargo_native_env(build_env: dict[str, str], tmpdir: str, execroot: str = "") -> bool:
     """Point rustc at the toolchain's sysroot for a native build.
 
     Bare rustc infers its sysroot from its own location, which only works
     when rust-std was unpacked next to it. rules_rust's toolchain always
     publishes the sysroot it assembled (RUST_SYSROOT), so pass that
     explicitly; the exec-configured layer's sysroot is the same toolchain in
-    native mode and serves as the fallback.
+    native mode and serves as the fallback. Returns True when RUSTC was
+    wrapped with execroot remapping.
     """
     sysroot = build_env.get("RULES_PY_RUST_SYSROOT") or build_env.get("RULES_PY_RUST_HOST_SYSROOT")
     if not (build_env.get("CARGO") and sysroot) or os.name == "nt":
-        return
-    build_env["RUSTC"] = _write_rustc_wrapper(tmpdir, build_env["RUSTC"], sysroot, None)
+        return False
+    always_args = ["--remap-path-prefix=" + execroot + "=."] if execroot else []
+    always_args.extend(["--sysroot", sysroot])
+    _wrap_rustc(
+        build_env,
+        path.join(tmpdir, ".rules_py_rustc"),
+        always_args,
+        target_args=["-C", "codegen-units=1"],
+        target_triple=None,
+    )
+    return bool(execroot)
 
 
 def _remap_rust_paths(env: dict[str, str], tmpdir: str, execroot: str) -> None:
@@ -1940,7 +1890,8 @@ PARSER.add_argument("srcarchive")
 PARSER.add_argument("output", help="Path the single built wheel is written to")
 PARSER.add_argument("--monitor-memory", action="store_true")
 PARSER.add_argument("--cargo-vendor-dir", default="", help="Cargo vendor directory; cargo runs offline against it")
-PARSER.add_argument("--cargo-lock", default="", help="Cargo.lock to place next to the source tree's Cargo.toml")
+PARSER.add_argument("--cargo-lock", default="", help="Cargo.lock to place at the source tree's Cargo workspace root")
+PARSER.add_argument("--cargo-workspace-root", default="", help="Worktree-relative Cargo workspace root directory resolved by the configure tool")
 PARSER.add_argument(
     "--config-setting",
     action="append",
@@ -2018,7 +1969,7 @@ def main() -> None:
 
     _forbid_backend_toolchain_downloads(build_env)
     _configure_cargo_offline(build_env, opts.cargo_vendor_dir, has_cargo_lock=bool(opts.cargo_lock))
-    _inject_cargo_lock(t, opts.cargo_lock, build_env.get("CARGO"))
+    _inject_cargo_lock(t, opts.cargo_lock, build_env.get("CARGO"), workspace_root=opts.cargo_workspace_root)
 
     if opts.cc_deps_info:
         _apply_cc_deps(
@@ -2030,6 +1981,7 @@ def main() -> None:
             msvc=opts.msvc,
         )
 
+    rustc_wrapped = False
     if _legacy_metadata_conflicts_with_pyproject(t):
         print(
             "Warning: falling back to setup.py because pyproject.toml omits dynamic dependency metadata "
@@ -2083,6 +2035,7 @@ def main() -> None:
         # ARCHFLAGS/cibuildwheel shapes; everything else configures as a
         # native build and fails meson's compiler sanity checks. Hand it
         # ours (see _generate_meson_cross_file).
+        execroot = os.getcwd()
         if opts.cross:
             backend = _build_backend(_load_pyproject_data(t))
             if backend == "mesonpy":
@@ -2092,15 +2045,18 @@ def main() -> None:
                 toolchain = _generate_cmake_toolchain_file(tmp_root, build_env, opts.target_os, opts.target_cpu)
                 cmd.append("--config-setting=cmake.toolchain-file=" + toolchain)
             if _needs_cargo_cross_env(build_env):
-                _configure_cargo_cross_env(build_env, tmp_root, opts.target_os, opts.target_cpu, opts.target_libc)
+                rustc_wrapped = _configure_cargo_cross_env(
+                    build_env, tmp_root, opts.target_os, opts.target_cpu, opts.target_libc, execroot=execroot
+                )
         else:
-            _configure_cargo_native_env(build_env, tmp_root)
+            rustc_wrapped = _configure_cargo_native_env(build_env, tmp_root, execroot=execroot)
     else:
         print("Error: Unable to detect build command! Neither pyproject.toml nor setup.py found!", file=sys.stderr)
         raise SystemExit(1)
 
-    # After the cross setup, which finds the toolchain sysroot from RUSTC.
-    _remap_rust_paths(build_env, tmp_root, os.getcwd())
+    # Remap execroot paths when rustc was not already wrapped above (or on Windows).
+    if not rustc_wrapped:
+        _remap_rust_paths(build_env, tmp_root, os.getcwd())
 
     with TemporaryFile(mode="w+") as build_log:
         try:

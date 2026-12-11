@@ -1225,8 +1225,8 @@ _rust_toolchain_tag = tag_class(
                   "toolchain providers, from rules_rust, rules_rs, or a consumer alias (pass " +
                   "`toolchain_type` when `toolchain` is not a `//rust/toolchain:*` target in an external " +
                   "repository). Every sdist in scope whose build backend is maturin or setuptools-rust " +
-                  "gets it, plus rules_py's exec-configured sysroot layer, wired into its build " +
-                  "automatically; other sdists ignore it.",
+                  "resolves cargo, rustc, target std, and host std inside the wheel action's execution " +
+                  "group automatically; other sdists ignore it.",
         ),
         "toolchain_type": attr.label(
             mandatory = False,

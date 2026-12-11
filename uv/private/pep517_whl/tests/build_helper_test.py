@@ -943,6 +943,21 @@ class InjectCargoLockTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             build_helper._inject_cargo_lock(worktree, lock, cargo)
 
+    def test_explicit_workspace_root_places_lock_without_invoking_cargo(self) -> None:
+        worktree, lock, _cargo = self._tree(path.join("src", "_bcrypt", "Cargo.toml"))
+        dest = build_helper._inject_cargo_lock(worktree, lock, None, workspace_root="src/_bcrypt")
+        self.assertEqual(path.join(worktree, "src", "_bcrypt", "Cargo.lock"), dest)
+        assert dest is not None
+        with open(dest) as f:
+            self.assertEqual("version = 4\n", f.read())
+
+        root_tree, root_lock, _ = self._tree("Cargo.toml")
+        root_dest = build_helper._inject_cargo_lock(root_tree, root_lock, None, workspace_root=".")
+        self.assertEqual(path.join(root_tree, "Cargo.lock"), root_dest)
+
+        with self.assertRaises(SystemExit):
+            build_helper._inject_cargo_lock(worktree, lock, None, workspace_root="missing")
+
 
 class ForbidBackendToolchainDownloadsTest(unittest.TestCase):
     def test_maturin_may_not_download_rust(self) -> None:
@@ -988,7 +1003,7 @@ class CargoOfflineTest(unittest.TestCase):
 
 
 class RustcWrapperTest(unittest.TestCase):
-    """Runs the generated rustc wrapper around an argv-echoing fake rustc."""
+    """Runs the unified rustc wrapper around an argv-echoing fake rustc."""
 
     def _fake_rustc(self, tmp: str) -> str:
         rustc = path.join(tmp, "tc", "bin", "rustc")
@@ -998,123 +1013,89 @@ class RustcWrapperTest(unittest.TestCase):
         os.chmod(rustc, 0o755)
         return rustc
 
-    def test_target_crates_get_sysroot_and_one_codegen_unit(self) -> None:
+    def test_target_crates_get_remap_sysroot_and_one_codegen_unit(self) -> None:
         tmp = tempfile.mkdtemp()
-        wrapper = build_helper._write_rustc_wrapper(tmp, self._fake_rustc(tmp), "/tc/sysroot", "aarch64-unknown-linux-gnu")
-        argv = _run_wrapper(wrapper, ["--crate-name", "ext", "--target", "aarch64-unknown-linux-gnu"])
-        self.assertEqual(["--sysroot", "/tc/sysroot"], argv[:2])
-        self.assertIn("codegen-units=1", argv)
-        self.assertEqual(["--crate-name", "ext", "--target", "aarch64-unknown-linux-gnu"], argv[-4:], "cargo's own arguments come last, untouched")
+        env = {"RUSTC": self._fake_rustc(tmp)}
+        build_helper._wrap_rustc(
+            env,
+            path.join(tmp, ".rules_py_rustc"),
+            ["--remap-path-prefix=/exec=.", "--sysroot", "/tc/sysroot"],
+            target_args=["-C", "codegen-units=1"],
+            target_triple="aarch64-unknown-linux-gnu",
+        )
+        argv = _run_wrapper(env["RUSTC"], ["--crate-name", "ext", "--target", "aarch64-unknown-linux-gnu"])
+        self.assertEqual(
+            [
+                "--remap-path-prefix=/exec=.",
+                "--sysroot",
+                "/tc/sysroot",
+                "-C",
+                "codegen-units=1",
+                "--crate-name",
+                "ext",
+                "--target",
+                "aarch64-unknown-linux-gnu",
+            ],
+            argv,
+        )
 
     def test_exec_platform_crates_keep_cargo_codegen(self) -> None:
         tmp = tempfile.mkdtemp()
-        wrapper = build_helper._write_rustc_wrapper(tmp, self._fake_rustc(tmp), "/tc/sysroot", "aarch64-unknown-linux-gnu")
-        argv = _run_wrapper(wrapper, ["--crate-name", "build_script_build"])
+        env = {"RUSTC": self._fake_rustc(tmp)}
+        build_helper._wrap_rustc(
+            env,
+            path.join(tmp, ".rules_py_rustc"),
+            ["--sysroot", "/tc/sysroot"],
+            target_args=["-C", "codegen-units=1"],
+            target_triple="aarch64-unknown-linux-gnu",
+        )
+        argv = _run_wrapper(env["RUSTC"], ["--crate-name", "build_script_build"])
         self.assertNotIn("codegen-units=1", argv, "build scripts and proc-macros never reach the wheel")
 
     def test_native_build_treats_every_crate_as_target(self) -> None:
         tmp = tempfile.mkdtemp()
-        wrapper = build_helper._write_rustc_wrapper(tmp, self._fake_rustc(tmp), "/tc/sysroot", None)
-        argv = _run_wrapper(wrapper, ["--crate-name", "ext"])
+        env = {"RUSTC": self._fake_rustc(tmp)}
+        build_helper._wrap_rustc(
+            env,
+            path.join(tmp, ".rules_py_rustc"),
+            ["--sysroot", "/tc/sysroot"],
+            target_args=["-C", "codegen-units=1"],
+            target_triple=None,
+        )
+        argv = _run_wrapper(env["RUSTC"], ["--crate-name", "ext"])
         self.assertIn("codegen-units=1", argv)
 
-    _TARGET = "aarch64-unknown-linux-gnu"
-    _CRATE = ["--crate-name", "ext", "--crate-type", "cdylib", "--cfg", 'feature="fast"', "--cfg", "abi3"]
-    _PKG = {"CARGO_PKG_NAME": "ext", "CARGO_PKG_VERSION": "1.2.3"}
-
-    def _metadata(self, argv: list[str]) -> str:
-        values = [argv[i + 1] for i, a in enumerate(argv) if a == "-C" and argv[i + 1].startswith("metadata=")]
-        self.assertEqual(1, len(values), argv)
-        return values[0][len("metadata="):]
-
-    def test_target_crate_symbol_hash_is_host_independent(self) -> None:
-        # Same toolchain, same crate, built from two sandboxes with different
-        # cargo hashes: the mangled-symbol hash must agree.
-        digests = []
-        for cargo_hash in ("deadbeefcafef00d", "0123456789abcdef"):
-            tmp = tempfile.mkdtemp()
-            wrapper = build_helper._write_rustc_wrapper(tmp, self._fake_rustc(tmp), "/tc/sysroot", self._TARGET)
-            argv = _run_wrapper(
-                wrapper,
-                self._CRATE + ["-C", "metadata=" + cargo_hash, "-C", "extra-filename=-" + cargo_hash, "--target", self._TARGET],
-                env=self._PKG,
-            )
-            digests.append(self._metadata(argv))
-            self.assertIn("extra-filename=-" + cargo_hash, argv, "cargo's artifact names are left alone")
-        self.assertEqual(digests[0], digests[1])
-        self.assertRegex(digests[0], r"^[0-9a-f]{16}$")
-
-    def test_symbol_hash_separates_crate_identities(self) -> None:
+    def test_cargo_metadata_is_preserved_verbatim(self) -> None:
         tmp = tempfile.mkdtemp()
-        wrapper = build_helper._write_rustc_wrapper(tmp, self._fake_rustc(tmp), "/tc/sysroot", self._TARGET)
-        base = self._CRATE + ["-C", "metadata=aaaa", "--target", self._TARGET]
-        same = self._metadata(_run_wrapper(wrapper, base, env=self._PKG))
-        other_version = self._metadata(_run_wrapper(wrapper, base, env={**self._PKG, "CARGO_PKG_VERSION": "2.0.0"}))
-        other_features = self._metadata(_run_wrapper(wrapper, base + ["--cfg", 'feature="extra"'], env=self._PKG))
-        reordered = self._metadata(_run_wrapper(wrapper, ["--cfg", "abi3", "--cfg", 'feature="fast"', "--crate-type", "cdylib", "--crate-name", "ext", "-C", "metadata=bbbb", "--target", self._TARGET], env=self._PKG))
-        self.assertNotEqual(same, other_version, "two versions of one package must not share symbol hashes")
-        self.assertNotEqual(same, other_features)
-        self.assertEqual(same, reordered, "argument order is cargo's business, not identity")
+        env = {"RUSTC": self._fake_rustc(tmp)}
+        build_helper._wrap_rustc(
+            env,
+            path.join(tmp, ".rules_py_rustc"),
+            ["--remap-path-prefix=/exec=.", "--sysroot", "/tc/sysroot"],
+            target_args=["-C", "codegen-units=1"],
+            target_triple="aarch64-unknown-linux-gnu",
+        )
+        argv = _run_wrapper(
+            env["RUSTC"],
+            ["--crate-name", "ext", "-C", "metadata=deadbeef", "-Cmetadata=cafe", "--target", "aarch64-unknown-linux-gnu"],
+        )
+        self.assertIn("metadata=deadbeef", argv)
+        self.assertIn("-Cmetadata=cafe", argv)
 
-    def test_symbol_hash_includes_the_crate_manifest(self) -> None:
-        # Two checkouts of the same crate with the same name and version but a
-        # patched manifest are distinct units; cargo's own metadata would not
-        # notice either (it is source-blind).
+    def test_native_env_writes_single_wrapper_with_remap_and_sysroot(self) -> None:
         tmp = tempfile.mkdtemp()
-        wrapper = build_helper._write_rustc_wrapper(tmp, self._fake_rustc(tmp), "/tc/sysroot", self._TARGET)
-        fork_a = tempfile.mkdtemp()
-        fork_b = tempfile.mkdtemp()
-        with open(path.join(fork_a, "Cargo.toml"), "w") as f:
-            f.write("[package]\nname = \"ext\"\nversion = \"1.2.3\"\n")
-        with open(path.join(fork_b, "Cargo.toml"), "w") as f:
-            f.write("[package]\nname = \"ext\"\nversion = \"1.2.3\"\n[dependencies]\ncfg-if = \"1.0.0\"\n")
-        args = self._CRATE + ["-C", "metadata=aaaa", "--target", self._TARGET]
-        a = self._metadata(_run_wrapper(wrapper, args, env={**self._PKG, "CARGO_MANIFEST_DIR": fork_a}))
-        b = self._metadata(_run_wrapper(wrapper, args, env={**self._PKG, "CARGO_MANIFEST_DIR": fork_b}))
-        again = self._metadata(_run_wrapper(wrapper, args, env={**self._PKG, "CARGO_MANIFEST_DIR": fork_a}))
-        self.assertNotEqual(a, b, "a patched manifest is a different unit")
-        self.assertEqual(a, again)
-
-    def test_symbol_hash_tracks_the_toolchain(self) -> None:
-        tmp_a, tmp_b = tempfile.mkdtemp(), tempfile.mkdtemp()
-        rustc_b = self._fake_rustc(tmp_b)
-        with open(rustc_b, "w") as f:
-            f.write('#!/bin/sh\nif [ "$1" = --version ]; then echo "rustc 1.91.0 (other)"; exit 0; fi\nprintf \'%s\\n\' "$@"\n')
-        args = self._CRATE + ["-C", "metadata=aaaa", "--target", self._TARGET]
-        a = self._metadata(_run_wrapper(build_helper._write_rustc_wrapper(tmp_a, self._fake_rustc(tmp_a), "/s", self._TARGET), args, env=self._PKG))
-        b = self._metadata(_run_wrapper(build_helper._write_rustc_wrapper(tmp_b, rustc_b, "/s", self._TARGET), args, env=self._PKG))
-        self.assertNotEqual(a, b, "a toolchain upgrade must change the hashes")
-
-    def test_profile_separates_the_two_native_compilations_of_one_crate(self) -> None:
-        # A native build compiles a crate once for a proc-macro (build-override
-        # profile) and once as a normal dependency when the profiles differ;
-        # the two must not share a stable crate id. Paths in codegen options
-        # are per sandbox and must not take part.
-        tmp = tempfile.mkdtemp()
-        wrapper = build_helper._write_rustc_wrapper(tmp, self._fake_rustc(tmp), "/tc/sysroot", None)
-        base = ["--crate-name", "proc_macro2", "--crate-type", "lib", "-C", "metadata=aaaa"]
-        env = {"CARGO_PKG_NAME": "proc-macro2", "CARGO_PKG_VERSION": "1.0.90"}
-        normal = self._metadata(_run_wrapper(wrapper, base + ["-C", "opt-level=3", "-C", "linker=" + tmp + "/cc"], env=env))
-        override = self._metadata(_run_wrapper(wrapper, base + ["-C", "opt-level=0", "-C", "linker=" + tmp + "/cc"], env=env))
-        other_linker = self._metadata(_run_wrapper(wrapper, base + ["-C", "opt-level=3", "-C", "linker=/elsewhere/cc"], env=env))
-        joined = self._metadata(_run_wrapper(wrapper, base + ["-Copt-level=3", "--codegen", "linker=/x"], env=env))
-        self.assertNotEqual(normal, override)
-        self.assertEqual(normal, other_linker)
-        self.assertEqual(normal, joined, "both spellings of a codegen option are one identity")
-
-    def test_exec_platform_crates_keep_cargo_metadata(self) -> None:
-        tmp = tempfile.mkdtemp()
-        wrapper = build_helper._write_rustc_wrapper(tmp, self._fake_rustc(tmp), "/tc/sysroot", self._TARGET)
-        argv = _run_wrapper(wrapper, ["--crate-name", "build_script_build", "-C", "metadata=cafe"], env=self._PKG)
-        self.assertEqual("cafe", self._metadata(argv))
-
-    def test_joined_metadata_spelling(self) -> None:
-        tmp = tempfile.mkdtemp()
-        wrapper = build_helper._write_rustc_wrapper(tmp, self._fake_rustc(tmp), "/tc/sysroot", None)
-        argv = _run_wrapper(wrapper, ["--crate-name", "ext", "-Cmetadata=cafe"], env=self._PKG)
-        joined = [a for a in argv if a.startswith("-Cmetadata=")]
-        self.assertEqual(1, len(joined))
-        self.assertNotEqual("-Cmetadata=cafe", joined[0])
+        real_rustc = self._fake_rustc(tmp)
+        env = {"CARGO": "/tc/bin/cargo", "RUSTC": real_rustc, "RULES_PY_RUST_SYSROOT": "/tc/sysroot"}
+        wrapped = build_helper._configure_cargo_native_env(env, tmp, execroot="/sandbox/execroot")
+        self.assertTrue(wrapped)
+        with open(env["RUSTC"]) as f:
+            content = f.read()
+        self.assertIn(real_rustc, content)
+        argv = _run_wrapper(env["RUSTC"], ["--crate-name", "ext"])
+        self.assertEqual(
+            ["--remap-path-prefix=/sandbox/execroot=.", "--sysroot", "/tc/sysroot", "-C", "codegen-units=1", "--crate-name", "ext"],
+            argv,
+        )
 
 
 
@@ -1155,7 +1136,7 @@ class CargoNativeEnvTest(unittest.TestCase):
         build_helper._configure_cargo_native_env(env, tmp)
         with open(env["RUSTC"]) as f:
             content = f.read()
-        self.assertIn('"--sysroot", \'/tc/sysroot\'', content)
+        self.assertIn("'--sysroot', '/tc/sysroot'", content)
         self.assertIn("/tc/bin/rustc", content)
         self.assertTrue(os.access(env["RUSTC"], os.X_OK))
 

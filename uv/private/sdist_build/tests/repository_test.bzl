@@ -116,37 +116,38 @@ def _rust_wiring_test_impl(ctx):
     asserts.equals(env, [], not_rust.toolchains)
     asserts.equals(env, None, not_rust.rule_name, "a non-Rust backend: the plain rule applies")
 
-    on = wiring(_TOOLCHAIN_LABEL, rust_inspection, ["//x:jdk", _TOOLCHAIN_CANONICAL], rust_toolchain_type = _TOOLCHAIN_TYPE_LABEL)
-    asserts.true(env, "rust_layer.bzl" in on.load_stmt and "rust_host_sysroot" in on.load_stmt, "load() for the layer rule")
-    asserts.true(
-        env,
-        'rust_host_sysroot(\n    name = "rust_host_sysroot",\n    actual = "{}",\n)'.format(_TOOLCHAIN_CANONICAL) in on.target,
-        "an exec-configured sysroot layer over the project toolchain; got: " + on.target,
-    )
+    on = wiring(_TOOLCHAIN_LABEL, rust_inspection, ["//x:jdk"], rust_toolchain_type = _TOOLCHAIN_TYPE_LABEL)
+    asserts.false(env, "rust_layer.bzl" in on.load_stmt or "rust_host_sysroot" in on.target, "rust_host_sysroot is replaced by TARGET_EXEC_GROUP host attr")
     asserts.equals(
         env,
-        [_TOOLCHAIN_CANONICAL, ":rust_host_sysroot", "//x:jdk"],
+        ["//x:jdk"],
         on.toolchains,
-        "toolchain and layer first, override extras after, the toolchain not repeated",
+        "only user override toolchains stay in toolchains; Rust comes from TARGET_EXEC_GROUP",
     )
     asserts.true(env, "cargo_lock.bzl" in on.load_stmt and "cargo_lock_generator" in on.load_stmt, "load() for the lock generator")
     asserts.equals(env, "pep517_rust_native_whl", on.rule_name, "rust builds instantiate the exec-group rule")
     asserts.true(
         env,
-        'make_rust_native_whl_rule(Label("{}"))'.format(_TOOLCHAIN_TYPE) in on.rust_bzl,
-        "the generated .bzl pins the project's rust toolchain type; got: " + on.rust_bzl,
+        'make_rust_native_whl_rule(\n    Label("{}"),\n    Label("{}"),\n)'.format(_TOOLCHAIN_TYPE, _TOOLCHAIN_CANONICAL) in on.rust_bzl,
+        "the generated .bzl pins both rust_toolchain_type and rust_toolchain; got: " + on.rust_bzl,
     )
 
-    with_src = wiring(_TOOLCHAIN_LABEL, {"build_backend": "maturin", "cargo_manifest": "pkg-1.0/Cargo.toml"}, [], src = "@@sdist__pkg//file", rust_toolchain_type = _TOOLCHAIN_TYPE_LABEL)
+    with_src = wiring(
+        _TOOLCHAIN_LABEL,
+        {"build_backend": "maturin", "cargo_manifest": "pkg-1.0/crates/ext/Cargo.toml", "cargo_workspace_root": "pkg-1.0"},
+        [],
+        src = "@@sdist__pkg//file",
+        rust_toolchain_type = _TOOLCHAIN_TYPE_LABEL,
+    )
     asserts.true(
         env,
-        'cargo_lock_generator(\n    name = "cargo_lock",\n    manifest = "pkg-1.0/Cargo.toml",\n    rust_toolchain = "{}",\n    sdist = "@@sdist__pkg//file",\n)'.format(_TOOLCHAIN_CANONICAL) in with_src.target,
-        "a `bazel run` lock generator over the backend-resolved manifest; got: " + with_src.target,
+        'cargo_lock_generator(\n    name = "cargo_lock",\n    manifest = "pkg-1.0/crates/ext/Cargo.toml",\n    workspace_root = "pkg-1.0",\n    rust_toolchain = "{}",\n    sdist = "@@sdist__pkg//file",\n)'.format(_TOOLCHAIN_CANONICAL) in with_src.target,
+        "a `bazel run` lock generator carries both manifest and workspace_root; got: " + with_src.target,
     )
 
     with_patches = wiring(
         _TOOLCHAIN_LABEL,
-        {"build_backend": "maturin", "cargo_manifest": "pkg-1.0/Cargo.toml"},
+        {"build_backend": "maturin", "cargo_manifest": "pkg-1.0/Cargo.toml", "cargo_workspace_root": "pkg-1.0"},
         [],
         src = "@@sdist__pkg//file",
         pre_build_patches = ["//third_party:dep.patch"],
@@ -173,12 +174,12 @@ def _rust_wiring_test_impl(ctx):
     )
     asserts.true(
         env,
-        'make_rust_native_whl_rule(Label("{}"))'.format(_TOOLCHAIN_TYPE) in aliased.rust_bzl,
+        'make_rust_native_whl_rule(\n    Label("{}"),\n    Label("{}"),\n)'.format(_TOOLCHAIN_TYPE, _CONSUMER_ALIAS_CANONICAL) in aliased.rust_bzl,
         "an explicit toolchain_type overrides repo inference for consumer aliases; got: " + aliased.rust_bzl,
     )
     asserts.equals(
         env,
-        [_CONSUMER_ALIAS_CANONICAL, ":rust_host_sysroot"],
+        [],
         aliased.toolchains,
     )
     return unittest.end(env)
@@ -288,9 +289,13 @@ def _cargo_lock_wiring_test_impl(ctx):
     wire = sdist_build_test_util.cargo_lock_wiring
     crate = {"name": "ahash", "version": "0.8.11", "source": "registry+https://github.com/rust-lang/crates.io-index", "checksum": "e89d"}
 
-    non_empty = wire("r", [crate], _NESTED_LOCK, True)
+    non_empty = wire("r", [crate], _NESTED_LOCK, True, workspace_root_rel = "src/_bcrypt")
     asserts.true(env, non_empty.vendor)
-    asserts.equals(env, '\n    cargo_lock = "@@//third_party:pkg.Cargo.lock",', non_empty.cargo_lock_attr)
+    asserts.equals(
+        env,
+        '\n    cargo_lock = "@@//third_party:pkg.Cargo.lock",\n    cargo_workspace_root = "src/_bcrypt",',
+        non_empty.cargo_lock_attr,
+    )
     asserts.equals(env, None, non_empty.warning)
     asserts.equals(env, None, non_empty.error)
 
@@ -344,3 +349,25 @@ def _cargo_lock_wiring_test_impl(ctx):
     return unittest.end(env)
 
 cargo_lock_wiring_test = unittest.make(_cargo_lock_wiring_test_impl)
+
+def _pre_build_patch_cargo_layout_test_impl(ctx):
+    env = unittest.begin(ctx)
+    check = sdist_build_test_util.pre_build_patch_cargo_layout_error
+
+    dep_patch = "--- a/Cargo.toml\n+++ b/Cargo.toml\n@@ -1,2 +1,3 @@\n [dependencies]\n bstr = \"1.5.0\"\n+cfg-if = \"1.0.0\"\n"
+    asserts.equals(env, None, check("r", [("//p:deps.patch", dep_patch)]), "normal dependency edits in Cargo.toml are allowed")
+
+    manifest_patch = "--- a/pyproject.toml\n+++ b/pyproject.toml\n@@ -1,2 +1,3 @@\n [tool.maturin]\n+manifest-path = \"other/Cargo.toml\"\n"
+    err = check("r", [("//p:manifest.patch", manifest_patch)])
+    asserts.true(env, err != None and "manifest-path" in err, "patching manifest-path must fail; got: {}".format(err))
+
+    st_rust_patch = "--- a/pyproject.toml\n+++ b/pyproject.toml\n@@ -1,2 +1,4 @@\n+[[tool.setuptools-rust.ext-modules]]\n+path = \"rust/Cargo.toml\"\n"
+    err = check("r", [("//p:st.patch", st_rust_patch)])
+    asserts.true(env, err != None and "setuptools-rust" in err, "patching [tool.setuptools-rust] must fail; got: {}".format(err))
+
+    ws_patch = "--- a/Cargo.toml\n+++ b/Cargo.toml\n@@ -1,2 +1,3 @@\n+[workspace]\n+members = [\"crates/*\"]\n"
+    err = check("r", [("//p:ws.patch", ws_patch)])
+    asserts.true(env, err != None and "[workspace]" in err, "patching [workspace] must fail; got: {}".format(err))
+    return unittest.end(env)
+
+pre_build_patch_cargo_layout_test = unittest.make(_pre_build_patch_cargo_layout_test_impl)

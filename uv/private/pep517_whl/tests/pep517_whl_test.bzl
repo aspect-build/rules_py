@@ -451,21 +451,6 @@ cargo_lock_generator_test = analysistest.make(
     },
 )
 
-def _rust_host_sysroot_test_impl(ctx):
-    env = analysistest.begin(ctx)
-    target = analysistest.target_under_test(env)
-    variables = target[platform_common.TemplateVariableInfo].variables
-    sysroot = variables.get("RUST_HOST_SYSROOT", "")
-    asserts.true(env, sysroot != "", "RUST_HOST_SYSROOT must be exported; got: {}".format(variables))
-    asserts.true(
-        env,
-        "-exec" in sysroot,
-        "the sysroot must come from the toolchain re-resolved in the exec configuration; got: " + sysroot,
-    )
-    return analysistest.end(env)
-
-rust_host_sysroot_test = analysistest.make(_rust_host_sysroot_test_impl)
-
 _MAIN_VENDOR_LABEL = Label("@@//uv/private/pep517_whl/tests:__vendored_crates")
 _EXT_VENDOR_LABEL = Label("@@sdist_build__pkg//:vendored_crates")
 _EXT_NESTED_VENDOR_LABEL = Label("@@other_repo//sub/pkg:crates")

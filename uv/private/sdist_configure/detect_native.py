@@ -78,6 +78,8 @@ class _OptionalDetectionResult(TypedDict, total=False):
     backend_path: list[str]
     cargo_crates: list[dict[str, str]]
     cargo_manifest: str
+    cargo_workspace_root: str
+    cargo_workspace_root_rel: str
 
 
 class DetectionResult(_OptionalDetectionResult):
@@ -492,6 +494,28 @@ def _manifest_has_workspace(content: str | None) -> bool:
     return isinstance(data.get("workspace"), dict)
 
 
+def _workspace_root_for_manifest(
+    manifest: str,
+    manifest_set: set[str],
+    workspace_cache: dict[str, bool],
+    read_fn: Callable[[str], str | None],
+) -> str:
+    """The [workspace] root Cargo.toml governing `manifest`, or `manifest` itself."""
+    def _is_workspace(path_str: str) -> bool:
+        if path_str not in workspace_cache:
+            workspace_cache[path_str] = _manifest_has_workspace(read_fn(path_str))
+        return workspace_cache[path_str]
+
+    if _is_workspace(manifest):
+        return manifest
+    parent = PurePosixPath(manifest).parent
+    for ancestor in parent.parents:
+        candidate = str(ancestor / "Cargo.toml") if str(ancestor) != "." else "Cargo.toml"
+        if candidate in manifest_set and _is_workspace(candidate):
+            return candidate
+    return manifest
+
+
 def _shared_workspace_root(
     target_manifests: Sequence[str],
     all_manifests: Sequence[str],
@@ -500,37 +524,22 @@ def _shared_workspace_root(
     """The common [workspace] root manifest if every target manifest belongs to it, else None."""
     manifest_set = set(all_manifests)
     workspace_cache: dict[str, bool] = {}
-
-    def _is_workspace(manifest: str) -> bool:
-        if manifest not in workspace_cache:
-            workspace_cache[manifest] = _manifest_has_workspace(read_fn(manifest))
-        return workspace_cache[manifest]
-
-    roots: set[str] = set()
-    for manifest in target_manifests:
-        if _is_workspace(manifest):
-            roots.add(manifest)
-            continue
-        found = None
-        parent = PurePosixPath(manifest).parent
-        for ancestor in parent.parents:
-            candidate = str(ancestor / "Cargo.toml") if str(ancestor) != "." else "Cargo.toml"
-            if candidate in manifest_set and _is_workspace(candidate):
-                found = candidate
-                break
-        roots.add(found or manifest)
+    roots = {
+        _workspace_root_for_manifest(manifest, manifest_set, workspace_cache, read_fn)
+        for manifest in target_manifests
+    }
     return next(iter(roots)) if len(roots) == 1 else None
 
 
-def _resolve_cargo_manifest(
+def _resolve_cargo_layout(
     members: Sequence[str],
     build_backend: str | None,
     declared: Sequence[str],
     pyproject_path: str | None,
     pyproject_content: str | None,
     read_fn: Callable[[str], str | None],
-) -> str | None:
-    """The Cargo.toml member the build backend builds, or None for non-Rust sdists.
+) -> tuple[str | None, str | None]:
+    """Return `(manifest, workspace_root_manifest)` for a Rust sdist, or `(None, None)`.
 
     maturin honors `[tool.maturin] manifest-path`, else keeps the manifest
     next to pyproject.toml. setuptools-rust honors declarative
@@ -540,19 +549,25 @@ def _resolve_cargo_manifest(
     while multiple independent workspaces fail explicitly.
 
     Raises:
-        ValueError: when a Rust build's manifest cannot be determined.
+        ValueError: when a Rust build's manifest or workspace cannot be determined.
     """
     if build_backend == "maturin":
         is_rust = True
     else:
         is_rust = "setuptools_rust" in declared
     if not is_rust:
-        return None
+        return None, None
 
     manifests = sorted(
         (m for m in members if PurePosixPath(m).name == "Cargo.toml"),
         key=lambda m: (len(PurePosixPath(m).parts), m),
     )
+    manifest_set = set(manifests)
+    workspace_cache: dict[str, bool] = {}
+
+    def _with_workspace(manifest: str) -> tuple[str, str]:
+        return manifest, _workspace_root_for_manifest(manifest, manifest_set, workspace_cache, read_fn)
+
     base = PurePosixPath(pyproject_path).parent if pyproject_path else PurePosixPath(".")
     if build_backend == "maturin":
         selected = None
@@ -564,10 +579,10 @@ def _resolve_cargo_manifest(
                     raise ValueError(
                         f"maturin's [tool.maturin] manifest-path '{rel}' does not exist in the sdist"
                     )
-                return selected
+                return _with_workspace(selected)
         selected = str(base / "Cargo.toml")
         if selected in members:
-            return selected
+            return _with_workspace(selected)
         raise ValueError("the maturin sdist has no Cargo.toml next to pyproject.toml; nothing to lock or build")
 
     if pyproject_content:
@@ -583,22 +598,22 @@ def _resolve_cargo_manifest(
                 if resolved not in selected_list:
                     selected_list.append(resolved)
             if len(selected_list) == 1:
-                return selected_list[0]
+                return _with_workspace(selected_list[0])
             root = _shared_workspace_root(selected_list, manifests, read_fn)
             if root:
-                return root
+                return root, root
             raise ValueError(
                 "setuptools-rust declares manifests across independent Cargo workspaces ({}); "
                 "a single cargo_lock cannot represent this layout".format(", ".join(selected_list))
             )
 
     if len(manifests) == 1:
-        return manifests[0]
+        return _with_workspace(manifests[0])
     if not manifests:
         raise ValueError("the sdist declares setuptools-rust but ships no Cargo.toml")
     root = _shared_workspace_root(manifests, manifests, read_fn)
     if root:
-        return root
+        return root, root
     raise ValueError(
         "the sdist ships {} Cargo.toml files across independent Cargo workspaces ({}) and the one "
         "setuptools-rust builds is named in setup.py, which rules_py cannot parse; vendoring or "
@@ -606,30 +621,24 @@ def _resolve_cargo_manifest(
     )
 
 
-def _find_cargo_lock(members: Sequence[str], manifest: str | None) -> str | None:
-    """The sdist's Cargo.lock: the one its Cargo workspace keeps.
+def _find_cargo_lock(members: Sequence[str], workspace_root_manifest: str | None) -> str | None:
+    """The sdist's Cargo.lock: always the workspace root's lock for Rust builds.
 
-    Prefers the lock beside the resolved manifest; a lock at an outer
-    workspace root is shallower and still wins on depth. For a Rust build
-    with several locks at the same depth the workspaces are independent and
-    the build's lock is not derivable — rejected instead of guessed. Non-Rust
-    sdists keep the lenient shallowest choice: their locks (often vendored
-    test fixtures, like meson's) never drive vendoring.
+    Cargo resolves dependencies against the Cargo.lock at the workspace root,
+    ignoring any stale lock sitting beside a workspace member. When
+    `workspace_root_manifest` is known, only that workspace root's Cargo.lock
+    is accepted. Non-Rust sdists keep the lenient shallowest fallback (they
+    never drive vendoring).
     """
     locks = [m for m in members if PurePosixPath(m).name == "Cargo.lock"]
     if not locks:
         return None
-    if manifest:
-        sibling = str(PurePosixPath(manifest).parent / "Cargo.lock")
-        if sibling in locks:
-            return sibling
+    if workspace_root_manifest:
+        parent = PurePosixPath(workspace_root_manifest).parent
+        expected = "Cargo.lock" if str(parent) == "." else str(parent / "Cargo.lock")
+        return expected if expected in locks else None
     shallowest = min(len(PurePosixPath(m).parts) for m in locks)
     shallow = sorted(m for m in locks if len(PurePosixPath(m).parts) == shallowest)
-    if manifest and len(shallow) > 1:
-        raise ValueError(
-            "the sdist ships {} Cargo.locks at the same depth ({}); independent Cargo "
-            "workspaces are not supported for vendoring".format(len(shallow), ", ".join(shallow))
-        )
     return shallow[0]
 
 
@@ -785,7 +794,7 @@ def detect(archive_path: str, context: ConfigureContext) -> DetectionResult:
         # Last: the Rust layout. `declared` is complete by now, which the
         # manifest resolution depends on (setuptools-rust may be declared in
         # setup.py's setup_requires).
-        cargo_manifest = _resolve_cargo_manifest(
+        cargo_manifest, cargo_workspace_manifest = _resolve_cargo_layout(
             members,
             build_backend,
             declared,
@@ -793,6 +802,16 @@ def detect(archive_path: str, context: ConfigureContext) -> DetectionResult:
             pyproject_content,
             read_fn,
         )
+        cargo_workspace_root: str | None = None
+        cargo_workspace_root_rel: str | None = None
+        if cargo_workspace_manifest is not None:
+            ws_parent = PurePosixPath(cargo_workspace_manifest).parent
+            cargo_workspace_root = str(ws_parent)
+            if rooted:
+                rel_parts = ws_parent.parts[1:]
+                cargo_workspace_root_rel = "/".join(rel_parts) if rel_parts else "."
+            else:
+                cargo_workspace_root_rel = str(ws_parent)
         cargo_crates = None
         context_lock = context.get("cargo_lock")
         if context_lock:
@@ -806,7 +825,7 @@ def detect(archive_path: str, context: ConfigureContext) -> DetectionResult:
                     "Regenerate it with `bazel run <the sdist_build repository>//:cargo_lock` or drop the override."
                 ) from e
         else:
-            cargo_lock_path = _find_cargo_lock(members, cargo_manifest)
+            cargo_lock_path = _find_cargo_lock(members, cargo_workspace_manifest)
             if cargo_lock_path:
                 content = read_fn(cargo_lock_path) or ""
                 try:
@@ -865,6 +884,10 @@ def detect(archive_path: str, context: ConfigureContext) -> DetectionResult:
         result["backend_path"] = backend_path
     if cargo_manifest is not None:
         result["cargo_manifest"] = cargo_manifest
+    if cargo_workspace_root is not None:
+        result["cargo_workspace_root"] = cargo_workspace_root
+    if cargo_workspace_root_rel is not None:
+        result["cargo_workspace_root_rel"] = cargo_workspace_root_rel
     if cargo_crates is not None:
         result["cargo_crates"] = cargo_crates
     return result

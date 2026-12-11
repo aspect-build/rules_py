@@ -48,8 +48,20 @@ _INFER_CXX_COMPANION = "RULES_PY_INFER_CXX_COMPANION"
 
 # CcToolchainInfo.compiler values that cl.exe builds are driven by.
 _MSVC_COMPILERS = ["msvc-cl"]
+_RUST_TOOLCHAIN_VARS = ("CARGO", "RUSTC", "RUST_SYSROOT", "RUST_HOST_SYSROOT")
+_RUST_TOOLCHAIN_ENV_KEYS = ("CARGO", "RUSTC", "RUST_SYSROOT", "RUST_HOST_SYSROOT", "RULES_PY_RUST_SYSROOT", "RULES_PY_RUST_HOST_SYSROOT")
 
-def _collect_toolchain_inputs_and_vars(ctx, exec_group_rust_toolchain = None):
+def _toolchain_tool_path(toolchain, attr_name):
+    value = getattr(toolchain, attr_name, None)
+    if type(value) == "File":
+        return value.path
+    if value != None and DefaultInfo in value:
+        executable = value[DefaultInfo].files_to_run.executable
+        if executable != None:
+            return executable.path
+    return None
+
+def _collect_toolchain_inputs_and_vars(ctx, exec_group_rust_toolchain = None, exec_group_rust_host_toolchain = None):
     """Gather files + Make-variable substitutions from `ctx.attr.toolchains`.
 
     Each target passed via the rule's `toolchains = [...]` attribute is
@@ -64,13 +76,13 @@ def _collect_toolchain_inputs_and_vars(ctx, exec_group_rust_toolchain = None):
     Args:
         ctx: the rule context.
         exec_group_rust_toolchain: the rust ToolchainInfo resolved inside
-            TARGET_EXEC_GROUP, or None. When present, its CARGO/RUSTC make-
-            variables override the target-configured label's: the binaries
-            must run on the platform executing the wheel action, and Bazel
-            resolves each execution group independently. RUST_SYSROOT and
-            RUST_HOST_SYSROOT stay untouched — the target std and the host
-            std are *data* sourced from the exec-configured sysroot layer
-            and the target-configured label, not from the group's selection.
+            TARGET_EXEC_GROUP, or None. When present, CARGO, RUSTC, and
+            RUST_SYSROOT (target std) come from it, and conflicting Rust
+            toolchain variables in `toolchains` or `env` fail explicitly.
+        exec_group_rust_host_toolchain: the target resolved with
+            `config.exec(exec_group = TARGET_EXEC_GROUP)`, providing the host
+            std (RUST_HOST_SYSROOT) and its files for the wheel execution
+            platform, or None.
 
     Returns:
         (extra_inputs, known_variables): depsets added to the action inputs
@@ -79,6 +91,20 @@ def _collect_toolchain_inputs_and_vars(ctx, exec_group_rust_toolchain = None):
     extra_inputs = []
     known_variables = {}
     for target in ctx.attr.toolchains:
+        if exec_group_rust_toolchain != None and platform_common.TemplateVariableInfo in target:
+            conflicts = [
+                var
+                for var in _RUST_TOOLCHAIN_VARS
+                if var in target[platform_common.TemplateVariableInfo].variables
+            ]
+            if conflicts:
+                fail(
+                    "{}: extra toolchain {} exports Rust toolchain variable(s) ({}) while `uv.rust_toolchain()` is active. ".format(
+                        ctx.label,
+                        target.label,
+                        ", ".join(conflicts),
+                    ) + "Remove the duplicate Rust toolchain from `uv.override_package(toolchains = ...)` to avoid mixing toolchains.",
+                )
         if DefaultInfo in target:
             extra_inputs.append(target[DefaultInfo].files)
 
@@ -94,15 +120,58 @@ def _collect_toolchain_inputs_and_vars(ctx, exec_group_rust_toolchain = None):
                 extra_inputs.append(all_files)
         if platform_common.TemplateVariableInfo in target:
             known_variables.update(target[platform_common.TemplateVariableInfo].variables)
-    if exec_group_rust_toolchain:
+    if exec_group_rust_toolchain != None:
+        env_conflicts = [key for key in _RUST_TOOLCHAIN_ENV_KEYS if key in ctx.attr.env]
+        if env_conflicts:
+            fail(
+                "{}: `env` sets Rust toolchain variable(s) ({}) while `uv.rust_toolchain()` is active. ".format(
+                    ctx.label,
+                    ", ".join(env_conflicts),
+                ) + "Remove them from `uv.override_package(env = ...)` to avoid mixing toolchains.",
+            )
         all_files = getattr(exec_group_rust_toolchain, "all_files", None)
         if all_files:
+            if type(all_files) == "list":
+                all_files = depset(all_files)
             extra_inputs.append(all_files)
         tvi = getattr(exec_group_rust_toolchain, "make_variables", None)
         if tvi:
-            for var in ("CARGO", "RUSTC"):
+            for var in ("CARGO", "RUSTC", "RUST_SYSROOT"):
                 if var in tvi.variables:
                     known_variables[var] = tvi.variables[var]
+        if "CARGO" not in known_variables:
+            cargo_path = _toolchain_tool_path(exec_group_rust_toolchain, "cargo")
+            if cargo_path:
+                known_variables["CARGO"] = cargo_path
+        if "RUSTC" not in known_variables:
+            rustc_path = _toolchain_tool_path(exec_group_rust_toolchain, "rustc")
+            if rustc_path:
+                known_variables["RUSTC"] = rustc_path
+        if "RUST_SYSROOT" not in known_variables:
+            sysroot = getattr(exec_group_rust_toolchain, "sysroot", None)
+            if sysroot:
+                known_variables["RUST_SYSROOT"] = sysroot
+    if exec_group_rust_host_toolchain != None:
+        if DefaultInfo in exec_group_rust_host_toolchain:
+            extra_inputs.append(exec_group_rust_host_toolchain[DefaultInfo].files)
+            default_runfiles = exec_group_rust_host_toolchain[DefaultInfo].default_runfiles
+            if default_runfiles:
+                extra_inputs.append(default_runfiles.files)
+        host_tc = exec_group_rust_host_toolchain[platform_common.ToolchainInfo]
+        host_files = getattr(host_tc, "all_files", None)
+        if host_files:
+            if type(host_files) == "list":
+                host_files = depset(host_files)
+            extra_inputs.append(host_files)
+        host_sysroot = getattr(host_tc, "sysroot", None)
+        if not host_sysroot and platform_common.TemplateVariableInfo in exec_group_rust_host_toolchain:
+            host_sysroot = exec_group_rust_host_toolchain[platform_common.TemplateVariableInfo].variables.get("RUST_SYSROOT")
+        if not host_sysroot:
+            host_tvi = getattr(host_tc, "make_variables", None)
+            if host_tvi:
+                host_sysroot = host_tvi.variables.get("RUST_SYSROOT")
+        if host_sysroot:
+            known_variables["RUST_HOST_SYSROOT"] = host_sysroot
     return extra_inputs, known_variables
 
 def _cc_toolchain_inputs_and_tools(ctx):
@@ -313,7 +382,7 @@ cross_identity_test_util = struct(
     vendor_dir = _vendor_dir,
 )
 
-def _pep517_native_whl(ctx, exec_group_rust_toolchain = None):
+def _pep517_native_whl(ctx, exec_group_rust_toolchain = None, exec_group_rust_host_toolchain = None):
     archive = ctx.file.src
 
     eg_toolchains = ctx.exec_groups[TARGET_EXEC_GROUP].toolchains
@@ -341,7 +410,11 @@ def _pep517_native_whl(ctx, exec_group_rust_toolchain = None):
     patch_args, patch_inputs = patch_args_and_inputs(ctx)
 
     env = common_env(ctx)
-    extra_inputs, known_variables = _collect_toolchain_inputs_and_vars(ctx, exec_group_rust_toolchain)
+    extra_inputs, known_variables = _collect_toolchain_inputs_and_vars(
+        ctx,
+        exec_group_rust_toolchain = exec_group_rust_toolchain,
+        exec_group_rust_host_toolchain = exec_group_rust_host_toolchain,
+    )
 
     if "EXECROOT" in known_variables:
         fail("A toolchain listed in `toolchains` exports the reserved `EXECROOT` make-variable.")
@@ -387,6 +460,8 @@ def _pep517_native_whl(ctx, exec_group_rust_toolchain = None):
     if ctx.file.cargo_lock:
         extra_inputs.append(depset([ctx.file.cargo_lock]))
         cargo_args = cargo_args + ["--cargo-lock", ctx.file.cargo_lock.path]
+        if ctx.attr.cargo_workspace_root:
+            cargo_args = cargo_args + ["--cargo-workspace-root", ctx.attr.cargo_workspace_root]
     execution_requirements = {}
 
     # A hermetic C++ toolchain reaches its libc headers, crt objects and
@@ -561,7 +636,11 @@ PEP517_NATIVE_WHL_ATTRS = PEP517_WHL_ATTRS | {
     ),
     "cargo_lock": attr.label(
         allow_single_file = True,
-        doc = "Cargo.lock placed next to the sdist's Cargo.toml before the build, replacing the sdist's own if any.",
+        doc = "Cargo.lock placed at the sdist's Cargo workspace root before the build, replacing the sdist's own if any.",
+    ),
+    "cargo_workspace_root": attr.string(
+        default = "",
+        doc = "Worktree-relative Cargo workspace root directory resolved by the configure tool, where `cargo_lock` is placed.",
     ),
     "vendored_crates": attr.label(
         allow_files = True,
@@ -595,14 +674,6 @@ TARGET_EXEC_GROUP_TYPES = [
     config_common.toolchain_type(_CC_TOOLCHAIN_TYPE, mandatory = False),
 ]
 
-# Detection inputs: NATIVE_BUILD_TOOLCHAIN has matching
-# exec_compatible_with and target_compatible_with, so it resolves
-# exactly when the exec and target platforms match — optional, its
-# absence is a cross signal, not a resolution error. The exec- and
-# target-configured interpreters' platform triples refine that signal
-# (see _cross_decision); a cross decision switches the action into
-# cross mode (cc_layer extraction + target-identity env) instead of
-# failing.
 pep517_native_whl = rule(
     implementation = _pep517_native_whl,
     doc = """PEP 517 sdist to platform-specific whl build rule.
@@ -631,6 +702,14 @@ constraints of the target platform.
         config_common.toolchain_type(PY_TOOLCHAIN, mandatory = False),
     ],
     exec_groups = {
+        # Cross detection inputs: NATIVE_BUILD_TOOLCHAIN has matching
+        # exec_compatible_with and target_compatible_with, so it resolves
+        # exactly when the exec and target platforms match — optional, its
+        # absence is a cross signal, not a resolution error. The exec- and
+        # target-configured interpreters' platform triples refine that signal
+        # (see _cross_decision); a cross decision switches the action into
+        # cross mode (cc_layer extraction + target-identity env) instead of
+        # failing.
         TARGET_EXEC_GROUP: exec_group(
             toolchains = TARGET_EXEC_GROUP_TYPES,
         ),

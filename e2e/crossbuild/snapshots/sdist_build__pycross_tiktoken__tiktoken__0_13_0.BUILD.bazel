@@ -1,7 +1,6 @@
 
 load(":rust_native_whl.bzl", "pep517_rust_native_whl")
 load("@rules_py//uv/private/pep517_whl:frontend.bzl", "pep517_frontend")
-load("@rules_py//uv/private/pep517_whl:rust_layer.bzl", "rust_host_sysroot")
 load("@rules_py//uv/private/pep517_whl:cargo_lock.bzl", "cargo_lock_generator")
 load("@rules_py//py:defs.bzl", "py_binary")
 
@@ -18,15 +17,11 @@ pep517_frontend(
     actual = ":build_tool",
 )
 
-rust_host_sysroot(
-    name = "rust_host_sysroot",
-    actual = "@@rules_rust+//rust/toolchain:current_rust_toolchain",
-)
-
 cargo_lock_generator(
     name = "cargo_lock",
     output = "pycross-tiktoken/Cargo.lock",
     manifest = "tiktoken-0.13.0/Cargo.toml",
+    workspace_root = "tiktoken-0.13.0",
     rust_toolchain = "@@rules_rust+//rust/toolchain:current_rust_toolchain",
     sdist = "@@rules_py++uv+sdist__tiktoken__c9435714c3a84c23//file:file",
     pre_build_patches = ["@@//pycross-tiktoken/patches:cargo-deps.patch"],
@@ -45,12 +40,9 @@ pep517_rust_native_whl(
     version = "0.13.0",
     pre_build_patches = ["@@//pycross-tiktoken/patches:cargo-deps.patch"],
     pre_build_patch_strip = 1,
-    toolchains = [
-        "@@rules_rust+//rust/toolchain:current_rust_toolchain",
-        ":rust_host_sysroot",
-    ],
     vendored_crates = ":vendored_crates",
     cargo_lock = "@@//pycross-tiktoken:Cargo.lock",
+    cargo_workspace_root = ".",
     visibility = ["//visibility:public"],
 )
 

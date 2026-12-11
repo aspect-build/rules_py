@@ -96,6 +96,29 @@ The JSON object MAY contain any of the following fields:
         attaching this metadata; an explicit console-script override remains
         available for source producers that cannot expose it.
 
+    "cargo_manifest": <string>
+
+        Archive member path of the Cargo.toml selected by the Rust backend
+        (maturin or setuptools-rust).
+
+    "cargo_workspace_root": <string>
+
+        Archive member directory of the Cargo workspace root governing
+        `cargo_manifest`.
+
+    "cargo_workspace_root_rel": <string>
+
+        Worktree-relative Cargo workspace root directory (`.` for the
+        unpacked sdist root), passed to `build_helper.py` for injecting
+        `cargo_lock`.
+
+    "cargo_crates": [<dict>, ...]
+
+        External crates parsed from the declared `cargo_lock` or the
+        workspace-root Cargo.lock shipped in the sdist. Omitted (`None`) when
+        no lock is present, `[]` for a valid workspace-only lock with no
+        external crates.
+
 ## Default implementation
 
 The bundled `detect_native.py` implements this contract. It requires

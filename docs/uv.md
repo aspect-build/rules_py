@@ -516,20 +516,25 @@ uv.rust_toolchain(
 ```
 
 Every sdist whose build backend is maturin, or whose build requirements
-include setuptools-rust, then gets the toolchain and an
-exec-configured `rust_host_sysroot` layer wired into its build. In a cross
-build cargo also *compiles* code for the exec platform and runs it there
-(`build.rs` scripts, proc-macro crates); that layer supplies the exec
-platform's standard library next to the target's, the way rustup keeps
-several targets in one install. No `uv.override_package` entry is needed for
-Rust packages, and a Rust sdist in a module with no `uv.rust_toolchain()`
-covering its project fails while the repository is generated, naming the
-declaration to add. Only declared Rust builds count: an sdist that merely
-ships `.rs` files (zstandard's optional extension) gets no Rust wiring and
-builds as before. The crates the
-sdist's `Cargo.lock` pins on crates.io are fetched with their checksums while
-the repository is generated and vendored into it; cargo then builds offline,
-so the build needs no network and works under remote execution. A lock that
+include setuptools-rust, then gets the Rust toolchain resolved inside the
+wheel action's execution group (`TARGET_EXEC_GROUP`): `cargo`, `rustc`, and
+the target standard library come from the group's resolved Rust toolchain,
+and the execution platform's standard library (for `build.rs` scripts and
+proc-macro crates in cross builds) resolves against that same execution
+platform via `config.exec(exec_group = ...)`. No `uv.override_package` entry
+is needed for Rust packages; passing conflicting Rust toolchain variables in
+`uv.override_package(toolchains = ...)` or `env` while `uv.rust_toolchain()`
+is active fails explicitly, and a Rust sdist in a module with no
+`uv.rust_toolchain()` covering its project fails while the repository is
+generated, naming the declaration to add. Only declared Rust builds count:
+an sdist that merely ships `.rs` files (zstandard's optional extension) gets
+no Rust wiring and builds as before. The crates the
+sdist's workspace-root `Cargo.lock` pins on crates.io are fetched with their
+checksums while the repository is generated and vendored into it; cargo then
+builds offline, so the build needs no network and works under remote execution.
+Reproducibility is same-host across sandboxes (execroot paths are remapped and
+Cargo's `-C metadata` is preserved verbatim); symbol hash differences across
+distinct host triples are an upstream Cargo limitation. A lock that
 pins crates outside crates.io (git or path sources) is rejected. An sdist
 without a `Cargo.lock` builds with network access and a warning naming the
 `:cargo_lock` target of its generated repository. `bazel run` that target
