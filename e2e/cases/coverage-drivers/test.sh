@@ -96,5 +96,8 @@ for driver in pytest unittest; do
     check_coverage "//coverage-drivers:coverage_${driver}_subprocess_test" "bazel-testlogs/coverage-drivers/coverage_${driver}_subprocess_test/coverage.dat"
     check_subprocess "bazel-testlogs/coverage-drivers/coverage_${driver}_subprocess_test/coverage.dat"
 done
+# Too large for COVERAGE_PROCESS_CONFIG, the config reaches the subprocess in a file.
+check_coverage //coverage-drivers:coverage_pytest_subprocess_oversized_config_test bazel-testlogs/coverage-drivers/coverage_pytest_subprocess_oversized_config_test/coverage.dat
+check_subprocess bazel-testlogs/coverage-drivers/coverage_pytest_subprocess_oversized_config_test/coverage.dat
 
 echo "All coverage driver checks passed."
