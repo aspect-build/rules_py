@@ -192,12 +192,11 @@ def _py_layer_tier_impl(ctx):
         codecs[group_name] = codec
 
     if ctx.attr.default_compression:
-        default_source = "py_layer_tier.default_compression"
-        default_codec = parse_compression(ctx.attr.default_compression, default_source)
+        default_codec = parse_compression(ctx.attr.default_compression, "py_layer_tier.default_compression")
+        check_oci_compatible(default_codec, "<groups without compression>", "py_layer_tier.default_compression", ctx.attr.allow_non_oci_layers)
     else:
-        default_source = "--@rules_py//py:layer_compression"
-        default_codec = parse_compression_flag(ctx.attr._layer_compression[BuildSettingInfo].value, default_source)
-    check_oci_compatible(default_codec, "<groups without compression>", default_source, ctx.attr.allow_non_oci_layers)
+        # The flag accepts only OCI algorithms, so it needs no opt-in check.
+        default_codec = parse_compression_flag(ctx.attr._layer_compression[BuildSettingInfo].value, "--@rules_py//py:layer_compression")
 
     return [PyLayerTierInfo(
         whole_groups = whole_groups,
@@ -252,7 +251,10 @@ py_layer_tier = rule(
             doc = ("[algorithm] or [algorithm, level] for every layer whose group is not " +
                    "named in `compression` or `compressors`, with the same algorithms and " +
                    "levels as `compression`. Empty (the default) takes " +
-                   "`--@rules_py//py:layer_compression`, which defaults to gzip -6."),
+                   "`--@rules_py//py:layer_compression`, which defaults to gzip -6. That flag " +
+                   "covers every image in the build, so it accepts only OCI algorithms " +
+                   "(`gzip`, `zstd`, `none`); a non-OCI default goes here, with " +
+                   "`allow_non_oci_layers = True`."),
         ),
         "_layer_compression": attr.label(
             default = "//py:layer_compression",

@@ -9,7 +9,6 @@ load(
     "flag_zstd_test",
     "levelless_flag_rejected_test",
     "merged_pip_targets_test",
-    "non_oci_flag_allowed_test",
     "non_oci_flag_rejected_test",
     "oci_compressor_test",
     "pip_layers_flag_zstd_test",
@@ -17,6 +16,7 @@ load(
     "rule_attrs_test",
     "tier_compression_test",
     "tier_default_test",
+    "tier_non_oci_default_test",
     "unset_flag_test",
 )
 
@@ -722,25 +722,38 @@ tier_default_test(
 )
 
 py_layer_tier(
-    name = "non_oci_default_tier",
+    name = "xz_default_tier",
     allow_non_oci_layers = True,
     compression = {"interpreter": [
         "gzip",
         "1",
     ]},
+    default_compression = ["xz"],
     interpreter_group = "interpreter",
 )
 
 py_image_layer(
-    name = "non_oci_default_layers",
+    name = "xz_default_layers",
     allow_non_oci_layers = True,
     binary = ":app",
-    layer_tier = ":non_oci_default_tier",
+    layer_tier = ":xz_default_tier",
 )
 
-non_oci_flag_allowed_test(
-    name = "non_oci_flag_allowed_test",
-    target_under_test = ":non_oci_default_layers",
+tier_non_oci_default_test(
+    name = "tier_non_oci_default_test",
+    target_under_test = ":xz_default_layers",
+)
+
+py_layer_tier(
+    name = "xz_default_unopted_tier",
+    default_compression = ["xz"],
+    tags = ["manual"],
+)
+
+analysis_failure_test(
+    name = "tier_non_oci_default_rejected_test",
+    expected_error = "in py_layer_tier.default_compression, or set allow_non_oci_layers = True",
+    target_under_test = ":xz_default_unopted_tier",
 )
 
 py_layer_tier(
@@ -751,6 +764,17 @@ py_layer_tier(
 non_oci_flag_rejected_test(
     name = "non_oci_flag_rejected_test",
     target_under_test = ":plain_tier",
+)
+
+py_layer_tier(
+    name = "opted_in_tier",
+    allow_non_oci_layers = True,
+    tags = ["manual"],
+)
+
+non_oci_flag_rejected_test(
+    name = "non_oci_flag_rejected_on_opted_in_tier_test",
+    target_under_test = ":opted_in_tier",
 )
 
 levelless_flag_rejected_test(

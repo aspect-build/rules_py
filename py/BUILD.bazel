@@ -94,8 +94,10 @@ string_flag(
 )
 
 # Compression of every py_image_layer tar its py_layer_tier does not configure:
-# `algorithm` or `algorithm:level`, with the algorithms of py_layer_tier's
-# `compression`. The default keeps the gzip -6 layers, and their digests.
+# `algorithm` or `algorithm:level`, where `algorithm` is one of the OCI layer
+# formats (gzip, zstd, none). The flag covers every image in the build, so
+# non-OCI defaults go on a py_layer_tier's `default_compression` instead.
+# The default keeps the gzip -6 layers, and their digests.
 string_flag(
     name = "layer_compression",
     build_setting_default = DEFAULT_ALGORITHM + ":" + DEFAULT_LEVEL,

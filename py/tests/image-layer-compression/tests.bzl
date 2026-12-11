@@ -236,22 +236,23 @@ tier_default_test = analysistest.make(
     config_settings = {_LAYER_COMPRESSION: "none"},
 )
 
-def _non_oci_flag_allowed_impl(ctx):
+def _tier_non_oci_default_impl(ctx):
     env = analysistest.begin(ctx)
+
+    # What the flag's error recommends instead: a non-OCI default on an opted-in tier.
     _assert_tar_flags(env, "_default.tar.xz", ["--xz"])
     return analysistest.end(env)
 
-non_oci_flag_allowed_test = analysistest.make(
-    _non_oci_flag_allowed_impl,
-    config_settings = {_LAYER_COMPRESSION: "xz"},
-)
+tier_non_oci_default_test = analysistest.make(_tier_non_oci_default_impl)
 
 def _non_oci_flag_rejected_impl(ctx):
     env = analysistest.begin(ctx)
-    asserts.expect_failure(env, "is not an OCI layer format")
-    asserts.expect_failure(env, "--@rules_py//py:layer_compression, or set allow_non_oci_layers = True")
+    asserts.expect_failure(env, "--@rules_py//py:layer_compression must use one of gzip, none, zstd, got \"xz\"")
+    asserts.expect_failure(env, "set `default_compression = [\"xz\"]` and `allow_non_oci_layers = True` on a py_layer_tier")
     return analysistest.end(env)
 
+# The flag reaches every image, so no per-target opt-in can admit a non-OCI
+# value: the test runs against tiers with and without allow_non_oci_layers.
 non_oci_flag_rejected_test = analysistest.make(
     _non_oci_flag_rejected_impl,
     expect_failure = True,
