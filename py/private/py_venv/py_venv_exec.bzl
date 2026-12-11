@@ -13,7 +13,7 @@ load("//py/private:import_dirs_info.bzl", "ImportDirsInfo")
 load("//py/private:py_info.bzl", "PyInfo")
 load("//py/private:py_info_interop.bzl", "RulesPythonPyInfo", "get_transitive_sources", "has_py_info")
 load("//py/private:py_semantics.bzl", _py_semantics = "semantics")
-load("//py/private:pyc.bzl", "PRECOMPILE_ATTRS", "PYC_OUTPUT_GROUP", "PycInfo", "data_pyc_of", "precompile_mode", "pyc_of")
+load("//py/private:pyc.bzl", "PRECOMPILE_ATTRS", "PYC_OUTPUT_GROUP", "PycInfo", "data_pyc_of", "precompile_mode", "pyc_info", "pyc_of")
 load("//py/private:transitions.bzl", "reset_python_flags_transition", "venv_python_transition")
 load(":types.bzl", "VirtualenvInfo", "venv_root")
 
@@ -174,6 +174,17 @@ def _py_venv_exec_impl(ctx):
     elif precompile == "sourceless":
         runfiles = runfiles.merge(ctx.runfiles(transitive_files = data_pyc))
 
+    # Bytecode another ruleset produced is checked only where it ships.
+    data_infos = [pyc_info(target) for target in ctx.attr.data]
+    validations = depset(transitive = [venv[PycInfo].validations] + [
+        info.validations
+        for info in data_infos
+        if info and tag and info.tag == tag
+    ])
+    output_groups = {PYC_OUTPUT_GROUP: pyc}
+    if precompile != "off":
+        output_groups["_validation"] = validations
+
     instrumented_files_info = coverage_common.instrumented_files_info(
         ctx,
         source_attributes = ["main"],
@@ -206,7 +217,7 @@ def _py_venv_exec_impl(ctx):
             environment = passed_env,
             inherited_environment = inherited_env,
         ),
-        OutputGroupInfo(**{PYC_OUTPUT_GROUP: pyc}),
+        OutputGroupInfo(**output_groups),
         PycInfo(
             transitive = pyc,
             own = depset(),
@@ -216,6 +227,7 @@ def _py_venv_exec_impl(ctx):
             colocated = {},
             colocated_own = {},
             runfiles_without_pyc = runfiles_without_pyc,
+            validations = validations,
             tag = tag,
             runfiles_bytecode = depset(transitive = [pyc, data_pyc]) if precompile == "pycache" else depset(),
         ),

@@ -45,7 +45,7 @@ load(
 load("//py/private:providers.bzl", "PyWheelsInfo")
 load("//py/private:py_info.bzl", "PyInfo")
 load("//py/private:py_info_interop.bzl", "has_py_info")
-load("//py/private:pyc.bzl", "PycInfo")
+load("//py/private:pyc.bzl", "LegacyPycInfo", "PycInfo", "pyc_info")
 load("//py/private/py_venv:types.bzl", "VirtualenvInfo")
 load("//py/private/toolchain:types.bzl", "PY_TOOLCHAIN", "interpreter_files_and_version", "interpreter_symlinks")
 
@@ -554,8 +554,9 @@ def _layer_aspect_impl(target, ctx):
         plan = ctx.attr._layer_tier[PyLayerTierInfo]
         label_str = normalize_label(str(target.label))
         fp_group = plan.whole_groups.get(label_str, None)
-        own_pyc = target[PycInfo].own if PycInfo in target else depset()
-        own_replacing = target[PycInfo].sourceless_own if PycInfo in target else target[DefaultInfo].files
+        info = pyc_info(target)
+        own_pyc = info.own if info else depset()
+        own_replacing = info.sourceless_own if info else target[DefaultInfo].files
         if fp_group != None:
             own_fp.append(struct(
                 label = label_str,
@@ -638,6 +639,8 @@ _layer_aspect = aspect(
     },
     toolchains = [_TAR_TOOLCHAIN],
     toolchains_aspects = [PY_TOOLCHAIN],
+    # The bytecode pyc_aspect compiles for @rules_python deps.
+    required_aspect_providers = [[LegacyPycInfo]],
     provides = [_LayerInfo],
 )
 
