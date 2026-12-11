@@ -254,11 +254,14 @@ def collect_activated_extras(projectfile, lock_id, project_data, lock_data, defa
     """
 
     # If no dependency-groups are specified, use the lock members manifest, or just the self-list
-    dep_groups = project_data.get("dependency-groups", {
-        project_data["project"]["name"]: lock_data.get("manifest", {}).get("members", [
-            project_data["project"]["name"],
-        ]),
-    })
+    if "dependency-groups" in project_data:
+        dep_groups = project_data["dependency-groups"]
+    else:
+        dep_groups = {
+            project_data["project"]["name"]: lock_data.get("manifest", {}).get("members", [
+                project_data["project"]["name"],
+            ]),
+        }
 
     # Normalize dep groups to our dependency triples (graph keys)
     normalized_dep_groups = {}
@@ -272,8 +275,8 @@ def collect_activated_extras(projectfile, lock_id, project_data, lock_data, defa
 
     lockfile_group_versions = _extract_lockfile_group_versions(lock_id, lock_data)
 
-    # uv's conflict-routing label for each group, when the lock has conflicts.
-    conflict_extras = conflict_group_extras(project_data, lock_data)
+    # uv's conflict-routing label for each configuration, when the lock has conflicts.
+    conflict_extras = conflict_group_extras(project_data, lock_data, dep_groups)
 
     for group_name in dep_groups.keys():
         resolved_specs = resolve_dependency_group_specs(dep_groups, group_name)

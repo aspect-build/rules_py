@@ -110,23 +110,39 @@ def conflict_group_extra(project_name, group_name):
     project = _uv_normalize(project_name)
     return "group-{}-{}-{}".format(len(project), project, _uv_normalize(group_name))
 
-def conflict_group_extras(project_data, lock_data):
-    """Describes, for each dependency group, how uv routes it through conflicts.
+def _project_name(project_data, lock_data):
+    """Returns the root project name from pyproject.toml or a virtual lock root."""
+    name = project_data.get("project", {}).get("name")
+    if name:
+        return name
+    for pkg in lock_data.get("package", []):
+        source = pkg.get("source", {})
+        if source.get("virtual") == "." or source.get("editable") == ".":
+            return pkg.get("name")
+    return None
+
+def conflict_group_extras(project_data, lock_data, configurations = None):
+    """Describes, for each configuration, how uv routes it through conflicts.
 
     Args:
         project_data: The parsed `pyproject.toml`.
         lock_data: The parsed `uv.lock`.
+        configurations: Optional collection of configuration names being built
+            (for example from `collect_activated_extras`). Configurations not
+            declared in `[dependency-groups]` (such as a fallback project
+            configuration or `default`) receive an empty routing extra so every
+            conflict label evaluates to inactive (`extra == L` is false and
+            `extra != L` is true).
 
     Returns:
-        `{group_name: struct(extra, labels)}`, where `extra` is the group's own
-        conflict-routing extra and `labels` is every routing extra the lockfile
-        can name (one per item of its `conflicts` table). Empty when the
-        lockfile declares no conflicts, since uv then writes no routing
-        markers.
+        `{cfg_name: struct(extra, labels)}`, where `extra` is the group's own
+        conflict-routing extra (or `""` when no conflict group is active for
+        the configuration) and `labels` is every routing extra the lockfile can
+        name (one per item of its `conflicts` table). Empty when the lockfile
+        declares no conflicts, since uv then writes no routing markers.
     """
-    project_name = project_data.get("project", {}).get("name")
     conflicts = lock_data.get("conflicts", [])
-    if not conflicts or not project_name:
+    if not conflicts:
         return {}
 
     labels = {}
@@ -138,13 +154,33 @@ def conflict_group_extras(project_data, lock_data):
                 package = _uv_normalize(item["package"])
                 labels["extra-{}-{}-{}".format(len(package), package, _uv_normalize(item["extra"]))] = 1
 
-    return {
-        group_name: struct(
-            extra = conflict_group_extra(project_name, group_name),
+    if not labels:
+        return {}
+
+    project_name = _project_name(project_data, lock_data)
+    declared_groups = project_data.get("dependency-groups", {})
+    result = {}
+    if project_name:
+        for group_name in declared_groups:
+            result[group_name] = struct(
+                extra = conflict_group_extra(project_name, group_name),
+                labels = labels,
+            )
+
+    if configurations != None:
+        for cfg in configurations:
+            if cfg not in result and cfg not in declared_groups:
+                result[cfg] = struct(
+                    extra = "",
+                    labels = labels,
+                )
+    elif not declared_groups and project_name:
+        result[project_name] = struct(
+            extra = "",
             labels = labels,
         )
-        for group_name in project_data.get("dependency-groups", {}).keys()
-    }
+
+    return result
 
 def _names_only_conflict_labels(marker, labels):
     """Returns True if every `extra` term in a marker names a conflict label."""

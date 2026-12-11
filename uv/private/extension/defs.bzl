@@ -276,7 +276,7 @@ def _parse_projects(module_ctx, hub_specs):
 
             # Mapping from package to cfg to the SCC for that package in that cfg
             package_cfg_sccs = {}
-            conflict_extras = conflict_group_extras(project_data, lock_data)
+            conflict_extras = conflict_group_extras(project_data, lock_data, configuration_names)
             for cfg in configuration_names:
                 cfgd_marker_graph = activate_extras(marker_graph, activated_extras, cfg, conflict_extras.get(cfg))
                 cfgd_dep_to_scc, cfgd_scc_graph, cfgd_scc_deps = collect_sccs(cfgd_marker_graph)
