@@ -905,6 +905,18 @@ class RemapRustPathsTest(unittest.TestCase):
         self.assertEqual({}, env)
 
 
+class OpenBuildLogTest(unittest.TestCase):
+    def test_backend_output_that_is_not_utf8_is_read_back(self) -> None:
+        with build_helper._open_build_log() as log:
+            subprocess.run(
+                [sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'before \\xff after')"],
+                stdout=log,
+                check=True,
+            )
+            log.seek(0)
+            self.assertEqual("before \ufffd after", log.read())
+
+
 class StabilizeSbomsTest(unittest.TestCase):
     _SBOM = "pkg-1.0.dist-info/sboms/pkg.cyclonedx.json"
     _RECORD = "pkg-1.0.dist-info/RECORD"
