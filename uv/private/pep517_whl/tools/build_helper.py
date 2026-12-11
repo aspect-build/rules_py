@@ -528,6 +528,18 @@ platform.libc_ver = lambda *a, **k: ("", "")
 # packaging.tags derives its arch from sysconfig.get_platform() (already
 # faked via $_PYTHON_HOST_PLATFORM); only the manylinux gate needs the
 # top-level _manylinux hook packaging itself looks for.
+
+# For macOS, packaging.tags takes both the version and the arch from
+# platform.mac_ver(), which off macOS is ("", ("", "", ""), "") and crashes
+# int(""):
+# https://github.com/pypa/packaging/blob/25.0/src/packaging/tags.py#L408-L430
+# Empty means "not darwin".
+_macos_version = {macos_version!r}
+if _macos_version:
+    def _mac_ver(release="", versioninfo=("", "", ""), machine=""):
+        return (_macos_version, ("", "", ""), _machine)
+
+    platform.mac_ver = _mac_ver
 """
 
 _MANYLINUX_HOOK = """\
@@ -543,6 +555,21 @@ manylinux2010_compatible = False
 manylinux2014_compatible = False
 """
 
+# urllib.request imports _scproxy at module scope when sys.platform is darwin
+# (https://github.com/python/cpython/blob/v3.13.15/Lib/urllib/request.py#L2667-L2668).
+# The build runs on the host interpreter, which off macOS has no such
+# extension, so importing urllib.request fails. A non-macOS host has no
+# System Configuration proxy settings to report. urllib reads
+# exclude_simple and exceptions from the settings.
+_SCPROXY_STUB = """\
+def _get_proxy_settings():
+    return {"exclude_simple": False, "exceptions": ()}
+
+
+def _get_proxies():
+    return {}
+"""
+
 
 def _generate_cross_site(
     tmpdir: str,
@@ -550,7 +577,8 @@ def _generate_cross_site(
     target_cpu: str,
     macos_deployment_target: str | None = None,
 ) -> str:
-    """sitecustomize + _manylinux hook faking the target's runtime identity.
+    """sitecustomize, a _manylinux hook and, for a darwin target off macOS,
+    an _scproxy stub, faking the target's runtime identity.
 
     sysconfig is already faked via env vars CPython itself reads
     (_PYTHON_HOST_PLATFORM, _PYTHON_SYSCONFIGDATA_NAME), but setup.py
@@ -570,6 +598,14 @@ def _generate_cross_site(
     # setup.py scripts branch on platform.machine() == "arm64", and the
     # faked identity must agree with the wheel tag derived elsewhere.
     machine = "arm64" if target_os == "darwin" and target_cpu == "aarch64" else target_cpu
+    # packaging.tags wants a major.minor, and a deployment target may be a
+    # bare major. The kernel-release fallback is macOS 11, so the version
+    # string matches that baseline.
+    macos_version = ""
+    if target_os == "darwin":
+        macos_version = macos_deployment_target or "11.0"
+        if "." not in macos_version:
+            macos_version += ".0"
     _write_generated_file(
         path.join(site_dir, "sitecustomize.py"),
         _SITECUSTOMIZE_TEMPLATE.format(
@@ -577,8 +613,12 @@ def _generate_cross_site(
             sysname=_TITLECASE_OS.get(target_os, target_os),
             release=release,
             sys_platform=_SYS_PLATFORM.get(target_os, target_os),
+            macos_version=macos_version,
         ),
     )
+    # A macOS host has the real _scproxy; the stub would hide its proxies.
+    if target_os == "darwin" and sys.platform != "darwin":
+        _write_generated_file(path.join(site_dir, "_scproxy.py"), _SCPROXY_STUB)
     _write_generated_file(path.join(site_dir, "_manylinux.py"), _MANYLINUX_HOOK)
     return site_dir
 
