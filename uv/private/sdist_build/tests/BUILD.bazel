@@ -18,6 +18,7 @@ load(
     "lock_output_test",
     "missing_rust_toolchain_test",
     "pre_build_patch_cargo_layout_test",
+    "repo_metadata_reproducible_test",
     "rust_wiring_test",
 )
 
@@ -45,3 +46,5 @@ crate_vendoring_test(name = "crate_vendoring_test")
 missing_rust_toolchain_test(name = "missing_rust_toolchain_test")
 
 pre_build_patch_cargo_layout_test(name = "pre_build_patch_cargo_layout_test")
+
+repo_metadata_reproducible_test(name = "repo_metadata_reproducible_test")
