@@ -135,6 +135,49 @@ py_test(
     deps = [":wheel_lazy"],
 )
 
+# Regression: an aliased dep (every @pypi//<pkg> hub target is an alias) listed
+# in a lazy dep's lazy_deps must be recognized when present via an eager path
+# or directly in the executable's deps, and still fail when absent.
+py_library(
+    name = "alias_lazy_outer",
+    lazy_deps = [":wheel_lazy"],
+    deps = [":init"],
+)
+
+py_test(
+    name = "alias_closure_eager_dep_test",
+    srcs = ["wheel_lazy_test.py"],
+    main = "wheel_lazy_test.py",
+    deps = [
+        ":alias_lazy_outer",
+        ":c",
+    ],
+)
+
+py_test(
+    name = "alias_closure_direct_dep_test",
+    srcs = ["wheel_lazy_test.py"],
+    main = "wheel_lazy_test.py",
+    deps = [
+        ":alias_lazy_outer",
+        "@pypi//coverage",
+    ],
+)
+
+py_test(
+    name = "alias_closure_missing_bin",
+    srcs = ["wheel_lazy_test.py"],
+    main = "wheel_lazy_test.py",
+    tags = ["manual"],
+    deps = [":alias_lazy_outer"],
+)
+
+analysis_failure_test(
+    name = "alias_closure_missing_test",
+    expected_error = "coverage (in lazy_deps of @@//runtime:wheel_lazy)",
+    target_under_test = ":_alias_closure_missing_bin.venv",
+)
+
 # A file without PyInfo straight in lazy_deps: no aspect node carries it.
 filegroup(
     name = "lazy_data",

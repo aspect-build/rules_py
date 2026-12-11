@@ -10,7 +10,7 @@ Executables turn the summary into real dependencies, only with
 `--@rules_py//py:enable_lazy_deps`: without it no executable reads a node, and
 `lazy_deps` join `deps`.
 
-Three constraints of dormant dependencies, verified with Bazel 8.8.2 and 9.3,
+Two constraints of dormant dependencies, verified with Bazel 8.8.2 and 9.3,
 shape the node:
 
 - An attribute available to materializers (`for_dependency_resolution`)
@@ -18,9 +18,6 @@ shape the node:
   a `py_library`, a wheel or a `rules_python` target is refused with
   `prerequisite ... isn't`. A node therefore points at the nodes of its eager
   deps, never at the deps themselves.
-- Such an attribute is not configurable, so it cannot take a `select()`. An
-  executable points at an alias of its own node instead, whose `actual`
-  selects the node or an empty one on `--@rules_py//py:enable_lazy_deps`.
 - A materializer cannot read what another one materialized: an attribute with
   both `materializer` and `for_dependency_resolution = True` crashes analysis
   in Bazel 8.8.2 and 9.3 (https://github.com/bazelbuild/bazel/issues/33229) and
@@ -92,6 +89,9 @@ LAZY_LIBRARY_ATTRS = {
     "lazy_untraced": attr.bool(
         doc = "Internal, set by the macros: whether `deps` is a `select()`, which the lazy graph cannot follow.",
     ),
+    "dep_labels": attr.string_list(
+        doc = "Internal, set by the macros: the labels of `deps` as written, before aliases resolve, for the closure check.",
+    ),
     "_enable_lazy_deps": attr.label(default = "//py:enable_lazy_deps"),
 } if HAS_DORMANT_DEPS else {}
 
@@ -142,7 +142,7 @@ def lazy_closure_info(ctx, lazy_dep_labels, deps):
     ]
     return PyLazyClosureInfo(
         present = depset(
-            [str(label)] + [str(dep.label) for dep in deps],
+            [str(label)] + [str(dep.label) for dep in deps] + ctx.attr.dep_labels,
             transitive = [info.present for info in infos],
         ),
         required = depset(
@@ -178,7 +178,7 @@ def check_lazy_closure(ctx, targets):
         for dep in node[PyLazyGraphInfo].lazy.to_list()
     ]
     present = {label: True for label in depset(
-        [str(target.label) for target in targets] + requested,
+        [str(target.label) for target in targets] + requested + ctx.attr.dep_labels,
         transitive = [info.present for info in infos],
     ).to_list()}
     missing = {}
@@ -308,6 +308,15 @@ def _known_without_node(dep):
         return False
     return native.existing_rule(dep.name + LAZY_NODE_SUFFIX) == None
 
+def dep_labels(deps):
+    """The labels of `deps` as written, for the `dep_labels` attribute; empty for a `select()`.
+
+    For use in macros only: it resolves labels against the calling package.
+    """
+    if type(deps) not in ("list", "tuple"):
+        return []
+    return [str(native.package_relative_label(dep)) for dep in deps]
+
 def is_select(deps):
     """Whether a macro received `deps` as a `select()`, which no node can follow."""
     return deps != None and type(deps) not in ("list", "tuple")
@@ -337,14 +346,15 @@ def lazy_executable_kwargs(name, deps, visibility = None, testonly = None, decla
         return {}
     if is_select(deps):
         return {"lazy_untraced": True}
+    labels = {"dep_labels": dep_labels(deps)}
     if not lazy_graph_deps(
         [native.package_relative_label(dep) for dep in deps or []],
         native.package_relative_label(":" + name).repo_name,
     ):
-        return {}
+        return labels
     if declare_node:
         declare_lazy_node(name, deps, visibility = visibility, testonly = testonly)
-    return {"lazy_graph": select({
+    return labels | {"lazy_graph": select({
         LAZY_DEPS_ENABLED: [":" + name + LAZY_NODE_SUFFIX],
         "//conditions:default": [],
     })}
