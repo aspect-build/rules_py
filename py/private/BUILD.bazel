@@ -56,10 +56,16 @@ _py_test_rule(
 )
 
 # Read by each provisioned interpreter's runtime, which adds the bytecode of its
-# standard library under --@rules_py//py:precompile=pycache.
+# standard library under --@rules_py//py:precompile=pycache or =sourceless.
 config_setting(
     name = "precompile_pycache",
     flag_values = {"//py:precompile": "pycache"},
+    visibility = ["//visibility:public"],
+)
+
+config_setting(
+    name = "precompile_sourceless",
+    flag_values = {"//py:precompile": "sourceless"},
     visibility = ["//visibility:public"],
 )
 
@@ -129,6 +135,7 @@ bzl_library(
     name = "pyc",
     srcs = ["pyc.bzl"],
     deps = [
+        ":py_info_interop",
         "//py/private/toolchain:types",
         "@bazel_skylib//lib:paths",
         "@bazel_skylib//rules:common_settings",

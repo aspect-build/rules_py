@@ -6,10 +6,16 @@ beside the source), so the bytecode lands next to its source in runfiles and
 image layers without any remapping. Targets expose it as the `pyc` output
 group, built only when a consumer requests that group, and as `PycInfo`, which
 is what rules read from their deps.
+
+The same action also writes the legacy colocated `<stem>.pyc`, which CPython
+imports when the source is absent and the `sourceless` mode ships: both files
+hold the same bytecode, and the action runs only when a consumer requests
+either.
 """
 
 load("@bazel_skylib//lib:paths.bzl", "paths")
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
+load("//py/private:py_info_interop.bzl", "get_transitive_sources", "has_py_info")
 load("//py/private/toolchain:types.bzl", "EXEC_TOOLS_TOOLCHAIN", "PY_TOOLCHAIN")
 
 PYC_OUTPUT_GROUP = "pyc"
@@ -24,8 +30,12 @@ layer aspect) can put each `.pyc` wherever it puts the source beside it.""",
     fields = {
         "transitive": "depset[File]: bytecode of this target's sources and of its deps.",
         "own": "depset[File]: bytecode of this target's own first-party sources.",
-        "precompile": "The precompile mode of an executable, `\"off\"` or `\"pycache\"`; None for a library.",
+        "precompile": "The precompile mode of an executable, `\"off\"`, `\"pycache\"` or `\"sourceless\"`; None for a library.",
         "runfiles_without_pyc": "depset[File] | None: an executable's runfiles files without the bytecode it ships in `pycache` mode, for consumers that package sources alone (`py_pex_binary`); None for a library or venv.",
+        "sourceless": "depset[File]: what replaces the import sources of this target and its deps under `sourceless`: each compiled first-party source's colocated `.pyc`, every other source as it is.",
+        "sourceless_own": "depset[File]: the part of `sourceless` this target's own sources contribute.",
+        "colocated": "dict[str, File]: the colocated `.pyc` of this target's own sources and of its direct deps' own sources, by the runfiles path of the source each replaces; where a sourceless launcher finds its main.",
+        "colocated_own": "dict[str, File]: the part of `colocated` this target's own sources contribute.",
         "tag": "The cache tag (`cpython-313`) of the interpreter this target's bytecode is for; None without a Python toolchain.",
         "runfiles_bytecode": "depset[File] | None: the bytecode an executable ships in its runfiles, its `data`'s included; the image ships exactly this. None for a library or a venv that ships none.",
     },
@@ -33,7 +43,7 @@ layer aspect) can put each `.pyc` wherever it puts the source beside it.""",
 
 PYC_MODES = ["checked-hash", "unchecked-hash"]
 
-PRECOMPILE_MODES = ["off", "pycache"]
+PRECOMPILE_MODES = ["off", "pycache", "sourceless"]
 
 PYC_TOOLCHAINS = [
     config_common.toolchain_type(PY_TOOLCHAIN, mandatory = False),
@@ -59,12 +69,23 @@ PRECOMPILE_ATTRS = {
 
 `"pycache"` adds the `pyc` output group: each first-party source's PEP 3147
 `__pycache__/<stem>.<cache tag>.pyc`, beside the source, so imports load it
-instead of compiling. `"off"` ships sources alone. Unset (`""`) defers to
-`--@rules_py//py:precompile`, which defaults to `"off"`. The bytecode is
+instead of compiling. `"sourceless"` ships, in place of each such source, its
+legacy colocated `<stem>.pyc`, so no first-party source is in the runfiles;
+sources of other packages, which no target here compiles, ship as they are.
+Its bytecode is compiled unoptimized (`optimize=0`), so `-O` and
+`PYTHONOPTIMIZE` do not take effect on sourceless modules (Python still loads
+the colocated `.pyc`), and `bazel coverage` runs it as `"pycache"`, since
+coverage needs the sources.
+`"off"` ships sources alone. Unset (`""`) defers to
+`--@rules_py//py:precompile`, which defaults to `"off"`; tests and
+`py_pex_binary` targets turn a `"sourceless"` flag into `"pycache"`, since
+test runners find tests by source file names and a PEX packages sources, while
+explicit `precompile = "sourceless"` on a `py_pex_binary`'s binary fails
+analysis. The bytecode is
 compiled by the libraries themselves, so the mode never changes their
 configuration. The standard library's bytecode comes with the interpreter
-only under `--@rules_py//py:precompile=pycache`; this attribute cannot
-change the toolchain's configuration, so `"pycache"` here with the flag
+only under `--@rules_py//py:precompile=pycache` or `sourceless`; this attribute
+cannot change the toolchain's configuration, so setting it here with the flag
 `off` leaves the standard library uncompiled.
 """,
     ),
@@ -81,9 +102,25 @@ def precompile_mode(ctx):
         ctx: rule context.
 
     Returns:
-        `"off"` or `"pycache"`: the `precompile` attribute, else the flag.
+        `"off"`, `"pycache"` or `"sourceless"`: the `precompile` attribute,
+        else the flag, which applies to target configurations only, so exec
+        tools stay `"off"` unless their attribute says otherwise;
+        `"pycache"` in place of `"sourceless"` under `bazel coverage`, which
+        needs the sources, for a rule whose `sourceless_as_pycache` is set,
+        and for a test whose `"sourceless"` comes from the flag rather than
+        its own attribute.
     """
-    return ctx.attr.precompile or ctx.attr._precompile_flag[BuildSettingInfo].value
+    mode = ctx.attr.precompile
+    from_flag = not mode
+    if from_flag:
+        mode = "off" if ctx.configuration.is_tool_configuration() else ctx.attr._precompile_flag[BuildSettingInfo].value
+    if mode != "sourceless":
+        return mode
+    if ctx.configuration.coverage_enabled or getattr(ctx.attr, "sourceless_as_pycache", False):
+        return "pycache"
+    if from_flag and getattr(ctx.attr, "_test_ships_sources", False):
+        return "pycache"
+    return mode
 
 def data_pyc_of(targets, tag):
     """The `PycInfo` bytecode of `data` targets compiled for the cache tag `tag`.
@@ -185,52 +222,170 @@ def compile_pyc(ctx, srcs, deps):
         deps: targets whose `PycInfo` bytecode is carried transitively.
 
     Returns:
-        struct with `own`, the depset of the bytecode `srcs` compiled to;
-        `all`, that merged with the `PycInfo` bytecode of `deps`; and `tag`,
-        the runtime's cache tag or None. `own` and `all` are
-        empty of this target's files when no Python toolchain or exec-tools
-        toolchain resolved or their versions differ.
+        struct with `own`, the depset of the `__pycache__/` bytecode `srcs`
+        compiled to; `all`, that merged with the `PycInfo` bytecode of
+        `deps`; `sourceless`, `sourceless_own` and `colocated`, the `PycInfo`
+        fields of the same names; and `tag`, the runtime's cache tag or None. With no Python toolchain or
+        exec-tools toolchain, or when their versions differ, nothing
+        compiles, and `sourceless` keeps the sources.
     """
     transitive = _transitive_pyc(deps)
-    py_toolchain = ctx.toolchains[PY_TOOLCHAIN]
-    exec_toolchain = ctx.toolchains[EXEC_TOOLS_TOOLCHAIN]
-    runtime = getattr(py_toolchain, "py3_runtime", None) if py_toolchain else None
-    exec_runtime = getattr(exec_toolchain, "exec_runtime", None) if exec_toolchain else None
+    transitive_sourceless = [
+        dep[PycInfo].sourceless if PycInfo in dep else get_transitive_sources(dep)
+        for dep in deps
+        if PycInfo in dep or has_py_info(dep)
+    ]
+    colocated = {}
+    for dep in deps:
+        if PycInfo in dep:
+            colocated.update(dep[PycInfo].colocated_own)
+    runtime_srcs = [src for src in srcs if src.extension != "pyi"]
+
+    runtime, exec_runtime = _runtimes(ctx)
     tag = getattr(runtime, "pyc_tag", None) if runtime else None
-    if runtime == None or exec_runtime == None or not tag:
-        return struct(own = depset(), all = depset(transitive = transitive), tag = tag)
-    if not pyc_compatible(runtime.interpreter_version_info, getattr(exec_runtime, "interpreter_version_info", None)):
-        return struct(own = depset(), all = depset(transitive = transitive), tag = tag)
+    if exec_runtime == None:
+        sourceless_own = depset(runtime_srcs)
+        return struct(
+            own = depset(),
+            all = depset(transitive = transitive),
+            sourceless = depset(transitive = [sourceless_own] + transitive_sourceless),
+            sourceless_own = sourceless_own,
+            colocated = colocated,
+            colocated_own = {},
+            tag = tag,
+        )
 
     version = _expected_version(runtime.interpreter_version_info)
     mode = ctx.attr._pyc_invalidation_mode[BuildSettingInfo].value
     direct = []
-    for src in srcs:
+    replacing = []
+    colocated_own = {}
+    for src in runtime_srcs:
         relative = _package_relative_path(ctx, src)
         if relative == None:
+            replacing.append(src)
             continue
+        stem = paths.replace_extension(paths.basename(relative), "")
         pyc = ctx.actions.declare_file(paths.join(
             paths.dirname(relative),
             "__pycache__",
-            "{}.{}.pyc".format(paths.replace_extension(paths.basename(relative), ""), runtime.pyc_tag),
+            "{}.{}.pyc".format(stem, runtime.pyc_tag),
         ))
-        args = ctx.actions.args()
-        args.add_all(["-S", "-E", "-s", "-B"])
-        args.add(ctx.file._pyc_compile)
-        args.add("--invalidation-mode", mode)
-        args.add("--expect-version", version)
-        args.add(src)
-        args.add(src.short_path)
-        args.add(pyc)
-        ctx.actions.run(
-            outputs = [pyc],
-            inputs = depset([src, ctx.file._pyc_compile], transitive = [exec_runtime.files]),
-            executable = exec_runtime.interpreter,
-            arguments = [args],
-            mnemonic = "PyCompile",
-            progress_message = "Compiling {} to bytecode".format(src.short_path),
-            execution_requirements = {"supports-path-mapping": "1"},
-            toolchain = EXEC_TOOLS_TOOLCHAIN,
-        )
+        legacy = ctx.actions.declare_file(paths.join(paths.dirname(relative), stem + ".pyc"))
+        _compile(ctx, exec_runtime, src, [pyc, legacy], mode, version)
         direct.append(pyc)
-    return struct(own = depset(direct), all = depset(direct, transitive = transitive), tag = tag)
+        replacing.append(legacy)
+        colocated_own[src.short_path] = legacy
+    colocated.update(colocated_own)
+    sourceless_own = depset(replacing)
+    return struct(
+        own = depset(direct),
+        all = depset(direct, transitive = transitive),
+        sourceless = depset(transitive = [sourceless_own] + transitive_sourceless),
+        sourceless_own = sourceless_own,
+        colocated = colocated,
+        colocated_own = colocated_own,
+        tag = tag,
+    )
+
+def _runtimes(ctx):
+    """The target runtime and, when it can compile for it, the exec-tools runtime.
+
+    Returns:
+        (runtime, exec_runtime): the runtime of the Python toolchain or None,
+        and the exec-tools runtime, or None when there is no target runtime
+        with a cache tag or the two versions differ.
+    """
+    py_toolchain = ctx.toolchains[PY_TOOLCHAIN]
+    exec_toolchain = ctx.toolchains[EXEC_TOOLS_TOOLCHAIN]
+    runtime = getattr(py_toolchain, "py3_runtime", None) if py_toolchain else None
+    exec_runtime = getattr(exec_toolchain, "exec_runtime", None) if exec_toolchain else None
+    compilable = (
+        runtime != None and
+        exec_runtime != None and
+        getattr(runtime, "pyc_tag", None) and
+        pyc_compatible(runtime.interpreter_version_info, getattr(exec_runtime, "interpreter_version_info", None))
+    )
+    return runtime, (exec_runtime if compilable else None)
+
+def compile_sourceless_module(ctx, src, out_path):
+    """Compiles a module a rule generated to colocated bytecode at `out_path`.
+
+    For the Python modules a `sourceless` venv generates for itself, which
+    ship as bytecode like every compiled source.
+
+    Args:
+        ctx: rule context of a rule carrying `PYC_ATTRS` and `PYC_TOOLCHAINS`.
+        src: the generated `.py`.
+        out_path: the `.pyc` to declare, relative to the package.
+
+    Returns:
+        The declared `.pyc`, or None, declaring nothing, when nothing can
+        compile for the target runtime; the caller then ships `src` as it is,
+        as `compile_pyc` does.
+    """
+    runtime, exec_runtime = _runtimes(ctx)
+    if exec_runtime == None:
+        return None
+    out = ctx.actions.declare_file(out_path)
+    _compile(
+        ctx,
+        exec_runtime,
+        src,
+        [out],
+        ctx.attr._pyc_invalidation_mode[BuildSettingInfo].value,
+        _expected_version(runtime.interpreter_version_info),
+    )
+    return out
+
+def make_pyc_info(compiled, precompile = None, runfiles_without_pyc = None, runfiles_bytecode = None):
+    """The `PycInfo` of a target whose sources `compile_pyc` compiled.
+
+    Args:
+        compiled: the struct `compile_pyc` returned.
+        precompile: the target's mode, if it is an executable.
+        runfiles_without_pyc: the executable's runfiles files without its
+            bytecode, if it is one.
+        runfiles_bytecode: the bytecode the executable ships in its
+            runfiles, if it ships any.
+
+    Returns:
+        PycInfo
+    """
+    return PycInfo(
+        transitive = compiled.all,
+        own = compiled.own,
+        precompile = precompile,
+        sourceless = compiled.sourceless,
+        sourceless_own = compiled.sourceless_own,
+        colocated = compiled.colocated,
+        colocated_own = compiled.colocated_own,
+        runfiles_without_pyc = runfiles_without_pyc,
+        tag = compiled.tag,
+        runfiles_bytecode = runfiles_bytecode,
+    )
+
+def _compile(ctx, exec_runtime, src, outs, mode, version):
+    """Compiles `src` once and writes the same bytecode to each of `outs`.
+
+    The `__pycache__/` and colocated bytecode of a source are identical; one
+    action declaring both keeps the action graph the size of a single mode's.
+    """
+    args = ctx.actions.args()
+    args.add_all(["-S", "-E", "-s", "-B"])
+    args.add(ctx.file._pyc_compile)
+    args.add("--invalidation-mode", mode)
+    args.add("--expect-version", version)
+    args.add(src)
+    args.add(src.short_path)
+    args.add_all(outs)
+    ctx.actions.run(
+        outputs = outs,
+        inputs = depset([src, ctx.file._pyc_compile], transitive = [exec_runtime.files]),
+        executable = exec_runtime.interpreter,
+        arguments = [args],
+        mnemonic = "PyCompile",
+        progress_message = "Compiling {} to bytecode".format(src.short_path),
+        execution_requirements = {"supports-path-mapping": "1"},
+        toolchain = EXEC_TOOLS_TOOLCHAIN,
+    )
