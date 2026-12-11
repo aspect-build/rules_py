@@ -89,7 +89,7 @@ py_test(
     name = "standard_test",
     srcs = ["version_test.py"],
     # Matches the pin in requirements.txt.
-    env = {"EXPECT_DJANGO_VERSION": "4.2.7"},
+    env = {"EXPECT_DJANGO_VERSION": "4.2.30"},
     main = "version_test.py",
     package_collisions = "warning",
     resolutions = django_resolutions,

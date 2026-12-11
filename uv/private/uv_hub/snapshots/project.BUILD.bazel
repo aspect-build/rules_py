@@ -329,7 +329,7 @@ alias(
 alias(
     name = "django",
     actual = select({
-        "//private/dep_group:rules_py": "//private/sccs:django__4_2_15",
+        "//private/dep_group:rules_py": "//private/sccs:django__4_2_30",
     }),
     visibility = ["//visibility:public"],
 )
@@ -338,7 +338,7 @@ alias(
 alias(
     name = "django_whl",
     actual = select({
-        "//private/dep_group:rules_py": "@whl_install__rules_py__django__4_2_15//:whl",
+        "//private/dep_group:rules_py": "@whl_install__rules_py__django__4_2_30//:whl",
     }),
     visibility = ["//visibility:public"],
 )
@@ -1607,7 +1607,7 @@ alias(
 alias(
     name = "_package_zipp__0",
     actual = select({
-        "//private/markers:marker_2": "//private/sccs:zipp__3_23_0",
+        "//private/markers:marker_1": "//private/sccs:zipp__3_23_0",
         "//conditions:default": "//private/sccs:empty",
     }),
     visibility = ["//visibility:private"],
@@ -1617,7 +1617,7 @@ alias(
 alias(
     name = "_package_zipp_whl__0",
     actual = select({
-        "//private/markers:marker_2": "@whl_install__rules_py__zipp__3_23_0//:whl",
+        "//private/markers:marker_1": "@whl_install__rules_py__zipp__3_23_0//:whl",
         "//conditions:default": ":empty_whl",
     }),
     visibility = ["//visibility:private"],
@@ -1660,7 +1660,7 @@ filegroup(
         "@whl_install__rules_py__colorama__0_4_6//:whl",
         "@whl_install__rules_py__coverage__7_6_10//:whl",
         "@whl_install__rules_py__cowsay__6_1//:whl",
-        "@whl_install__rules_py__django__4_2_15//:whl",
+        "@whl_install__rules_py__django__4_2_30//:whl",
         "@whl_install__rules_py__exceptiongroup__1_3_1//:whl",
         "@whl_install__rules_py__fqdn__1_5_1//:whl",
         "@whl_install__rules_py__ftfy__6_2_0//:whl",

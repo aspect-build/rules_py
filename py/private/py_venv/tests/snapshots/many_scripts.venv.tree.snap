@@ -186,7 +186,6 @@ case $0 in
 esac
 exec "${script_dir}/python" -c 'import sys; from importlib import import_module; from operator import attrgetter; sys.argv[0] = "sqlformat"; sys.exit(attrgetter("main")(import_module("sqlparse.__main__"))())' "$@"
 ---
-LINK lib/python3.13/site-packages/Django-4.2.15.dist-info -> ../../../../../../../../../+uv+whl_install__rules_py__django__4_2_15/actual_install.install/lib/python3.13/site-packages/Django-4.2.15.dist-info
 LINK lib/python3.13/site-packages/_pytest -> ../../../../../../../../../+uv+whl_install__rules_py__pytest__8_1_1/actual_install.install/lib/python3.13/site-packages/_pytest
 LINK lib/python3.13/site-packages/arrow -> ../../../../../../../../../+uv+whl_install__rules_py__arrow__1_3_0/actual_install.install/lib/python3.13/site-packages/arrow
 LINK lib/python3.13/site-packages/arrow-1.3.0.dist-info -> ../../../../../../../../../+uv+whl_install__rules_py__arrow__1_3_0/actual_install.install/lib/python3.13/site-packages/arrow-1.3.0.dist-info
@@ -203,7 +202,8 @@ LINK lib/python3.13/site-packages/cowsay -> ../../../../../../../../../+uv+whl_i
 LINK lib/python3.13/site-packages/cowsay-6.1.dist-info -> ../../../../../../../../../+uv+whl_install__rules_py__cowsay__6_1/actual_install.install/lib/python3.13/site-packages/cowsay-6.1.dist-info
 LINK lib/python3.13/site-packages/dateutil -> ../../../../../../../../../+uv+whl_install__rules_py__python_dateutil__2_9_0_post0/actual_install.install/lib/python3.13/site-packages/dateutil
 LINK lib/python3.13/site-packages/dateutil-stubs -> ../../../../../../../../../+uv+whl_install__rules_py__types_python_dateutil__2_9_0_20240316/actual_install.install/lib/python3.13/site-packages/dateutil-stubs
-LINK lib/python3.13/site-packages/django -> ../../../../../../../../../+uv+whl_install__rules_py__django__4_2_15/actual_install.install/lib/python3.13/site-packages/django
+LINK lib/python3.13/site-packages/django -> ../../../../../../../../../+uv+whl_install__rules_py__django__4_2_30/actual_install.install/lib/python3.13/site-packages/django
+LINK lib/python3.13/site-packages/django-4.2.30.dist-info -> ../../../../../../../../../+uv+whl_install__rules_py__django__4_2_30/actual_install.install/lib/python3.13/site-packages/django-4.2.30.dist-info
 LINK lib/python3.13/site-packages/fqdn -> ../../../../../../../../../+uv+whl_install__rules_py__fqdn__1_5_1/actual_install.install/lib/python3.13/site-packages/fqdn
 LINK lib/python3.13/site-packages/fqdn-1.5.1.dist-info -> ../../../../../../../../../+uv+whl_install__rules_py__fqdn__1_5_1/actual_install.install/lib/python3.13/site-packages/fqdn-1.5.1.dist-info
 LINK lib/python3.13/site-packages/future -> ../../../../../../../../../+uv+whl_install__rules_py__future__1_0_0/actual_install.install/lib/python3.13/site-packages/future

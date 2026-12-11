@@ -149,7 +149,7 @@ py_library(
 alias(
     name = "_maybe__build__1_3_0__colorama",
     actual = select({
-        "//private/markers:marker_3": "//:colorama",
+        "//private/markers:marker_2": "//:colorama",
         "//conditions:default": ":empty",
     }),
     visibility = ["//:__subpackages__"],
@@ -220,7 +220,7 @@ py_library(
 alias(
     name = "_maybe__click__8_1_7__colorama",
     actual = select({
-        "//private/markers:marker_4": "//:colorama",
+        "//private/markers:marker_3": "//:colorama",
         "//conditions:default": ":empty",
     }),
     visibility = ["//:__subpackages__"],
@@ -273,13 +273,13 @@ py_library(
 )
 
 
-# scc: django__4_2_15
+# scc: django__4_2_30
 
 
 alias(
-    name = "_maybe__django__4_2_15__tzdata",
+    name = "_maybe__django__4_2_30__tzdata",
     actual = select({
-        "//private/markers:marker_4": "//:tzdata",
+        "//private/markers:marker_3": "//:tzdata",
         "//conditions:default": ":empty",
     }),
     visibility = ["//:__subpackages__"],
@@ -287,12 +287,12 @@ alias(
 
 
 py_library(
-    name = "django__4_2_15",
+    name = "django__4_2_30",
     deps = [
-        "@whl_install__rules_py__django__4_2_15//:install",
+        "@whl_install__rules_py__django__4_2_30//:install",
         "//:asgiref",
         "//:sqlparse",
-        ":_maybe__django__4_2_15__tzdata",
+        ":_maybe__django__4_2_30__tzdata",
     ],
     visibility = ["//:__subpackages__"],
 )
@@ -301,22 +301,11 @@ py_library(
 # scc: exceptiongroup__1_3_1
 
 
-alias(
-    name = "_maybe__exceptiongroup__1_3_1__typing_extensions",
-    actual = select({
-        "//private/markers:marker_5": "//:typing_extensions",
-        "//private/markers:marker_6": "//:typing_extensions",
-        "//conditions:default": ":empty",
-    }),
-    visibility = ["//:__subpackages__"],
-)
-
-
 py_library(
     name = "exceptiongroup__1_3_1",
     deps = [
         "@whl_install__rules_py__exceptiongroup__1_3_1//:install",
-        ":_maybe__exceptiongroup__1_3_1__typing_extensions",
+        "//:typing_extensions",
     ],
     visibility = ["//:__subpackages__"],
 )
@@ -400,22 +389,11 @@ py_library(
 # scc: importlib_metadata__8_7_1
 
 
-alias(
-    name = "_maybe__importlib_metadata__8_7_1__zipp",
-    actual = select({
-        "//private/markers:marker_2": "//:zipp",
-        "//private/markers:marker_6": "//:zipp",
-        "//conditions:default": ":empty",
-    }),
-    visibility = ["//:__subpackages__"],
-)
-
-
 py_library(
     name = "importlib_metadata__8_7_1",
     deps = [
         "@whl_install__rules_py__importlib_metadata__8_7_1//:install",
-        ":_maybe__importlib_metadata__8_7_1__zipp",
+        "//:zipp",
     ],
     visibility = ["//:__subpackages__"],
 )
@@ -572,7 +550,7 @@ py_library(
 alias(
     name = "_maybe__neptune__1_10_2__setuptools",
     actual = select({
-        "//private/markers:marker_7": "//:setuptools",
+        "//private/markers:marker_4": "//:setuptools",
         "//conditions:default": ":empty",
     }),
     visibility = ["//:__subpackages__"],
@@ -737,7 +715,7 @@ py_library(
 alias(
     name = "_maybe__pytest__8_1_1__colorama",
     actual = select({
-        "//private/markers:marker_4": "//:colorama",
+        "//private/markers:marker_3": "//:colorama",
         "//conditions:default": ":empty",
     }),
     visibility = ["//:__subpackages__"],
