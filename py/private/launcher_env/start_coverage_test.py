@@ -58,6 +58,21 @@ class StartCoverageTest(unittest.TestCase):
         self.coverage.Coverage.return_value.start.assert_called_once_with()
         self.assertEqual("{}", self.process_config)
 
+    def test_oversized_process_config_is_not_exported(self) -> None:
+        # One past the longest NAME=value string a child can be started with.
+        limit = rules_py_launcher_env._max_env_string_size()
+        fits = "x" * (limit - len("COVERAGE_PROCESS_CONFIG=") - 1)
+        serialize = self.coverage.Coverage.return_value.config.serialize
+
+        serialize.return_value = fits
+        self.start_coverage("pkg/a.py\n")
+        self.assertEqual(fits, self.process_config)
+
+        serialize.return_value = fits + "x"
+        cov = self.start_coverage("pkg/a.py\n")
+        self.assertIs(cov, self.coverage.Coverage.return_value)
+        self.assertIsNone(self.process_config)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -23,6 +23,8 @@ _absfile_mapping: dict[str, str] = {}
 
 _DEFAULT_DATA_FILE = ".coverage"
 
+_PROCESS_CONFIG_ENV = "COVERAGE_PROCESS_CONFIG"
+
 
 def _alias_dir() -> str | None:
     """A short directory to hold temp dir aliases, or None if this host won't
@@ -132,6 +134,22 @@ def advertise_sharding() -> None:
         Path(status).touch()
 
 
+def _max_env_string_size() -> int:
+    """Size of the longest `NAME=value` string a process can be started with.
+
+    Past it, starting any child fails while the variable is set: execve
+    returns E2BIG on Linux, and Windows rejects the variable.
+    """
+    if sys.platform == "win32":
+        return 32767
+    try:
+        page_size = os.sysconf("SC_PAGE_SIZE")
+    except (AttributeError, OSError, ValueError):
+        page_size = 4096
+    # Linux's MAX_ARG_STRLEN, which counts the terminating NUL.
+    return 32 * page_size
+
+
 def start_coverage(runfiles_root: str = os.curdir) -> "Coverage | None":
     """Start a coverage session over the files Bazel asked to instrument.
 
@@ -193,7 +211,17 @@ def start_coverage(runfiles_root: str = os.curdir) -> "Coverage | None":
     # Python subprocess that inherits this (xdist workers, subprocess.run).
     serialize = getattr(cov.config, "serialize", None)  # coverage >= 7.10.3
     if serialize is not None:
-        os.environ["COVERAGE_PROCESS_CONFIG"] = serialize()
+        process_config = serialize()
+        # The config holds every `include` path, so it grows with the manifest.
+        if len(_PROCESS_CONFIG_ENV) + len(process_config) + 2 <= _max_env_string_size():
+            os.environ[_PROCESS_CONFIG_ENV] = process_config
+        else:
+            print(
+                "WARNING: not measuring coverage of Python subprocesses: the coverage "
+                "config for %d instrumented files is too large for an environment variable."
+                % len(manifest_entries),
+                file=sys.stderr,
+            )
     return cov
 
 
