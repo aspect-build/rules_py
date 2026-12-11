@@ -466,6 +466,10 @@ def _rust_host_sysroot_test_impl(ctx):
 
 rust_host_sysroot_test = analysistest.make(_rust_host_sysroot_test_impl)
 
+_MAIN_VENDOR_LABEL = Label("@@//uv/private/pep517_whl/tests:__vendored_crates")
+_EXT_VENDOR_LABEL = Label("@@sdist_build__pkg//:vendored_crates")
+_EXT_NESTED_VENDOR_LABEL = Label("@@other_repo//sub/pkg:crates")
+
 def _vendored_crates_test_impl(ctx):
     env = analysistest.begin(ctx)
     target = analysistest.target_under_test(env)
@@ -488,6 +492,21 @@ def _vendored_crates_test_impl(ctx):
             lock = argv[argv.index("--cargo-lock") + 1]
             asserts.true(env, lock.endswith("/tests/Cargo.lock"), "got: " + lock)
             asserts.true(env, lock in inputs, "the Cargo.lock must be an action input")
+    asserts.equals(
+        env,
+        "uv/private/pep517_whl/tests/vendor",
+        cross_identity_test_util.vendor_dir(_MAIN_VENDOR_LABEL, "vendor"),
+    )
+    asserts.equals(
+        env,
+        "external/sdist_build__pkg/vendor",
+        cross_identity_test_util.vendor_dir(_EXT_VENDOR_LABEL, "vendor"),
+    )
+    asserts.equals(
+        env,
+        "external/other_repo/sub/pkg/custom/vendor",
+        cross_identity_test_util.vendor_dir(_EXT_NESTED_VENDOR_LABEL, "/custom/vendor/"),
+    )
     return analysistest.end(env)
 
 pep517_native_whl_vendored_crates_test = analysistest.make(_vendored_crates_test_impl)

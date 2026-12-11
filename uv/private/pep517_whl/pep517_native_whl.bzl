@@ -301,20 +301,17 @@ cross_detection_test_util = struct(
     cross_decision = _cross_decision,
 )
 
+def _vendor_dir(label, subdir):
+    """The execroot-relative vendor directory derived from the target's label without flattening files."""
+    parts = [p for p in (label.workspace_root, label.package, subdir.strip("/")) if p]
+    return "/".join(parts) if parts else None
+
 # Exposed for the unit tests in tests/pep517_whl_test.bzl only.
 cross_identity_test_util = struct(
     derive_python_host_platform = _derive_python_host_platform,
     target_python_artifacts = _target_python_artifacts,
+    vendor_dir = _vendor_dir,
 )
-
-def _vendor_dir(files):
-    """The `vendor/` root shared by the vendored crate files, from any one of them."""
-    for f in files.to_list():
-        marker = "/vendor/"
-        idx = f.path.find(marker)
-        if idx != -1:
-            return f.path[:idx + len(marker) - 1]
-    return None
 
 def _pep517_native_whl(ctx, exec_group_rust_toolchain = None):
     archive = ctx.file.src
@@ -383,15 +380,21 @@ def _pep517_native_whl(ctx, exec_group_rust_toolchain = None):
     cross_args = []
     cargo_args = []
     if ctx.attr.vendored_crates:
-        vendored = ctx.attr.vendored_crates[DefaultInfo].files
-        extra_inputs.append(vendored)
-        vendor_dir = _vendor_dir(vendored)
+        extra_inputs.append(ctx.attr.vendored_crates[DefaultInfo].files)
+        vendor_dir = _vendor_dir(ctx.attr.vendored_crates.label, ctx.attr.vendored_crates_dir)
         if vendor_dir:
             cargo_args = ["--cargo-vendor-dir", vendor_dir]
     if ctx.file.cargo_lock:
         extra_inputs.append(depset([ctx.file.cargo_lock]))
         cargo_args = cargo_args + ["--cargo-lock", ctx.file.cargo_lock.path]
     execution_requirements = {}
+
+    # A hermetic C++ toolchain reaches its libc headers, crt objects and
+    # runtime only through its action flags, so native builds need them too.
+    # Native builds keep the backend's self-discovery when `env` replaces the
+    # toolchain's compiler (its flags may not suit another driver) or the
+    # provider has no feature configuration to derive flags from. cl.exe
+    # takes no GNU-style flags: the MSVC branch below runs instead.
     native_toolchain_flags = (
         hasattr(cc_toolchain, "ar_executable") and
         "CC" not in ctx.attr.env and
@@ -418,6 +421,9 @@ def _pep517_native_whl(ctx, exec_group_rust_toolchain = None):
         interpreter_include = _EXECROOT_MARKER + "\\" + artifacts.include_dir.replace("/", "\\")
         interpreter_lib = _EXECROOT_MARKER + "\\" + artifacts.lib_dir.replace("/", "\\")
 
+        # An explicit `env` entry comes first, so the package can shadow the
+        # toolchain's directories without dropping them. With neither, the
+        # inherited PATH stays.
         for key, entries in (
             ("PATH", [msvc_layer.path]),
             ("INCLUDE", [msvc_layer.include, interpreter_include]),
@@ -563,6 +569,10 @@ PEP517_NATIVE_WHL_ATTRS = PEP517_WHL_ATTRS | {
               "`.cargo-checksum.json`), as sdist_build materializes it from the sdist's " +
               "Cargo.lock. The build runs cargo offline against it.",
     ),
+    "vendored_crates_dir": attr.string(
+        default = "vendor",
+        doc = "Package-relative path of the cargo vendor directory exposed by `vendored_crates`.",
+    ),
     "_platform_libc": attr.label(
         default = "//uv/private/constraints/platform:platform_libc",
         doc = "Read in cross mode to pick the rust target triple (gnu vs musl).",
@@ -585,14 +595,6 @@ TARGET_EXEC_GROUP_TYPES = [
     config_common.toolchain_type(_CC_TOOLCHAIN_TYPE, mandatory = False),
 ]
 
-# Cross-compilation of sdists is intentionally unsupported: PEP 517
-# build backends (setuptools, meson-python, etc.) have no standard
-# mechanism for cross-compilation, Python headers for the target
-# platform are not readily available, and output wheel tags would
-# need to encode the target platform with no upstream tooling
-# support. Packages that need cross-compiled native extensions should
-# publish pre-built wheels for their target platforms instead.
-#
 # Detection inputs: NATIVE_BUILD_TOOLCHAIN has matching
 # exec_compatible_with and target_compatible_with, so it resolves
 # exactly when the exec and target platforms match — optional, its

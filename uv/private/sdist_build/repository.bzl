@@ -311,15 +311,29 @@ load("@rules_py//uv/private/pep517_whl:rust_native_whl.bzl", "make_rust_native_w
 pep517_rust_native_whl = make_rust_native_whl_rule(Label("{rust_toolchain_type}"))
 """
 
-def _cargo_lock_wiring(repo_name, crates, cargo_lock, rust_wired):
+def _cargo_lock_wiring(repo_name, crates, cargo_lock, rust_wired, is_native = True):
     """Decide crate vendoring, cargo_lock forwarding, warnings, and errors.
 
     Preserves the three-state lock result across the repo boundary:
     `crates == None` (no lock), `crates == []` (valid workspace-only lock with
     no external registry crates), and non-empty `crates` (external crates to
     vendor). An explicitly declared `cargo_lock` is either forwarded to the
-    build action or rejected with an actionable error.
+    build action or rejected with an actionable error, including for
+    pure-Python builds.
     """
+    if not is_native:
+        if cargo_lock != None:
+            return struct(
+                vendor = False,
+                cargo_lock_attr = "",
+                warning = None,
+                error = (
+                    "sdist_build for '{}': `cargo_lock` was declared ({}) but this sdist is configured as pure-Python (not native). " +
+                    "Remove `cargo_lock` or configure this source distribution as native."
+                ).format(repo_name, cargo_lock),
+            )
+        return struct(vendor = False, cargo_lock_attr = "", warning = None, error = None)
+
     if not rust_wired:
         if cargo_lock != None:
             return struct(
@@ -362,23 +376,14 @@ def _cargo_lock_wiring(repo_name, crates, cargo_lock, rust_wired):
         error = None,
     )
 
-def _rust_toolchain_type_label(rust_toolchain, rust_toolchain_type = None):
-    """The `rust_toolchain_type` resolved in the wheel action's execution group.
-
-    Uses the explicitly declared `rust_toolchain_type` when provided. Otherwise
-    accepts only a `//rust/toolchain:*` target in an external repository (the
-    `rules_rust` / `rules_rs` layout) and derives `@@<repo>//rust:toolchain_type`
-    from it.
-    """
-    if rust_toolchain_type != None:
-        return rust_toolchain_type
-    if rust_toolchain.repo_name and rust_toolchain.package == "rust/toolchain":
-        return Label("@@%s//rust:toolchain_type" % rust_toolchain.repo_name)
-    fail(
-        "sdist_build: cannot infer `rust_toolchain_type` from '{}'; pass `toolchain_type` on `uv.rust_toolchain()` explicitly.".format(
+def _missing_rust_toolchain_type(repo_name, rust_toolchain, rust_toolchain_type):
+    """The error when `rust_toolchain` is set without `rust_toolchain_type`, or None."""
+    if rust_toolchain != None and rust_toolchain_type == None:
+        return "sdist_build for '{}': `rust_toolchain` ({}) requires `rust_toolchain_type`.".format(
+            repo_name,
             rust_toolchain,
-        ),
-    )
+        )
+    return None
 
 def _lock_output(cargo_lock):
     """Workspace-relative path of a `uv.override_package(cargo_lock = ...)` label, or "".
@@ -429,6 +434,8 @@ def _rust_wiring(rust_toolchain, inspection, toolchains, src = "", lock_output =
     """
     if not (rust_toolchain and _is_rust_build(inspection)):
         return struct(load_stmt = "", target = "", toolchains = list(toolchains), rule_name = None, rust_bzl = "")
+    if rust_toolchain_type == None:
+        fail("sdist_build: `rust_toolchain` ({}) requires `rust_toolchain_type`.".format(rust_toolchain))
     target = """
 rust_host_sysroot(
     name = "rust_host_sysroot",
@@ -457,7 +464,7 @@ cargo_lock_generator(
         toolchains = [str(rust_toolchain), ":rust_host_sysroot"] + [t for t in toolchains if t != str(rust_toolchain)],
         rule_name = "pep517_rust_native_whl",
         rust_bzl = _RUST_NATIVE_WHL_BZL.format(
-            rust_toolchain_type = _rust_toolchain_type_label(rust_toolchain, rust_toolchain_type),
+            rust_toolchain_type = rust_toolchain_type,
         ),
     )
 
@@ -604,9 +611,13 @@ def _sdist_build_impl(repository_ctx):
         toolchains = list(repository_ctx.attr.extra_toolchains)
         extra_env = repository_ctx.attr.extra_env
         rust_toolchain = repository_ctx.attr.rust_toolchain
+        rust_toolchain_type = repository_ctx.attr.rust_toolchain_type
         missing = _missing_rust_toolchain(repository_ctx.name, rust_toolchain, inspection, toolchains)
         if missing:
             fail(missing)
+        missing_type = _missing_rust_toolchain_type(repository_ctx.name, rust_toolchain, rust_toolchain_type)
+        if missing_type:
+            fail(missing_type)
         rust = _rust_wiring(
             rust_toolchain,
             inspection,
@@ -615,7 +626,7 @@ def _sdist_build_impl(repository_ctx):
             lock_output = _lock_output(repository_ctx.attr.cargo_lock),
             pre_build_patches = repository_ctx.attr.pre_build_patches,
             pre_build_patch_strip = repository_ctx.attr.pre_build_patch_strip,
-            rust_toolchain_type = repository_ctx.attr.rust_toolchain_type,
+            rust_toolchain_type = rust_toolchain_type,
         )
         rust_layer_load = rust.load_stmt
         rust_layer_target = rust.target
@@ -623,24 +634,6 @@ def _sdist_build_impl(repository_ctx):
         rust_wired = rust.load_stmt != ""
         if rust.rust_bzl:
             repository_ctx.file("rust_native_whl.bzl", content = rust.rust_bzl)
-        crates = inspection.get("cargo_crates") if inspection else None
-        lock_wiring = _cargo_lock_wiring(
-            repository_ctx.name,
-            crates,
-            repository_ctx.attr.cargo_lock,
-            rust_wired,
-        )
-        if lock_wiring.error:
-            fail(lock_wiring.error)
-        if lock_wiring.vendor:
-            _vendor_crates(repository_ctx, crates)
-            vendored_crates_target = _VENDORED_CRATES_TARGET
-            vendored_crates_attr = _VENDORED_CRATES_ATTR
-        if lock_wiring.cargo_lock_attr:
-            vendored_crates_attr += lock_wiring.cargo_lock_attr
-        if lock_wiring.warning:
-            # buildifier: disable=print
-            print(lock_wiring.warning)
         cc_deps = repository_ctx.attr.extra_cc_deps
         if toolchains:
             toolchain_attrs = """
@@ -657,6 +650,26 @@ def _sdist_build_impl(repository_ctx):
     ],""".format(
                 cc_deps = "\n".join(["        {},".format(repr(d)) for d in cc_deps]),
             )
+
+    crates = inspection.get("cargo_crates") if (is_native and inspection) else None
+    lock_wiring = _cargo_lock_wiring(
+        repository_ctx.name,
+        crates,
+        repository_ctx.attr.cargo_lock,
+        rust_wired,
+        is_native = is_native,
+    )
+    if lock_wiring.error:
+        fail(lock_wiring.error)
+    if lock_wiring.vendor:
+        _vendor_crates(repository_ctx, crates)
+        vendored_crates_target = _VENDORED_CRATES_TARGET
+        vendored_crates_attr = _VENDORED_CRATES_ATTR
+    if lock_wiring.cargo_lock_attr:
+        vendored_crates_attr += lock_wiring.cargo_lock_attr
+    if lock_wiring.warning:
+        # buildifier: disable=print
+        print(lock_wiring.warning)
 
     resource_set_attr = ""
     if repository_ctx.attr.resource_set != "default":
@@ -826,6 +839,7 @@ sdist_build_test_util = struct(
     is_rust_build = _is_rust_build,
     lock_output = _lock_output,
     missing_rust_toolchain = _missing_rust_toolchain,
+    missing_rust_toolchain_type = _missing_rust_toolchain_type,
     normalize_requirement = _normalize_requirement,
     rust_wiring = _rust_wiring,
 )

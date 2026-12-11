@@ -116,7 +116,7 @@ def _rust_wiring_test_impl(ctx):
     asserts.equals(env, [], not_rust.toolchains)
     asserts.equals(env, None, not_rust.rule_name, "a non-Rust backend: the plain rule applies")
 
-    on = wiring(_TOOLCHAIN_LABEL, rust_inspection, ["//x:jdk", _TOOLCHAIN_CANONICAL])
+    on = wiring(_TOOLCHAIN_LABEL, rust_inspection, ["//x:jdk", _TOOLCHAIN_CANONICAL], rust_toolchain_type = _TOOLCHAIN_TYPE_LABEL)
     asserts.true(env, "rust_layer.bzl" in on.load_stmt and "rust_host_sysroot" in on.load_stmt, "load() for the layer rule")
     asserts.true(
         env,
@@ -137,7 +137,7 @@ def _rust_wiring_test_impl(ctx):
         "the generated .bzl pins the project's rust toolchain type; got: " + on.rust_bzl,
     )
 
-    with_src = wiring(_TOOLCHAIN_LABEL, {"build_backend": "maturin", "cargo_manifest": "pkg-1.0/Cargo.toml"}, [], src = "@@sdist__pkg//file")
+    with_src = wiring(_TOOLCHAIN_LABEL, {"build_backend": "maturin", "cargo_manifest": "pkg-1.0/Cargo.toml"}, [], src = "@@sdist__pkg//file", rust_toolchain_type = _TOOLCHAIN_TYPE_LABEL)
     asserts.true(
         env,
         'cargo_lock_generator(\n    name = "cargo_lock",\n    manifest = "pkg-1.0/Cargo.toml",\n    rust_toolchain = "{}",\n    sdist = "@@sdist__pkg//file",\n)'.format(_TOOLCHAIN_CANONICAL) in with_src.target,
@@ -151,13 +151,14 @@ def _rust_wiring_test_impl(ctx):
         src = "@@sdist__pkg//file",
         pre_build_patches = ["//third_party:dep.patch"],
         pre_build_patch_strip = 2,
+        rust_toolchain_type = _TOOLCHAIN_TYPE_LABEL,
     )
     asserts.true(
         env,
         'pre_build_patches = ["//third_party:dep.patch"],\n    pre_build_patch_strip = 2,' in with_patches.target,
         "the generator locks the patched sources, the same ones the wheel build sees; got: " + with_patches.target,
     )
-    declared = wiring(_TOOLCHAIN_LABEL, rust_inspection, [], src = "@@sdist__pkg//file", lock_output = "third_party/pkg.Cargo.lock")
+    declared = wiring(_TOOLCHAIN_LABEL, rust_inspection, [], src = "@@sdist__pkg//file", lock_output = "third_party/pkg.Cargo.lock", rust_toolchain_type = _TOOLCHAIN_TYPE_LABEL)
     asserts.true(
         env,
         '    name = "cargo_lock",\n    output = "third_party/pkg.Cargo.lock",\n' in declared.target,
@@ -243,6 +244,16 @@ def _missing_rust_toolchain_test_impl(ctx):
     asserts.true(env, msg != None and "its build backend is maturin" in msg and "uv.rust_toolchain(toolchain" in msg, "got: {}".format(msg))
     msg = missing("r", "", st_rust, [])
     asserts.true(env, msg != None and "setuptools-rust is among its declared build requirements" in msg, "got: {}".format(msg))
+
+    missing_type = sdist_build_test_util.missing_rust_toolchain_type
+    asserts.equals(env, None, missing_type("r", None, None))
+    asserts.equals(env, None, missing_type("r", _TOOLCHAIN_LABEL, _TOOLCHAIN_TYPE_LABEL))
+    type_err = missing_type("r", _TOOLCHAIN_LABEL, None)
+    asserts.true(
+        env,
+        type_err != None and "requires `rust_toolchain_type`" in type_err,
+        "rust_toolchain without rust_toolchain_type must fail; got: {}".format(type_err),
+    )
     return unittest.end(env)
 
 missing_rust_toolchain_test = unittest.make(_missing_rust_toolchain_test_impl)
@@ -317,6 +328,19 @@ def _cargo_lock_wiring_test_impl(ctx):
     asserts.equals(env, "", plain_native.cargo_lock_attr)
     asserts.equals(env, None, plain_native.warning)
     asserts.equals(env, None, plain_native.error)
+
+    declared_pure_python = wire("r", [crate], _NESTED_LOCK, False, is_native = False)
+    asserts.true(
+        env,
+        declared_pure_python.error != None and "pure-Python" in declared_pure_python.error,
+        "a declared cargo_lock on a pure-Python sdist must fail explicitly; got: {}".format(declared_pure_python.error),
+    )
+
+    plain_pure_python = wire("r", None, None, False, is_native = False)
+    asserts.false(env, plain_pure_python.vendor)
+    asserts.equals(env, "", plain_pure_python.cargo_lock_attr)
+    asserts.equals(env, None, plain_pure_python.warning)
+    asserts.equals(env, None, plain_pure_python.error)
     return unittest.end(env)
 
 cargo_lock_wiring_test = unittest.make(_cargo_lock_wiring_test_impl)
