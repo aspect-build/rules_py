@@ -703,6 +703,10 @@ def _compiler_env(
             env.pop(key, None)
         env["DISTUTILS_USE_SDK"] = "1"
         env["MSSdk"] = "1"
+        # rustc otherwise links with an installed Visual Studio's link.exe, which
+        # a hermetic cl.exe build must not depend on. A package's own env wins.
+        for arch in ("X86_64", "AARCH64"):
+            env.setdefault("CARGO_TARGET_{}_PC_WINDOWS_MSVC_LINKER".format(arch), "rust-lld")
         _add_cargo_and_ant(env, tmpdir)
         return env
 
