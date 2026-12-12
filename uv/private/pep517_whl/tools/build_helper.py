@@ -24,7 +24,7 @@ import sys
 import textwrap
 import zipfile
 from os import chmod, defpath, listdir, makedirs, path, pathsep
-from subprocess import CalledProcessError, check_call, check_output, STDOUT, run
+from subprocess import CalledProcessError, check_call, check_output, list2cmdline, STDOUT, run
 from tempfile import TemporaryFile
 from urllib.parse import quote
 
@@ -649,6 +649,120 @@ def _add_cargo_and_ant(env: dict[str, str], tmpdir: str) -> None:
         env["PATH"] = pathsep.join([ant_bin_dir, env.get("PATH", defpath)])
 
 
+def _clang_cl_path_flag(flag: str) -> str:
+    """Absolutize an execroot-relative path flag: CL and _LINK_ are read after the backend chdirs."""
+    for prefix in ("/imsvc", "/clang:", "/LIBPATH:", "/I"):
+        value = flag[len(prefix):]
+        if flag.startswith(prefix) and value and not path.isabs(value) and path.exists(value):
+            return prefix + path.abspath(value)
+    return flag
+
+
+# setuptools' MSVC compiler only runs cl.exe, link.exe and lib.exe, looked up
+# through the module-level _find_exe; it ignores CC (pypa/setuptools#2065).
+# Patch that lookup in every module that defines it: setuptools >= 75 moved
+# it to compilers.C.msvc and left _msvccompiler as a re-exporting shim, and
+# `distutils.*` is the stdlib copy or setuptools' distutils hack.
+_CLANG_CL_SITECUSTOMIZE = """\
+import importlib.abc
+import importlib.machinery
+import sys
+
+_TOOLS = {tools!r}
+_MSVC_MODULES = (
+    "distutils._msvccompiler",
+    "distutils.compilers.C.msvc",
+    "setuptools._distutils._msvccompiler",
+    "setuptools._distutils.compilers.C.msvc",
+)
+
+
+class _ClangClFinder(importlib.abc.MetaPathFinder):
+    def find_spec(self, name, import_path, target=None):
+        if name not in _MSVC_MODULES:
+            return None
+        spec = importlib.machinery.PathFinder.find_spec(name, import_path)
+        if spec is None or spec.loader is None:
+            return spec
+        exec_module = spec.loader.exec_module
+
+        def patched(module):
+            exec_module(module)
+            find_exe = vars(module).get("_find_exe")
+            if find_exe is not None:
+                module._find_exe = lambda exe, paths=None: _TOOLS.get(exe.lower()) or find_exe(exe, paths)
+
+        spec.loader.exec_module = patched
+        return spec
+
+
+sys.meta_path.insert(0, _ClangClFinder())
+"""
+
+
+def _load_clang_cl_flags(flags_path: str, execroot_marker: str | None) -> dict[str, list[str]]:
+    """Load the rule's clang-cl flag lists, which keep each toolchain flag whole."""
+    import json
+
+    with open(flags_path, encoding="utf-8") as f:
+        raw = json.load(f)
+    execroot = os.getcwd()
+    return {
+        key: [flag.replace(execroot_marker, execroot) if execroot_marker else flag for flag in raw.get(key, [])]
+        for key in ("cflags", "cxxflags", "ldshared_flags")
+    }
+
+
+def _clang_cl_env(env: dict[str, str], tmpdir: str, flags: dict[str, list[str]]) -> None:
+    """Point setuptools' MSVC compiler at the clang-cl toolchain.
+
+    setuptools gets the toolchain's tools through a generated sitecustomize,
+    and its compile and link flags through CL and _LINK_, which clang-cl and
+    lld-link read with Windows command-line quoting.
+    """
+    if not env.get("CC"):
+        print(
+            "Error: --clang-cl-flags needs CC, the toolchain's clang-cl, but the C++ toolchain has no c_compile tool.",
+            file=sys.stderr,
+        )
+        exit(1)
+    cc = _absolutize_path(env["CC"])
+    llvm_bin = path.dirname(cc)
+    tools = {
+        "cl.exe": cc,
+        "link.exe": path.join(llvm_bin, "lld-link.exe"),
+        "lib.exe": path.join(llvm_bin, "llvm-lib.exe"),
+    }
+    site_dir = path.join(tmpdir, ".clang_cl_site")
+    _write_generated_file(path.join(site_dir, "sitecustomize.py"), _CLANG_CL_SITECUSTOMIZE.format(tools=tools))
+    env["PYTHONPATH"] = pathsep.join(entry for entry in (site_dir, env.get("PYTHONPATH")) if entry)
+
+    cxx_flags = flags["cxxflags"]
+    libcxx_includes = []
+    for i, flag in enumerate(cxx_flags[:-1]):
+        if flag == "/clang:-isystem":
+            libcxx_includes += [flag, cxx_flags[i + 1]]
+    compile_flags = [flag for flag in flags["cflags"] if flag != "-fPIC"] + libcxx_includes
+    env["CL"] = list2cmdline([_clang_cl_path_flag(flag) for flag in compile_flags])
+
+    link_flags = []
+    ldshared = flags["ldshared_flags"]
+    for i, flag in enumerate(ldshared):
+        # _LINK_ reaches executable links too; setuptools passes /DLL itself.
+        if flag == "/clang:-Xlinker" and i + 1 < len(ldshared) and ldshared[i + 1] != "/clang:/DLL":
+            link_flags.append(ldshared[i + 1].removeprefix("/clang:"))
+        elif flag.startswith("-resource-dir="):
+            resource_dir = flag.split("=", 1)[1]
+            for runtime_dir in ("lib/windows", "lib/x86_64-pc-windows-msvc"):
+                if path.isdir(path.join(resource_dir, runtime_dir)):
+                    link_flags.append("/LIBPATH:" + path.abspath(path.join(resource_dir, runtime_dir)))
+    env["_LINK_"] = list2cmdline([_clang_cl_path_flag(flag) for flag in link_flags])
+
+    # rustc otherwise links with an installed Visual Studio's link.exe, which reads _LINK_ too.
+    for arch in ("X86_64", "AARCH64"):
+        env["CARGO_TARGET_{}_PC_WINDOWS_MSVC_LINKER".format(arch)] = tools["link.exe"]
+
+
 def _compiler_env(
     tmpdir: str,
     execroot_marker: str | None = None,
@@ -657,6 +771,7 @@ def _compiler_env(
     target_cpu: str = "",
     msvc: bool = False,
     toolchain_flags: bool = False,
+    clang_cl_flags: str | None = None,
 ) -> dict[str, str]:
     env = dict(os.environ)
     if execroot_marker:
@@ -703,6 +818,9 @@ def _compiler_env(
     # helper still runs there; bare tool names deliberately remain on PATH.
     _absolutize_tool_paths(env)
 
+    if clang_cl_flags:
+        _clang_cl_env(env, tmpdir, _load_clang_cl_flags(clang_cl_flags, execroot_marker))
+        msvc = True
     if msvc:
         # setuptools finds cl.exe through PATH, INCLUDE and LIB from the
         # toolchain, and only when it is told no Visual Studio is needed.
@@ -1597,6 +1715,7 @@ PARSER.add_argument("--execroot-marker", help="Token in env values to replace wi
 PARSER.add_argument("--cc-deps-info", help="Path to the cc_deps compile/link params file to inject")
 PARSER.add_argument("--cross", action="store_true", help="Cross-compilation mode: target platform != exec platform")
 PARSER.add_argument("--toolchain-flags", action="store_true", help="CFLAGS/CXXFLAGS/LDFLAGS/LDSHAREDFLAGS carry the C++ toolchain's action flags")
+PARSER.add_argument("--clang-cl-flags", help="clang-cl build: JSON file of the toolchain's flag lists; setuptools' MSVC compiler runs the toolchain's clang-cl, lld-link and llvm-lib")
 PARSER.add_argument("--msvc", action="store_true", help="cl.exe build: the environment carries PATH, INCLUDE and LIB, and no GNU-style compiler variables are set")
 PARSER.add_argument("--target-os", default="", help="Target platform OS the wheel must be tagged for (linux, darwin, windows)")
 PARSER.add_argument("--target-libc", default="", help="Target platform C library the wheel must link against (glibc, musl, libsystem)")
@@ -1661,6 +1780,7 @@ def main() -> None:
         target_cpu=opts.target_cpu,
         msvc=opts.msvc,
         toolchain_flags=opts.toolchain_flags,
+        clang_cl_flags=opts.clang_cl_flags,
     )
 
     # cc_deps rides the same execroot cwd as _compiler_env: substitute the marker
