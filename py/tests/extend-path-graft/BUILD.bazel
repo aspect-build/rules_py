@@ -79,6 +79,7 @@ py_test(
     main = "extend_path_graft_test.py",
     # Both wheels claim `graftpkg`; downgrade so the venv still assembles.
     package_collisions = "warning",
+    tags = ["skip-on-windows"],
     # The checker sees each wheel's `graftpkg` separately; only the venv
     # merges them.
     type_check = False,

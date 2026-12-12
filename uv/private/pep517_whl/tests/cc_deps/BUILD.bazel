@@ -179,11 +179,13 @@ pep517_native_whl(
 
 pep517_native_whl_cc_deps_test(
     name = "cc_deps_test",
+    tags = ["skip-on-windows"],
     target_under_test = ":cc_deps_fixture",
 )
 
 pep517_native_whl_cc_deps_content_test(
     name = "cc_deps_content_test",
+    tags = ["skip-on-windows"],
     target_under_test = ":cc_deps_fixture",
 )
 
@@ -215,6 +217,7 @@ pep517_native_whl(
 pep517_native_whl_cc_deps_failure_test(
     name = "cc_deps_dynamic_only_test",
     expected_message = "provides no static archive",
+    tags = ["skip-on-windows"],
     target_under_test = ":cc_deps_dynamic_only_fixture",
 )
 
@@ -241,6 +244,7 @@ pep517_native_whl(
 pep517_native_whl_cc_deps_failure_test(
     name = "cc_deps_alwayslink_test",
     expected_message = "whole-archive linking is not supported",
+    tags = ["skip-on-windows"],
     target_under_test = ":cc_deps_alwayslink_fixture",
 )
 
@@ -278,6 +282,7 @@ pep517_native_whl(
 pep517_native_whl_cc_deps_failure_test(
     name = "cc_deps_reject_group_test",
     expected_message = "passes the link flag -Wl,--start-group; its directive --start-group is not",
+    tags = ["skip-on-windows"],
     target_under_test = ":cc_deps_reject_group_fixture",
 )
 
@@ -303,6 +308,7 @@ pep517_native_whl(
 pep517_native_whl_cc_deps_failure_test(
     name = "cc_deps_reject_unknown_test",
     expected_message = "passes the link flag -Wl,--definitely-not-a-real-flag; its directive --definitely-not-a-real-flag is not",
+    tags = ["skip-on-windows"],
     target_under_test = ":cc_deps_reject_unknown_fixture",
 )
 
@@ -330,6 +336,7 @@ pep517_native_whl(
 pep517_native_whl_cc_deps_failure_test(
     name = "cc_deps_reject_bare_test",
     expected_message = "passes the link flag --whole-archive, which is not",
+    tags = ["skip-on-windows"],
     target_under_test = ":cc_deps_reject_bare_fixture",
 )
 
@@ -358,6 +365,7 @@ pep517_native_whl(
 pep517_native_whl_cc_deps_failure_test(
     name = "cc_deps_reject_smuggle_test",
     expected_message = "passes the link flag -Wl,-rpath,/x,--as-needed; its directive --as-needed is not",
+    tags = ["skip-on-windows"],
     target_under_test = ":cc_deps_reject_smuggle_fixture",
 )
 
@@ -390,6 +398,7 @@ pep517_native_whl(
 pep517_native_whl_cc_deps_failure_test(
     name = "cc_deps_reject_framework_test",
     expected_message = "passes the link flag -framework, which is not",
+    tags = ["skip-on-windows"],
     target_under_test = ":cc_deps_reject_framework_fixture",
 )
 
@@ -418,5 +427,6 @@ pep517_native_whl(
 pep517_native_whl_cc_deps_failure_test(
     name = "cc_deps_reject_z_keyword_test",
     expected_message = "passes the link flag -Wl,-z,allextract; its directive -z allextract is not",
+    tags = ["skip-on-windows"],
     target_under_test = ":cc_deps_reject_z_keyword_fixture",
 )

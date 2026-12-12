@@ -458,15 +458,22 @@ def _macosx_deployment_target(sysconfigdata_path: str) -> str | None:
 def _darwin_kernel_release(macos_deployment_target: str | None) -> str:
     """Fake os.uname() release consistent with the macOS deployment target.
 
-    Darwin kernel majors track macOS marketing versions as 11→20 … 15→24;
-    from the year-based scheme (26 = Darwin 25) it's major−1. Only consumers
-    parsing a plausible kernel version matter here (ctypes' import does),
-    so unknown/missing values fall back to the macOS 11 baseline.
+    Darwin kernel majors track macOS marketing versions as 10.2→6 …
+    10.16→20 (minor+4; 10.16 is Big Sur's compatibility alias), then
+    11→20 … 15→24; from the year-based scheme (26 = Darwin 25) it's major−1
+    (https://en.wikipedia.org/wiki/Darwin_(operating_system)#Release_history;
+    for 10.16, https://en.wikipedia.org/wiki/MacOS_Big_Sur).
+    Only consumers parsing a plausible kernel version matter here (ctypes'
+    import does), so unknown/missing values fall back to the macOS 11
+    baseline.
     """
+    parts = (macos_deployment_target or "").split(".")
     try:
-        major = int((macos_deployment_target or "").split(".")[0])
+        major = int(parts[0])
     except ValueError:
         major = 0
+    if major == 10 and len(parts) > 1 and parts[1].isdigit() and 2 <= int(parts[1]) <= 16:
+        return "{}.0.0".format(int(parts[1]) + 4)
     if 11 <= major <= 15:
         return "{}.0.0".format(major + 9)
     if major >= 26:
