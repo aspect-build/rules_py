@@ -34,9 +34,14 @@ def _toolchains_extension_impl(module_ctx):
             else:
                 registrations.append(toolchain)
 
+    # Every module that depends on rules_py may register the default name, including rules_py itself, so create
+    # each repository only once. Modules come in breadth-first order from the root, so the registration closest
+    # to the root picks the ty_version.
+    created = {root_name: True} if root_name else {}
     for toolchain in registrations:
-        if toolchain.name != root_name:
+        if toolchain.name not in created:
             rules_py_toolchains(toolchain.name, ty_version = toolchain.ty_version)
+            created[toolchain.name] = True
 
     return module_ctx.extension_metadata(reproducible = True)
 

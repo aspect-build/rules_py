@@ -1,0 +1,7 @@
+module(name = "default_tools_dependency")
+
+bazel_dep(name = "rules_py")
+
+tools = use_extension("@rules_py//py:extensions.bzl", "py_tools")
+tools.rules_py_tools()
+use_repo(tools, "rules_py_tools")
