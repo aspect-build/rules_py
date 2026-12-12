@@ -227,6 +227,8 @@ def _parse_hubs(module_ctx):
 
     for mod in module_ctx.modules:
         for hub in mod.tags.declare_hub:
+            if hub.hub_name == DEP_GROUPS_REPO:
+                fail("uv.declare_hub(hub_name = \"{}\"): that name is reserved for the repo that lists every hub's dep_groups. Pick another hub name.".format(hub.hub_name))
             hub_specs.add(hub.hub_name)
 
     return hub_specs

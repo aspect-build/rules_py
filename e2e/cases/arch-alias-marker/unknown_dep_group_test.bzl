@@ -6,7 +6,9 @@ _DEP_GROUP = str(Label("@rules_py//uv/private/constraints/dep_group:dep_group"))
 
 def _unknown_dep_group_test_impl(ctx):
     env = analysistest.begin(ctx)
-    asserts.expect_failure(env, 'dep_group "no_such_group" is not defined by any hub; @pypi_arch_alias_marker defines: arch_alias_marker.')
+    asserts.expect_failure(env, 'dep_group "no_such_group" is not defined by any hub; @pypi_arch_alias_marker defines: arch_alias_marker; all hubs define: ')
+    asserts.expect_failure(env, "single_project_hub")
+    asserts.expect_failure(env, "or a --@<hub>//dep_group flag, including one in .bazelrc.")
     return analysistest.end(env)
 
 unknown_dep_group_test = analysistest.make(

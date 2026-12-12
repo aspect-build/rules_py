@@ -330,7 +330,8 @@ uv_hub = repository_rule(
 # One repo per extension holds every hub's dep_groups. The dep_group flag is
 # global, so a group is only a typo when no hub defines it. Keeping the union
 # out of the hub attrs means adding a group to one hub does not refetch every
-# other hub.
+# other hub. A usage made with use_extension(isolate = True) gets its own
+# extension evaluation, so its union covers only that usage's hubs.
 DEP_GROUPS_REPO = "rules_py_dep_groups"
 
 def _dep_groups_impl(repository_ctx):

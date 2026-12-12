@@ -8,10 +8,12 @@ def _unknown_dep_group_impl(ctx):
     # The dep_group flag is global across hubs, so a group another hub defines
     # leaves this hub's targets incompatible rather than failing.
     if group and group not in ctx.attr.all_groups:
-        fail("dep_group {group} is not defined by any hub; @{hub} defines: {groups}. Set dep_group on the consuming target to one of them.".format(
+        fail(("dep_group {group} is not defined by any hub; @{hub} defines: {groups}; all hubs define: {all_groups}. " +
+              "Fix the dep_group attribute on the consuming target, or a --@<hub>//dep_group flag, including one in .bazelrc.").format(
             group = repr(group),
             hub = ctx.attr.hub_name,
             groups = ", ".join(sorted(ctx.attr.groups)),
+            all_groups = ", ".join(ctx.attr.all_groups),
         ))
     return [DefaultInfo(), ctx.attr._incompatible[platform_common.ConstraintValueInfo]]
 
