@@ -1,0 +1,124 @@
+load("//py:defs.bzl", "py_binary", "py_image_layer", "py_layer_tier", "py_test")
+load("//py/tests:analysis_failure_test.bzl", "analysis_failure_test")
+load(
+    ":rules.bzl",
+    "custom_wheel_leaf",
+    "forwarding_wrapper",
+    "source_layer_inputs_test",
+    "string_actual_library",
+    "transitioning_forwarding_wrapper",
+    "wheel_without_install_tree",
+)
+
+custom_wheel_leaf(
+    name = "pkg_d_leaf",
+    package_name = "pkg_d",
+)
+
+forwarding_wrapper(
+    name = "pkg_d",
+    actual = ":pkg_d_leaf",
+)
+
+custom_wheel_leaf(
+    name = "pkg_a_leaf",
+    package_name = "pkg_a",
+    deps = [":pkg_d"],
+)
+
+forwarding_wrapper(
+    name = "pkg_a",
+    actual = ":pkg_a_leaf",
+)
+
+custom_wheel_leaf(
+    name = "pkg_b_leaf",
+    package_name = "pkg_b",
+)
+
+forwarding_wrapper(
+    name = "pkg_b",
+    actual = ":pkg_b_leaf",
+)
+
+custom_wheel_leaf(
+    name = "pkg_c_leaf",
+    package_name = "pkg_c",
+)
+
+transitioning_forwarding_wrapper(
+    name = "pkg_c",
+    actual = ":pkg_c_leaf",
+)
+
+string_actual_library(
+    name = "string_actual_dep",
+    actual = "not-a-label",
+)
+
+py_binary(
+    name = "layer_bin",
+    srcs = ["main.py"],
+    main = "main.py",
+    tags = ["manual"],
+    deps = [
+        ":pkg_a",
+        ":pkg_b",
+        ":pkg_c",
+        ":string_actual_dep",
+    ],
+)
+
+py_layer_tier(
+    name = "custom_tier",
+    groups = {
+        "@pip//pkg_a": "solo_a",
+        "@pip//pkg_b": "merged_bc",
+        "@pip//pkg_c": "merged_bc",
+    },
+    interpreter_group = "interpreter",
+)
+
+py_image_layer(
+    name = "layers",
+    binary = ":layer_bin",
+    layer_tier = ":custom_tier",
+)
+
+source_layer_inputs_test(
+    name = "source_layer_inputs_test",
+    target_under_test = ":layers",
+)
+
+py_test(
+    name = "verify_layers_test",
+    srcs = ["verify_layers_test.py"],
+    args = ["$(rootpaths :layers)"],
+    data = [":layers"],
+    main = "verify_layers_test.py",
+)
+
+wheel_without_install_tree(
+    name = "missing_install_tree_wheel",
+    tags = ["manual"],
+)
+
+py_binary(
+    name = "missing_install_tree_bin",
+    srcs = ["main.py"],
+    main = "main.py",
+    tags = ["manual"],
+    deps = [":missing_install_tree_wheel"],
+)
+
+py_image_layer(
+    name = "missing_install_tree_layers",
+    binary = ":missing_install_tree_bin",
+    tags = ["manual"],
+)
+
+analysis_failure_test(
+    name = "missing_install_tree_test",
+    expected_error = "to set `install_tree`",
+    target_under_test = ":missing_install_tree_layers",
+)
