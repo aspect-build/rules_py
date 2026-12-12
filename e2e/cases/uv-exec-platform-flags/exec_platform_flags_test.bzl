@@ -6,6 +6,7 @@ load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 
 _PLATFORM_LIBC_FLAG = "@rules_py//py:platform_libc"
 _PLATFORM_VERSION_FLAG = "@rules_py//py:platform_version"
+_HOST_PLATFORM = "@rules_py//py:host_platform"
 
 _ObservedExecFlagsInfo = provider(
     doc = "Platform flag values observed by an exec-configured tool.",
@@ -68,6 +69,34 @@ _HOST_DEFAULT_ATTRS = {
     "_host_libc": attr.label(default = Label(_PLATFORM_LIBC_FLAG)),
     "_host_version": attr.label(default = Label(_PLATFORM_VERSION_FLAG)),
 }
+
+_musl_with_host_platform_test = analysistest.make(
+    _assert_matches_host_defaults_impl,
+    attrs = _HOST_DEFAULT_ATTRS,
+    config_settings = {
+        "//command_line_option:platforms": [
+            str(Label("//uv-exec-platform-flags:musl_target_platform")),
+        ],
+        "//command_line_option:host_platform": str(Label(_HOST_PLATFORM)),
+        "//command_line_option:extra_execution_platforms": [
+            str(Label(_HOST_PLATFORM)),
+        ],
+    },
+)
+
+_glibc_with_host_platform_test = analysistest.make(
+    _assert_matches_host_defaults_impl,
+    attrs = _HOST_DEFAULT_ATTRS,
+    config_settings = {
+        "//command_line_option:platforms": [
+            str(Label("//uv-exec-platform-flags:glibc_target_platform")),
+        ],
+        "//command_line_option:host_platform": str(Label(_HOST_PLATFORM)),
+        "//command_line_option:extra_execution_platforms": [
+            str(Label(_HOST_PLATFORM)),
+        ],
+    },
+)
 
 _musl_target_scope_test = analysistest.make(
     _assert_matches_host_defaults_impl,
@@ -145,6 +174,16 @@ def uv_exec_platform_flags_test_suite():
     exec_flag_consumer(
         name = "exec_consumer",
         tool = ":exec_tool",
+    )
+
+    _musl_with_host_platform_test(
+        name = "musl_with_host_platform_test",
+        target_under_test = ":exec_consumer",
+    )
+
+    _glibc_with_host_platform_test(
+        name = "glibc_with_host_platform_test",
+        target_under_test = ":exec_consumer",
     )
 
     _explicit_exec_platform_wins_test(

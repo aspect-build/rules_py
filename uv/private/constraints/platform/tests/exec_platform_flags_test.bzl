@@ -65,6 +65,26 @@ exec_flag_consumer = rule(
     provides = [_ObservedExecFlagsInfo],
 )
 
+def _assert_host_flags_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    info = analysistest.target_under_test(env)[_ObservedExecFlagsInfo]
+    asserts.equals(env, CURRENT_PLATFORM_LIBC, info.libc)
+    asserts.equals(env, CURRENT_PLATFORM_VERSION, info.version)
+    return analysistest.end(env)
+
+exec_tool_with_host_platform_test = analysistest.make(
+    _assert_host_flags_test_impl,
+    config_settings = {
+        "//command_line_option:platforms": [
+            str(Label("//uv/private/constraints/platform/tests:foreign_target_platform")),
+        ],
+        "//command_line_option:host_platform": str(Label("//py:host_platform")),
+        "//command_line_option:extra_execution_platforms": [
+            str(Label("//py:host_platform")),
+        ],
+    },
+)
+
 def _assert_custom_exec_flags_test_impl(ctx):
     env = analysistest.begin(ctx)
     info = analysistest.target_under_test(env)[_ObservedExecFlagsInfo]
@@ -112,6 +132,11 @@ def exec_platform_flags_test_suite(name = "exec_platform_flags"):
     exec_flag_consumer(
         name = "exec_consumer",
         tool = ":exec_tool",
+    )
+
+    exec_tool_with_host_platform_test(
+        name = name + "_with_host_platform_test",
+        target_under_test = ":exec_consumer",
     )
 
     exec_tool_explicit_exec_platform_wins_test(
