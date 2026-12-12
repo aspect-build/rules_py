@@ -1,6 +1,14 @@
+load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@rules_python//python:py_library.bzl", rules_python_library = "py_library")
 load("//py:defs.bzl", "py_binary", "py_library")
-load(":foreign_wrapper.bzl", "foreign_proxy", "foreign_transition_proxy")
+load(
+    ":foreign_wrapper.bzl",
+    "foreign_proxy",
+    "foreign_split_transition_proxy",
+    "foreign_string_actual_library",
+    "foreign_string_list_actual_library",
+    "foreign_transition_proxy",
+)
 load(":type_check_test.bzl", "checked_test", "config_test", "flag_off_test", "unchecked_test")
 
 exports_files(["custom.ty.toml"])
@@ -76,6 +84,41 @@ py_library(
     name = "uses_foreign_transition_proxy",
     srcs = ["uses_foreign.py"],
     deps = [":foreign_chain_transition_proxy"],
+)
+
+foreign_split_transition_proxy(
+    name = "foreign_chain_split_proxy",
+    actual = ":foreign_chain",
+)
+
+py_library(
+    name = "uses_foreign_split_proxy",
+    srcs = ["uses_foreign_direct.py"],
+    deps = [":foreign_chain_split_proxy"],
+)
+
+foreign_string_actual_library(
+    name = "foreign_string_actual",
+    actual = "not-a-label",
+    source = ":foreign_dep",
+)
+
+py_library(
+    name = "uses_foreign_string_actual",
+    srcs = ["uses_foreign_direct.py"],
+    deps = [":foreign_string_actual"],
+)
+
+foreign_string_list_actual_library(
+    name = "foreign_string_list_actual",
+    actual = ["not-a-label"],
+    source = ":foreign_dep",
+)
+
+py_library(
+    name = "uses_foreign_string_list_actual",
+    srcs = ["uses_foreign_direct.py"],
+    deps = [":foreign_string_list_actual"],
 )
 
 # An import root holding only a dependency's files, generated ones here.
@@ -253,10 +296,46 @@ checked_test(
 
 checked_test(
     name = "foreign_transition_proxy_test",
-    absent_fragments = ["--extra-search-path=py/tests/type-check/generated"],
+    absent_fragments = [
+        "--extra-search-path=py/tests/type-check/generated",
+        "-fastbuild",
+    ],
     argv = ["--extra-search-path=py/tests/type-check/foreign"],
-    argv_fragments = ["/bin/py/tests/type-check/generated"],
+    argv_fragments = [
+        "-opt",
+        "/bin/py/tests/type-check/generated",
+    ],
     target_under_test = ":uses_foreign_transition_proxy",
+)
+
+checked_test(
+    name = "foreign_split_proxy_test",
+    absent_fragments = ["-dbg"],
+    argv = ["--extra-search-path=py/tests/type-check/foreign"],
+    target_under_test = ":uses_foreign_split_proxy",
+)
+
+checked_test(
+    name = "foreign_string_actual_test",
+    argv = ["--extra-search-path=py/tests/type-check/foreign"],
+    target_under_test = ":uses_foreign_string_actual",
+)
+
+checked_test(
+    name = "foreign_string_list_actual_test",
+    argv = ["--extra-search-path=py/tests/type-check/foreign"],
+    target_under_test = ":uses_foreign_string_list_actual",
+)
+
+build_test(
+    name = "foreign_proxy_type_check_build_test",
+    targets = [
+        ":uses_foreign_proxy",
+        ":uses_foreign_transition_proxy",
+        ":uses_foreign_split_proxy",
+        ":uses_foreign_string_actual",
+        ":uses_foreign_string_list_actual",
+    ],
 )
 
 # An import root is found from the dependencies' files when the target has

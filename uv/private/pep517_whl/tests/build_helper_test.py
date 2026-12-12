@@ -40,6 +40,12 @@ class AbsolutizePathTest(unittest.TestCase):
     def test_absolute_untouched(self) -> None:
         self.assertEqual(build_helper._absolutize_path("/usr/bin/cc"), "/usr/bin/cc")
 
+    def test_bazel_placeholder_untouched(self) -> None:
+        self.assertEqual(
+            build_helper._absolutize_path("__BAZEL_XCODE_SDKROOT__"),
+            "__BAZEL_XCODE_SDKROOT__",
+        )
+
     def test_relative_resolves_against_cwd(self) -> None:
         self.assertEqual(
             build_helper._absolutize_path("bin/cc"),

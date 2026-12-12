@@ -103,9 +103,14 @@ uv.override_package(
 use_repo(uv, "pypi")
 ```
 
-We can configure a default dependency group by setting the `dep_group` flag on our hub as part of the `.bazelrc`.
-Each `[dependency-group]` of the `pyproject.toml` is registered as a named dependency group.
-If no dependency groups are listed, an implicit default group with the name of the project itself is created.
+We can configure a default dependency group by setting the `dep_group` flag on
+our hub as part of the `.bazelrc`. Each entry in `[dependency-groups]` of the
+`pyproject.toml` is registered as a named dependency group. Requirements in
+`project.dependencies` remain available in every named group; each dependency
+group adds its own requirements to that shared base. Set
+`include_project_dependencies = False` on `uv.project()` when named groups
+should expose only their own requirements. If no dependency groups are listed,
+an implicit default group with the name of the project itself is created.
 
 ```
 # .bazelrc
@@ -212,12 +217,12 @@ The uv machinery honors the `@platforms//cpu` and `@platforms//os` constraint
 settings, and will attempt to provide installations of libraries matching the
 active constraint set.
 
-In order to cope with various libcs and libc compatibility ranges, uv also has
-two internal config setting flags
+In order to cope with various libcs and libc compatibility ranges, rules_py also
+provides two Starlark flags
 
 ```
---@rules_py//uv/private/constraints/platform:platform_libc=glibc
---@rules_py//uv/private/constraints/platform:platform_version=2.39
+--@rules_py//py:platform_libc=glibc
+--@rules_py//py:platform_version=2.39
 ```
 
 The `platform_libc` flag must be the name of a libc (eg. glibc, musl, libsystem,
@@ -242,8 +247,8 @@ platform(
     # default values are appropriate to the host; see "Execution platforms"
     # below for why the host should declare them too.
     flags = [
-        "--@rules_py//uv/private/constraints/platform:platform_libc=glibc",
-        "--@rules_py//uv/private/constraints/platform:platform_version=2.39",
+        "--@rules_py//py:platform_libc=glibc",
+        "--@rules_py//py:platform_version=2.39",
     ],
 )
 
@@ -302,8 +307,8 @@ platform(
     name = "host_macos",
     parents = ["@platforms//host"],
     flags = [
-        "--@rules_py//uv/private/constraints/platform:platform_libc=libsystem",
-        "--@rules_py//uv/private/constraints/platform:platform_version=14.0",
+        "--@rules_py//py:platform_libc=libsystem",
+        "--@rules_py//py:platform_version=14.0",
     ],
 )
 
@@ -311,8 +316,8 @@ platform(
     name = "host_linux",
     parents = ["@platforms//host"],
     flags = [
-        "--@rules_py//uv/private/constraints/platform:platform_libc=glibc",
-        "--@rules_py//uv/private/constraints/platform:platform_version=2.35",
+        "--@rules_py//py:platform_libc=glibc",
+        "--@rules_py//py:platform_version=2.35",
     ],
 )
 ```
@@ -347,6 +352,9 @@ that dependency group or as part of an internal migration or for some other reas
 As a facility each hub's `@<hub>//:defs.bzl` provides a pair of helper macros
 for generating appropriate `target_compatible_with` logics. These helpers return
 case dicts which may either be manipulated or `select()`ed on.
+Under `compatible_with()`, a target is incompatible with a dep_group that only
+other hubs define, but analysis fails for a dep_group that no hub defines, so a
+typo is not silently skipped.
 
 ```
 load("@pypi//:defs.bzl", "compatible_with", "incompatible_with")
