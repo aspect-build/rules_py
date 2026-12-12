@@ -1,0 +1,25 @@
+load(":public_flag_aliases_test.bzl", "flag_observer", "public_flag_aliases_test")
+
+package(default_testonly = True)
+
+config_setting(
+    name = "private_flags_match",
+    flag_values = {
+        "//py/private/interpreter:freethreaded": "true",
+        "//uv/private/constraints/platform:platform_libc": "musl",
+        "//uv/private/constraints/platform:platform_version": "1.2",
+    },
+)
+
+flag_observer(
+    name = "observer",
+    selected = select({
+        ":private_flags_match": "matched",
+        "//conditions:default": "unmatched",
+    }),
+)
+
+public_flag_aliases_test(
+    name = "public_flag_aliases_test",
+    target_under_test = ":observer",
+)
