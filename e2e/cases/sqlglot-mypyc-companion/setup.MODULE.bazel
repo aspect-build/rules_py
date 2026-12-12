@@ -1,0 +1,10 @@
+"""Regression: a wheel that only adds extension modules to another wheel's package."""
+
+uv = use_extension("@rules_py//uv:extensions.bzl", "uv")
+uv.declare_hub(hub_name = "pypi_sqlglot_mypyc_companion")
+uv.project(
+    hub_name = "pypi_sqlglot_mypyc_companion",
+    lock = "//sqlglot-mypyc-companion:uv.lock",
+    pyproject = "//sqlglot-mypyc-companion:pyproject.toml",
+)
+use_repo(uv, "pypi_sqlglot_mypyc_companion")

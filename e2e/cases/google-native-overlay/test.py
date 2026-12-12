@@ -1,32 +1,28 @@
-"""Regression for regular-first top-level native namespace collisions."""
+"""Regression for a regular top-level package plus a namespace-only native graft.
 
-from importlib.util import find_spec
+google 1.9.3 owns google/__init__.py; protobuf 6.33.5 contributes google/protobuf
+and the google/_upb/_message extension module without a top-level __init__.py.
+A flat install puts both in one google/ directory, so the venv merges them and
+the copied extension module still loads.
+"""
+
 from pathlib import Path
-import sys
 import sysconfig
 
 import google
+import google.protobuf
+from google.protobuf.internal import api_implementation
 
 
 site_packages = Path(sysconfig.get_paths()["purelib"])
-projected_init = site_packages / "google" / "__init__.py"
-runtime_init = Path(google.__file__)
+google_dir = site_packages / "google"
 
-assert projected_init.is_file(), projected_init
-assert runtime_init.name == "__init__.py", runtime_init
-assert projected_init.samefile(runtime_init), (
-    projected_init.resolve(),
-    runtime_init.resolve(),
+assert (google_dir / "__init__.py").samefile(google.__file__), google.__file__
+assert Path(google.protobuf.__file__).parent.parent.samefile(google_dir), (
+    google.protobuf.__file__
 )
-assert find_spec("google.protobuf") is None
-
-protobuf_fallbacks = [
-    Path(entry)
-    for entry in sys.path
-    if Path(entry).name == "site-packages"
-    and any(
-        candidate.suffix in (".so", ".pyd")
-        for candidate in (Path(entry) / "google" / "_upb").glob("_message.*")
-    )
-]
-assert protobuf_fallbacks, sys.path
+assert any(
+    candidate.suffix in (".so", ".pyd")
+    for candidate in (google_dir / "_upb").glob("_message.*")
+), google_dir
+assert api_implementation.Type() == "upb", api_implementation.Type()

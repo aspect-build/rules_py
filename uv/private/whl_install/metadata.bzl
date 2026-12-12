@@ -157,6 +157,20 @@ def parse_record(record, data_directory):
         data_files = sorted(data_files),
     )
 
+def is_tagged_extension_module(filename):
+    """True for a Python extension module named with an interpreter or ABI tag."""
+    stem, dot, suffix = filename.rpartition(".")
+    if not dot or suffix not in ("so", "pyd"):
+        return False
+    _, tag_dot, tag = stem.rpartition(".")
+    if not tag_dot or not tag:
+        return False
+    if tag == "abi3":
+        return True
+    if suffix == "so":
+        return tag.startswith(("cpython-", "pypy", "graalpy"))
+    return tag.startswith("cp") and tag[2:3].isdigit()
+
 def native_roots_for_segments(segments, collision_roots = ()):
     """Return collision roots whose relocation can break a native file.
 
@@ -494,6 +508,13 @@ def derive_layout(record_segments):
     when wheel consumers disagree on exclusions. Removing an `__init__.py`, or
     the last file under a top-level, reclassifies namespace/regular and drops
     stale entries instead of leaving the advertised topology inconsistent.
+
+    A wheel whose only native files are extension modules named with an
+    interpreter or ABI tag (`errors.cpython-312-darwin.so`, `_message.abi3.so`)
+    reports no native roots: the import system finds those modules, and a merge
+    copies them along with their siblings. Any other native file, such as a
+    library bundled under `<dist>.libs/` or `.dylibs/` that an extension module
+    links relative to its own origin, keeps every native root of the wheel.
     """
 
     # First path segment = top-level name. Track which top-levels have a direct
@@ -551,8 +572,14 @@ def derive_layout(record_segments):
 
     namespace_dirs, regular_roots = _namespace_dirs_and_roots(dirs_set, init_dirs, namespace_set)
 
+    bundles_shared_libraries = any([
+        not is_tagged_extension_module(segments[-1])
+        for segments in native_segments
+    ])
     native_roots = set()
     for segments in native_segments:
+        if not bundles_shared_libraries and is_tagged_extension_module(segments[-1]):
+            continue
         for root in native_roots_for_segments(segments, namespace_dirs + regular_roots):
             native_roots.add(root)
 
