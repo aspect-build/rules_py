@@ -1,7 +1,7 @@
 """Unit tests for helpers in defs.bzl"""
 
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
-load("//uv/private/extension:defs.bzl", "dedupe_shared_installs", "map_scc_installs", "parse_declared_console_script", "shared_bdist_exclusions", "shared_install_key")
+load("//uv/private/extension:defs.bzl", "assign_project_stamps", "dedupe_shared_installs", "map_scc_installs", "parse_declared_console_script", "shared_bdist_exclusions", "shared_install_key")
 load("//uv/private/extension:graph_utils.bzl", "collect_build_deps")
 load("//uv/private/extension:lockfile.bzl", "DYNAMIC_VERSION", "build_marker_graph", "normalize_deps", "url_basename")
 
@@ -263,6 +263,44 @@ def _map_scc_installs_conditional_union_test_impl(ctx):
 
 map_scc_installs_conditional_union_test = unittest.make(_map_scc_installs_conditional_union_test_impl)
 
+def _lock(repo_name, package, name = "uv.lock"):
+    return struct(repo_name = repo_name, package = package, name = name)
+
+def _claim(lock, name):
+    return struct(lock = lock, name = name)
+
+def _assign_project_stamps_test_impl(ctx):
+    env = unittest.begin(ctx)
+
+    foo = _lock("foo+", "")
+    bar = _lock("", "bar")
+    other = _lock("", "bar", "other.lock")
+    alpha = _lock("", "alpha")
+
+    asserts.equals(
+        env,
+        {foo: "runtime.foo", bar: "runtime.bar", alpha: "alpha"},
+        assign_project_stamps([
+            _claim(foo, "runtime"),
+            _claim(alpha, "Alpha"),
+            _claim(bar, "Runtime"),
+        ]),
+    )
+    asserts.equals(
+        env,
+        {foo: "my_app"},
+        assign_project_stamps([_claim(foo, "my-app"), _claim(foo, "my-app")]),
+    )
+    asserts.equals(
+        env,
+        {bar: "runtime.bar", other: "runtime.bar_other_lock"},
+        assign_project_stamps([_claim(bar, "runtime"), _claim(other, "runtime")]),
+    )
+
+    return unittest.end(env)
+
+assign_project_stamps_test = unittest.make(_assign_project_stamps_test_impl)
+
 def defs_test_suite():
     unittest.suite(
         "url_basename_tests",
@@ -279,6 +317,10 @@ def defs_test_suite():
     unittest.suite(
         "shared_install_key_tests",
         shared_install_key_test,
+    )
+    unittest.suite(
+        "assign_project_stamps_tests",
+        assign_project_stamps_test,
     )
     unittest.suite(
         "dedupe_shared_installs_tests",
