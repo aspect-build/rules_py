@@ -74,7 +74,12 @@ def _absolutize_path(value: str) -> str:
     Toolchain execroot-relative paths break once the PEP 517 backend chdirs into the
     unpacked sdist. Centralizing the policy keeps the two paths in lockstep
     and gives future toolchains (FC, RUSTC, ...) a single primitive to call.
+
+    `__BAZEL_*__` placeholders such as `__BAZEL_XCODE_SDKROOT__` are not paths:
+    Xcode's wrapped_clang substitutes them itself, so they are left alone.
     """
+    if value.startswith("__BAZEL_"):
+        return value
     return path.abspath(value) if value and not path.isabs(value) else value
 
 

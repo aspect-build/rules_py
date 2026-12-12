@@ -31,18 +31,20 @@ def _absolutize_flag(flag):
 
     The marker is replaced with os.getcwd() at execution time by
     build_helper.py's _compiler_env, so paths survive the backend's
-    chdir into the unpacked sdist worktree.
+    chdir into the unpacked sdist worktree. `__BAZEL_*__` placeholders (e.g.
+    `__BAZEL_XCODE_SDKROOT__`) are not paths and are left for the wrapper to
+    substitute.
     """
     if not flag:
         return flag
     if not flag.startswith("-"):
-        if "/" in flag and not flag.startswith("/"):
+        if "/" in flag and not flag.startswith(("/", "__BAZEL_")):
             return _EXECROOT_MARKER + "/" + flag
         return flag
     for pfx in _PATH_FLAG_PREFIXES:
         if flag.startswith(pfx) and len(flag) > len(pfx):
             rest = flag[len(pfx):]
-            if rest and not rest.startswith("/") and "/" in rest:
+            if rest and not rest.startswith(("/", "__BAZEL_")) and "/" in rest:
                 return pfx + _EXECROOT_MARKER + "/" + rest
 
     # `-resource-dir=`, `-fsanitize-ignorelist=`, `-Wl,--opt=` and similar
