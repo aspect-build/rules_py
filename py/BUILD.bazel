@@ -1,17 +1,145 @@
 load("@bazel_lib//:bzl_library.bzl", "bzl_library")
+load("@bazel_skylib//rules:common_settings.bzl", "bool_flag", "string_flag")
+load("//py/private:compression.bzl", "DEFAULT_ALGORITHM", "DEFAULT_LEVEL")
+load("//py/private:lazy_graph.bzl", "py_lazy_graph_leaf")
+load("//py/private:pyc.bzl", "PRECOMPILE_MODES", "PYC_MODES")
+load("//py/private/interpreter:launcher.bzl", "py_interpreter_launcher")
 
-# Users can set, e.g. --@aspect_rules_py//py:python_version=3.12
+# Consumed by //docs:py_api (stardoc). exports_files gives the implicit .bzl file
+# target cross-package visibility; scoped to the docs package only.
+exports_files(
+    ["defs.bzl"],
+    visibility = ["//docs:__pkg__"],
+)
+
+bool_flag(
+    name = "experimental_indexed_imports",
+    build_setting_default = False,
+    visibility = ["//visibility:public"],
+)
+
+# Users can set, e.g. --@rules_py//py:python_version=3.12
 alias(
     name = "python_version",
     actual = "//py/private/interpreter:python_version",
     visibility = ["//visibility:public"],
 )
 
-# Users can set --@aspect_rules_py//py:layer_tier=//path:custom_tier to switch
+# Actions that need a Python executable get a native launcher (built with
+# hermetic_launcher) that execs the toolchain-resolved interpreter through
+# the runfiles mechanism. No rules_python dependency, bonus works on Windows too.
+py_interpreter_launcher(
+    name = "python",
+    visibility = ["//visibility:public"],
+)
+
+# C-extension and embedding consumers should not need a direct rules_python
+# dependency just to use the C toolchain that python_interpreters registers.
+alias(
+    name = "current_py_cc_headers",
+    actual = "@rules_python//python/cc:current_py_cc_headers",
+    visibility = ["//visibility:public"],
+)
+
+alias(
+    name = "current_py_cc_headers_abi3",
+    actual = "@rules_python//python/cc:current_py_cc_headers_abi3",
+    visibility = ["//visibility:public"],
+)
+
+alias(
+    name = "current_py_cc_libs",
+    actual = "@rules_python//python/cc:current_py_cc_libs",
+    visibility = ["//visibility:public"],
+)
+
+# Rules that resolve the C toolchain themselves, rather than depending on the
+# current_py_cc_* aliases above.
+alias(
+    name = "py_cc_toolchain_type",
+    actual = "@rules_python//python/cc:toolchain_type",
+    visibility = ["//visibility:public"],
+)
+
+# Compatibility layer for half-migrated trees: with
+# --@rules_py//py:emit_rules_python_providers, py_library, py_binary,
+# and py_test also emit the @rules_python providers so not-yet-migrated
+# rules_python py_* targets keep building. Turn it off once the tree is on
+# rules_py.
+# See docs/migrating.md.
+alias(
+    name = "emit_rules_python_providers",
+    actual = "//py/private:emit_rules_python_providers",
+    visibility = ["//visibility:public"],
+)
+
+# --@rules_py//py:type_check turns type checking on everywhere; it's off by default.
+alias(
+    name = "type_check",
+    actual = "//py/private/type_check:type_check_flag",
+    visibility = ["//visibility:public"],
+)
+
+# --@rules_py//py:type_check_config=//:ty.toml sets ty's configuration file.
+alias(
+    name = "type_check_config",
+    actual = "//py/private/type_check:config",
+    visibility = ["//visibility:public"],
+)
+
+# PEP 552 invalidation mode of the bytecode in the `pyc` output group:
+# `unchecked-hash` trusts it until Bazel rebuilds it; `checked-hash` makes the
+# runtime re-validate it against its source on every import.
+string_flag(
+    name = "pyc_invalidation_mode",
+    build_setting_default = "unchecked-hash",
+    values = PYC_MODES,
+    visibility = ["//visibility:public"],
+)
+
+# Whether py_binary and py_test ship the `pyc` output group of their sources
+# and deps in their runfiles, for targets that leave `precompile` unset:
+# `off` ships sources alone; `pycache` adds `__pycache__/` bytecode beside them.
+string_flag(
+    name = "precompile",
+    build_setting_default = "off",
+    values = PRECOMPILE_MODES,
+    visibility = ["//visibility:public"],
+)
+
+# Compression of every py_image_layer tar its py_layer_tier does not configure:
+# `algorithm` or `algorithm:level`, where `algorithm` is one of the OCI layer
+# formats (gzip, zstd, none). The flag covers every image in the build, so
+# non-OCI defaults go on a py_layer_tier's `default_compression` instead.
+# The default keeps the gzip -6 layers, and their digests.
+string_flag(
+    name = "layer_compression",
+    build_setting_default = DEFAULT_ALGORITHM + ":" + DEFAULT_LEVEL,
+    visibility = ["//visibility:public"],
+)
+
+# Users can set --@rules_py//py:layer_tier=//path:custom_tier to switch
 # the pip-package grouping + compression plan consumed by py_image_layer.
 label_flag(
     name = "layer_tier",
     build_setting_default = "//py/private:default_layer_tier",
+    visibility = ["//visibility:public"],
+)
+
+# Materializes the `lazy_deps` of py_library into the executables that reach
+# them. Needs --experimental_dormant_deps; without it, or with it alone,
+# `lazy_deps` join `deps` and no executable resolves a `.lazy` node.
+bool_flag(
+    name = "enable_lazy_deps",
+    build_setting_default = False,
+    visibility = ["//visibility:public"],
+)
+
+# The `.lazy` node for a dep that is not a py_library and has no lazy imports:
+# `alias(name = "<dep>.lazy", actual = "@rules_py//py:no_lazy_graph")` beside it.
+# An empty filegroup without --experimental_dormant_deps, so those aliases resolve.
+py_lazy_graph_leaf(
+    name = "no_lazy_graph",
     visibility = ["//visibility:public"],
 )
 
@@ -27,18 +155,25 @@ bzl_library(
     srcs = ["defs.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        "//py/private:compression",
+        "//py/private:providers",
         "//py/private:py_image_layer",
         "//py/private:py_info",
-        "//py/private:py_library",
-        "//py/private:py_pex_binary",
+        "//py/private:py_library_macro",
+        "//py/private:py_pex_binary_macro",
         "//py/private:py_pytest_main",
+        "//py/private:py_pytest_test",
+        "//py/private:py_unittest_test",
         "//py/private:py_unpacked_wheel",
         "//py/private:py_wheel",
-        "//py/private:virtual",
         "//py/private/interpreter:current_py_toolchain",
-        "//py/private/py_venv",
-        "//py/private/py_venv:py_venv_exec",
+        "//py/private/interpreter:runtime",
+        "//py/private/py_venv:defs",
         "@bazel_lib//lib:utils",
+        "@rules_python//python:packaging_bzl",
+        "@rules_python//python:pip_bzl",
+        "@rules_python//python:py_runtime_bzl",
+        "@rules_python//python:py_runtime_pair_bzl",
     ],
 )
 
@@ -49,8 +184,7 @@ bzl_library(
     deps = [
         ":toolchains",
         "//py/private/interpreter:extension",
-        "@aspect_tools_telemetry_report//:defs.bzl",
-        "@bazel_features//:features",
+        "//py/private/toolchain:ty_versions",
     ],
 )
 
@@ -59,10 +193,28 @@ bzl_library(
     srcs = ["toolchains.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        "//py/private:scie",
         "//py/private/toolchain:repo",
         "//py/private/toolchain:tools",
-        "@bazel_features//:features",
+        "//py/private/toolchain:ty",
+        "//py/private/toolchain:ty_versions",
         "@bazel_lib//lib:repositories",
         "@bazel_tools//tools/build_defs/repo:http.bzl",
     ],
+)
+
+bzl_library(
+    name = "experimental",
+    srcs = ["experimental.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//py/private/experimental:manylinux",
+        "//py/private/experimental:wheel",
+    ],
+)
+
+bzl_library(
+    name = "config",
+    srcs = ["config.bzl"],
+    visibility = ["//visibility:public"],
 )

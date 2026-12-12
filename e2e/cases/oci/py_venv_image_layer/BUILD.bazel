@@ -1,7 +1,7 @@
-load("@aspect_rules_py//py:defs.bzl", "py_binary", "py_image_layer", "py_test")
 load("@bazel_lib//lib:transitions.bzl", "platform_transition_filegroup")
 load("@container_structure_test//:defs.bzl", "container_structure_test")
 load("@rules_oci//oci:defs.bzl", "oci_image", "oci_load")
+load("@rules_py//py:defs.bzl", "py_binary", "py_image_layer", "py_test")
 load("//tools:asserts.bzl", "assert_tar_listing")
 
 platform(
@@ -9,14 +9,10 @@ platform(
     constraint_values = [
         "@platforms//os:linux",
         "@platforms//cpu:aarch64",
-        # rules_rs Rust toolchains for linux-gnu targets require gnu.2.28.
-        "@llvm//constraints/libc:gnu.2.28",
     ],
     flags = [
-        "--@aspect_rules_py//uv/private/constraints/platform:platform_libc=glibc",
-        "--@aspect_rules_py//uv/private/constraints/platform:platform_version=2.39",
-        "--@rules_rust//:extra_rustc_flag=-Cstrip=debuginfo",
-        "--@rules_rust//rust/settings:lto=fat",
+        "--@rules_py//uv/private/constraints/platform:platform_libc=glibc",
+        "--@rules_py//uv/private/constraints/platform:platform_version=2.39",
         "--stripopt=--strip-all",
     ],
 )
@@ -26,14 +22,10 @@ platform(
     constraint_values = [
         "@platforms//os:linux",
         "@platforms//cpu:x86_64",
-        # rules_rs Rust toolchains for linux-gnu targets require gnu.2.28.
-        "@llvm//constraints/libc:gnu.2.28",
     ],
     flags = [
-        "--@aspect_rules_py//uv/private/constraints/platform:platform_libc=glibc",
-        "--@aspect_rules_py//uv/private/constraints/platform:platform_version=2.39",
-        "--@rules_rust//:extra_rustc_flag=-Cstrip=debuginfo",
-        "--@rules_rust//rust/settings:lto=fat",
+        "--@rules_py//uv/private/constraints/platform:platform_libc=glibc",
+        "--@rules_py//uv/private/constraints/platform:platform_version=2.39",
         "--stripopt=--strip-all",
     ],
 )
@@ -51,8 +43,8 @@ py_binary(
     deps = [
         "//oci/py_image_layer/branding",
         "//tools/verify_venv",
-        "@aspect_rules_py//py/tests/internal-deps/adder",
         "@pypi_oci_py_venv_image_layer//colorama",
+        "@rules_py//py/tests/internal-deps/adder",
     ],
 )
 
@@ -74,8 +66,8 @@ py_test(
     deps = [
         "//oci/py_image_layer/branding",
         "//tools/verify_venv",
-        "@aspect_rules_py//py/tests/internal-deps/adder",
         "@pypi_oci_py_venv_image_layer//colorama",
+        "@rules_py//py/tests/internal-deps/adder",
     ],
 )
 
@@ -153,8 +145,8 @@ container_structure_test(
     # `skip-on-bazel9`: the launcher runs `sys.executable` resolution
     # through the venv's bin/python3 symlink → real interpreter path,
     # which embeds the canonical repo name. Bazel 8 uses `+` as the
-    # module-extension separator (`aspect_rules_py++python_interpreters+...`);
-    # Bazel 9 switched to `~` (`aspect_rules_py~python_interpreters~...`).
+    # module-extension separator (`rules_py++python_interpreters+...`);
+    # Bazel 9 switched to `~` (`rules_py~python_interpreters~...`).
     # The yaml's expectedOutput strings only match the bazel-8 form.
     tags = [
         "requires-docker",

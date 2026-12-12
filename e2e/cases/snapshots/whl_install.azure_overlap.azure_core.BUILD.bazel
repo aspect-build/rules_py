@@ -1,11 +1,21 @@
-load("@aspect_rules_py//py:defs.bzl", "py_library")
-load("@aspect_rules_py//uv/private/whl_install:defs.bzl", "select_chain")
-load("@aspect_rules_py//uv/private/whl_install:rule.bzl", "source_built_wheel", "whl_install")
+load("@rules_py//py:defs.bzl", "py_library")
+load("@rules_py//uv/private/whl_install:defs.bzl", "select_chain")
+load("@rules_py//uv/private/whl_install:rule.bzl", "source_built_wheel", "whl_install")
 
 source_built_wheel(
     name = "source_built_wheel",
-    src = "@@aspect_rules_py++uv+sdist_build__azure_core_tracing_import__azure_core__1_38_0//:whl",
+    src = "@@rules_py++uv+sdist_build__azure_core_tracing_import__azure_core__1_38_0//:whl",
     console_scripts = [],
+    visibility = ["//visibility:private"],
+)
+
+
+alias(
+    name = "whl_default",
+    actual = select({
+        "@rules_py//uv/private/gazelle_manifest:is_indexing": "@whl__azure_core__ab0c9b2cd71fecb1//:whl",
+        "//conditions:default": ":source_built_wheel",
+    }),
     visibility = ["//visibility:private"],
 )
 
@@ -13,18 +23,10 @@ source_built_wheel(
 select_chain(
    name = "whl",
    arms = {
-       "@aspect_rules_py_pip_configurations//:py3-any-none": "@whl__azure_core__ab0c9b2cd71fecb1//file",
+       "@rules_py_pip_configurations//:py3-any-none": "@whl__azure_core__ab0c9b2cd71fecb1//:whl",
    },
-   default_target = ":source_built_wheel",
+   default_target = ":whl_default",
    visibility = ["//visibility:public"],
-)
-
-filegroup(
-    name = "gazelle_index_whl",
-    srcs = [
-        "@whl__azure_core__ab0c9b2cd71fecb1//file",
-    ],
-    visibility = ["//visibility:public"],
 )
 
 
@@ -32,42 +34,14 @@ whl_install(
     name = "actual_install",
     src = ":whl",
     compile_pyc = select({
-        "@aspect_rules_py//uv/private/pyc:is_precompile": True,
+        "@rules_py//uv/private/pyc:is_precompile": True,
         "//conditions:default": False,
     }),
     pyc_invalidation_mode = select({
-        "@aspect_rules_py//uv/private/pyc:is_unchecked_hash": "unchecked-hash",
-        "@aspect_rules_py//uv/private/pyc:is_timestamp": "timestamp",
-        "//conditions:default": "checked-hash",
+        "@rules_py//uv/private/pyc:is_whl_install_checked_hash": "checked-hash",
+        "@rules_py//uv/private/pyc:is_whl_install_timestamp": "timestamp",
+        "//conditions:default": "unchecked-hash",
     }),
-    top_levels = {
-        "azure_core-1.38.0-py3-none-any.whl": [
-            "azure",
-            "azure_core-1.38.0.dist-info",
-        ],
-    },
-    namespace_top_levels = {
-        "azure_core-1.38.0-py3-none-any.whl": [
-            "azure",
-        ],
-    },
-    console_scripts = {},
-    top_level_dirs = {
-        "azure_core-1.38.0-py3-none-any.whl": [
-            "azure",
-        ],
-    },
-    namespace_entries = {
-        "azure_core-1.38.0-py3-none-any.whl": [
-            "azure/core",
-        ],
-    },
-    namespace_dirs = {},
-    regular_roots = {
-        "azure_core-1.38.0-py3-none-any.whl": [
-            "azure/core",
-        ],
-    },
     visibility = ["//visibility:private"],
 )
 

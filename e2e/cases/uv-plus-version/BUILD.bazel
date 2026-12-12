@@ -1,16 +1,15 @@
-load("@aspect_rules_py//py:defs.bzl", "py_test")
+load("@rules_py//py:defs.bzl", "py_test")
 load(":metadata_test.bzl", "wheel_metadata_test")
 
 platform(
     name = "linux_x86_64",
     constraint_values = [
-        "@llvm//constraints/libc:gnu.2.28",
         "@platforms//cpu:x86_64",
         "@platforms//os:linux",
     ],
     flags = [
-        "--@aspect_rules_py//uv/private/constraints/platform:platform_libc=glibc",
-        "--@aspect_rules_py//uv/private/constraints/platform:platform_version=2.39",
+        "--@rules_py//uv/private/constraints/platform:platform_libc=glibc",
+        "--@rules_py//uv/private/constraints/platform:platform_version=2.39",
     ],
 )
 

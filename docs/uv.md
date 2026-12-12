@@ -1,6 +1,6 @@
-# `aspect_rules_py//uv`
+# `rules_py//uv`
 
-`aspect_rules_py` provides an alternative to the venerable `rules_python`
+`rules_py` provides an alternative to the venerable `rules_python`
 `pip.parse` implementation, which leverages the
 [uv](https://github.com/astral-sh/uv) lockfiles instead of `requirements.txt` to
 configure PyPi dependencies.
@@ -76,13 +76,13 @@ to swap a locked requirement (`cowsay`) for a local one.
 
 ```starlark
 # MODULE.bazel
-bazel_dep(name = "aspect_rules_py", version = "1.6.7") # Or later
+bazel_dep(name = "rules_py", version = "<version>")  # See https://github.com/aspect-build/rules_py/releases
 
-uv_bin = use_extension("@aspect_rules_py//uv:extensions.bzl", "uv_bin")
-uv_bin.toolchain(version = "0.11.6")
+uv_bin = use_extension("@rules_py//uv:extensions.bzl", "uv_bin")
+uv_bin.toolchain(version = "0.13.4")
 use_repo(uv_bin, "uv")
 
-uv = use_extension("@aspect_rules_py//uv:extensions.bzl", "uv")
+uv = use_extension("@rules_py//uv:extensions.bzl", "uv")
 uv.declare_hub(
     hub_name = "pypi",      # Or whatever you wish
 )
@@ -121,7 +121,7 @@ Individual targets can request different dependency groups if multiple dependenc
 
 ```
 # BUILD.bazel
-load("@aspect_rules_py//py:defs.bzl", "py_binary")
+load("@rules_py//py:defs.bzl", "py_binary")
 
 py_binary(
    name = "say",
@@ -186,13 +186,13 @@ Optional attributes:
 - `name` — hub repo name; defaults to `"uv"` (i.e. `@uv`). Set to a distinct
   value to publish an additional hub (e.g. `@uv_legacy//:uv`) alongside the
   default.
-- `version` — defaults to the latest version known to aspect_rules_py.
+- `version` — defaults to the latest version known to rules_py.
   Unknown versions are still fetchable but non-reproducible unless paired
   with `sha256s`.
 - `urls` — mirror templates with `{version}`, `{platform}`, `{ext}`
   placeholders; tried in order. Defaults to the upstream GitHub release URL.
 - `sha256s` — map of platform triple to SHA256. Overrides or supplies the
-  hashes baked into aspect_rules_py. Entries are optional per-platform; a
+  hashes baked into rules_py. Entries are optional per-platform; a
   platform with an empty-string hash fetches without integrity verification
   and the download is marked non-reproducible (its bytes may vary across
   users).
@@ -204,7 +204,7 @@ interpreter provisioning. The uv extension only reads lockfiles and generates
 build targets — it does not download or configure Python interpreters.
 
 At build time, Bazel's normal toolchain resolution selects an interpreter. You
-can provide one via `aspect_rules_py`'s own `python_interpreters` extension
+can provide one via `rules_py`'s own `python_interpreters` extension
 (see [interpreter.md](interpreter.md)), via `rules_python`'s
 `python.toolchain()`, or any other mechanism that registers a
 `@bazel_tools//tools/python:toolchain_type` toolchain. As long as an
@@ -221,8 +221,8 @@ In order to cope with various libcs and libc compatibility ranges, uv also has
 two internal config setting flags
 
 ```
---@aspect_rules_py//uv/private/constraints/platform:platform_libc=glibc
---@aspect_rules_py//uv/private/constraints/platform:platform_version=2.39
+--@rules_py//uv/private/constraints/platform:platform_libc=glibc
+--@rules_py//uv/private/constraints/platform:platform_version=2.39
 ```
 
 The `platform_libc` flag must be the name of a libc (eg. glibc, musl, libsystem,
@@ -235,7 +235,7 @@ using platform transitions.
 
 ```
 load("@bazel_lib//lib:transitions.bzl", "platform_transition_filegroup")
-load("@aspect_rules_py//py:defs.bzl", "py_binary", "py_image_layer")
+load("@rules_py//py:defs.bzl", "py_binary", "py_image_layer")
 
 platform(
     name = "arm64_linux",
@@ -243,11 +243,12 @@ platform(
         "@platforms//os:linux",
         "@platforms//cpu:aarch64",
     ],
-    # These flags must be reset to values appropriate for the target.
-    # Their default values are appropriate to the host.
+    # These flags must be set to values appropriate for the target. Their
+    # default values are appropriate to the host; see "Execution platforms"
+    # below for why the host should declare them too.
     flags = [
-        "--@aspect_rules_py//uv/private/constraints/platform:platform_libc=glibc",
-        "--@aspect_rules_py//uv/private/constraints/platform:platform_version=2.39",
+        "--@rules_py//uv/private/constraints/platform:platform_libc=glibc",
+        "--@rules_py//uv/private/constraints/platform:platform_version=2.39",
     ],
 )
 
@@ -276,6 +277,69 @@ platform_transition_filegroup(
 )
 ```
 
+### Execution platforms in a crossbuild
+
+`platform_libc` and `platform_version` are Starlark flags, and Bazel carries
+Starlark flags unchanged into exec configurations. Once a target platform sets
+them, every Python tool built with `cfg = "exec"` for that build inherits the
+_target's_ values while running on the _execution_ machine. The tool's venv
+then resolves wheels for the wrong platform: a macOS client building for
+linux/glibc gets `platform_libc=glibc` in its tools, so neither `macosx_*`
+wheels (they need `libsystem`) nor `manylinux_*` wheels (they need `os:linux`)
+match, and the package falls back to its sdist. A Linux client targeting a
+newer glibc is worse: the tool picks `manylinux` wheels the client cannot load.
+
+rules_py resets both flags to the host's values for the frontend of every
+native sdist build (the `pep517_frontend` wrapper). The frontend of a pure
+sdist build gets no reset, and neither does any other exec tool, such as a
+`py_binary` behind a `cfg = "exec"` attribute of your own rules.
+
+The fix is to declare the flags on the execution platform as well. A
+platform's `flags` are merged into every configuration that selects it
+through `--platforms`, and the exec transition sets `--platforms` to the
+chosen execution platform after any Starlark transition has run, so the
+execution platform's values win for user tools and generated frontends alike.
+For local builds that is one host platform per operating system, selected
+with a platform-specific config:
+
+```starlark
+platform(
+    name = "host_macos",
+    parents = ["@platforms//host"],
+    flags = [
+        "--@rules_py//uv/private/constraints/platform:platform_libc=libsystem",
+        "--@rules_py//uv/private/constraints/platform:platform_version=14.0",
+    ],
+)
+
+platform(
+    name = "host_linux",
+    parents = ["@platforms//host"],
+    flags = [
+        "--@rules_py//uv/private/constraints/platform:platform_libc=glibc",
+        "--@rules_py//uv/private/constraints/platform:platform_version=2.35",
+    ],
+)
+```
+
+```
+# .bazelrc
+common --enable_platform_specific_config
+build:macos --host_platform=//platforms:host_macos
+build:linux --host_platform=//platforms:host_linux
+```
+
+Use the lowest libc version your machines of that OS run: `platform_version` is
+a compatibility floor, and a tool resolved for a newer version than the machine
+has will not load. The host platform is also the target platform of any build
+that does not set `--platforms`, so these `flags` apply to local builds that
+are not crossbuilds too, and they take precedence over the same flags given on
+the command line. A platform's `flags` cannot use `select()`, which is why a
+single checked-in host platform only works when every machine runs the same OS.
+The same declaration belongs on any platform registered with
+`--extra_execution_platforms`, such as a remote execution pool; without it,
+that pool's tools inherit whatever the target platform set.
+
 ## Example: Constraining library compatibility
 
 By default uv hubs let you write `py_library` and other targets which are
@@ -288,6 +352,9 @@ that dependency group or as part of an internal migration or for some other reas
 As a facility each hub's `@<hub>//:defs.bzl` provides a pair of helper macros
 for generating appropriate `target_compatible_with` logics. These helpers return
 case dicts which may either be manipulated or `select()`ed on.
+Under `compatible_with()`, a target is incompatible with a dep_group that only
+other hubs define, but analysis fails for a dep_group that no hub defines, so a
+typo is not silently skipped.
 
 ```
 load("@pypi//:defs.bzl", "compatible_with", "incompatible_with")
@@ -345,12 +412,23 @@ An sdist (if available) will be built into a wheel for installation if no wheels
 are available, or no wheels matching the target configuration are found. Sdist
 builds occur using the configured Python and Cc toolchains.
 
+### Marker version precision
+
+Markers evaluate `python_version` and `python_full_version` from the configured
+version flags: `--@rules_py//py:python_version` when set, otherwise the
+rules_python `python_version` flag. Comparison happens at the precision the
+flag provides — a bare `3.12` evaluates `python_full_version` as `3.12.0`,
+regardless of the patch version the provisioned interpreter ships. Patch-precise
+markers such as `python_full_version < '3.12.4'` require a full
+`major.minor.patch` flag value to evaluate correctly.
+
 ### Declaring source-built console scripts
 
 Downloaded wheels expose their console scripts while repositories are
-generated. A wheel built from an sdist does not exist until execution, after
-analysis has already assembled console-script wrappers. Declare the complete,
-nonempty script map on that package's override:
+generated. For source-built wheels, the default configure tool reads the
+distribution-owned `*.egg-info/entry_points.txt` in the sdist and forwards its
+console scripts to venv assembly. If an sdist has no usable entry-point
+metadata, declare the complete script map on that package's override:
 
 ```starlark
 uv.override_package(
@@ -364,10 +442,66 @@ uv.override_package(
 
 The optional `version` on `override_package` follows the existing override
 rules: omit it when the lock resolves one version of the package. The
-declaration is attached only to the source-build select arm. If a prebuilt
-wheel is selected instead, its inspected metadata remains authoritative. The
-package layout remains unknown at analysis time, so the complete source-built
-wheel still participates in the normal `.pth` fallback.
+declaration takes precedence over detected scripts and is attached only to the
+source-build select arm. If a prebuilt wheel is selected instead, its inspected
+metadata remains authoritative. The package layout remains unknown at analysis
+time, so the complete source-built wheel still participates in the normal
+`.pth` fallback.
+
+An explicit `console_scripts = {}` suppresses all detected scripts, which is
+useful when a pre-build patch removes stale entry-point metadata.
+
+### Build-time toolchains
+
+A native sdist build may need tools beyond the C++ toolchain: a JDK for JNI
+extensions, cargo and rustc for Rust extensions, Ant. List them on the
+package's override and their well-known make-variables reach the build
+environment on their own:
+
+```starlark
+uv.override_package(
+    lock = "//:uv.lock",
+    name = "jpype1",
+    toolchains = ["@bazel_tools//tools/jdk:current_java_runtime"],
+)
+```
+
+`$(JAVA)` and `$(JAVABASE)` arrive as `JAVA` and `JAVA_HOME`; `$(CARGO)`,
+`$(RUSTC)` and `$(RUST_HOST_SYSROOT)` as the variables the Rust build path
+reads; `$(ANT_HOME)` and `$(ANT_BIN_DIR)` likewise. Any other make-variable a
+toolchain exports still needs an explicit `env` entry (`"FOO": "$(FOO)"`),
+and an explicit entry always wins over the derived value.
+
+### Backend config settings
+
+PEP 517 backends take a free-form `config_settings` dictionary. Declare it
+per package on the override and it reaches the backend unchanged, for pure and
+native source builds alike:
+
+```starlark
+uv.override_package(
+    lock = "//:uv.lock",
+    name = "numpy",
+    config_settings = {
+        "setup-args": [
+            "-Dblas=none",
+            "-Dlapack=none",
+        ],
+    },
+)
+```
+
+Each key maps to a list of values: a single value reaches the backend as a
+string, several as a list. The keys and their meaning belong to the package's
+build backend, so look them up in its documentation: `setup-args` for
+meson-python, `cmake.define.<VAR>` or `cmake.args` for scikit-build-core,
+`--build-option` for setuptools. A sdist has exactly one build backend, so the
+settings have exactly one recipient. If a project's README shows
+`pip install --config-settings key=value` or `python -m build -C key=value`,
+the same `key` and `value` go here. Packages
+that fall back to `setup.py bdist_wheel` (a `pyproject.toml` without the
+dynamic metadata setuptools still reads from `setup.py`) cannot take config
+settings and fail the build with an explicit error.
 
 ## Best practices
 
@@ -385,6 +519,16 @@ whatever your existing `pip.parse` may be called, but there's no reason to use
 more than one hub within a single repository. Each dependency set should be
 registered as a separate dependency group within the same hub.
 
+**Enable the repository contents cache**. Every wheel `uv` locks gets its own
+repository, and fetching one extracts the wheel's metadata. These repository
+rules are reproducible, so Bazel's repository contents cache can reuse their
+results across output bases, worktrees and `bazel clean --expunge`:
+
+```
+# .bazelrc
+common --repo_contents_cache=~/.cache/bazel-repo-contents
+```
+
 ## Gazelle integration
 
 If you use [Gazelle](https://github.com/bazelbuild/bazel-gazelle) with the
@@ -395,11 +539,12 @@ this file from your locked wheels.
 
 ```starlark
 # BUILD.bazel (typically at the workspace root)
-load("@aspect_rules_py//uv:defs.bzl", "gazelle_python_manifest")
+load("@rules_py//uv:defs.bzl", "gazelle_python_manifest")
 
 gazelle_python_manifest(
     name = "gazelle_python_manifest",
     hub = "pypi",
+    include_stub_packages = True,
     venvs = ["default"],
 )
 ```
@@ -407,6 +552,19 @@ gazelle_python_manifest(
 **Parameters:**
 
 - `hub` — The name of your uv hub (must match `uv.declare_hub(hub_name = ...)`).
+- `include_stub_packages` — Whether to index conventional stub distributions such as
+  `types-requests` and `asyncpg-stubs`. The Gazelle Python extension then adds matching
+  stub dependencies automatically. Defaults to `False`.
+- `platform_parent` — Parent platform for the synthetic platforms this rule uses to pin
+  each venv's dependency group. Defaults to `@platforms//host`, which carries only bare
+  OS and CPU constraints. Set it when that isn't enough: pass your custom `--host_platform`
+  when hermetic C++ toolchains gate on extra constraints, so sdist builds in the hub can
+  still resolve a cc toolchain; or pass the target platform when cross-compiling, so wheel
+  selection follows it instead of snapping back to the host. In the cross-compilation case,
+  `bazel run <name>.update` builds any package that has no wheel at all *for that platform* —
+  that needs an execution platform able to run those builds (e.g. remote execution). A
+  package with wheels, but none for that platform, is indexed from one of its other wheels
+  instead.
 - `venvs` — List of dependency group names whose wheels should be indexed. Module mappings
   from all listed dependency groups are merged into a single manifest.
 
@@ -461,6 +619,7 @@ repository rule execution, including:
 - **Missing archives** — warnings when an archive path cannot be resolved from a source label.
 - **Native source detection** — confirmation when native (non-Python) sources are detected in an sdist.
 - **Pure-Python fallback** — warnings when an sdist cannot be inspected and a pure-Python build is assumed.
+- **Bootstrap-cycle omissions** — warnings when the package being built is dropped from its build requirements' runtime dependencies.
 - **Git archive commands** — the exact `git` command executed and its stdout/stderr.
 - **Package version overrides** — confirmation when a package version is overridden with a local target.
 
@@ -494,13 +653,60 @@ Set `native = true|false` on a package annotation to override automatic sdist
 native detection and select the native or pure-Python wheel build path.
 
 **Why aren't entrypoints automatically created?** Downloaded-wheel entrypoints
-are discovered while repositories are generated. Source-built wheels do not
-exist until execution, so declare their console scripts with
-`uv.override_package(console_scripts = {...})`.
+and distribution-owned sdist egg-info entrypoints are discovered while
+repositories are generated. For sdists without entry-point metadata, declare
+console scripts with `uv.override_package(console_scripts = {...})`.
 
 If you need a given entrypoint as a Bazel target, it needs to be manually
 declared. In most cases of normal entrypoints this is quite easy. Tools like
 `ruff` which distribute binaries as "wheels" are tricky and not yet supported.
+
+**Which wheel data files reach `sys.prefix`?** A wheel may ship files under the
+PEP 427 `<name>-<version>.data/data/` scheme, which pip installs into the
+environment prefix — this is how Jupyter extensions land in
+`sys.prefix/share/jupyter`, for example. `py_venv` resolves ownership of these
+per file, so several wheels contributing to one directory (`share/jupyter/`)
+union rather than shadow each other. When two wheels claim the identical path,
+the last one wins, matching pip's overwrite behaviour, and the conflict is
+reported under the target's `package_collisions` policy (`warning` by default).
+
+What the venv materialises is the coarsest set of symlinks preserving that
+resolution: a directory one wheel owns outright is bound whole, and assembly
+descends only where wheels share one. `share/jupyter/labextensions` becomes a
+single symlink; `share/jupyter/` itself stays a real directory with one entry
+per contributor. Binding a directory exposes everything the owning wheel
+installed beneath it, so the wheel's path set must be complete — for uv-managed
+wheels `RECORD` is that set, and the install action verifies the tree matches
+it.
+
+Data files under `bin/`, `lib/`, and `pyvenv.cfg` are **not** projected, and are
+likewise reported under `package_collisions`. Those prefix roots hold artifacts
+the venv generates itself — the interpreter symlinks, `activate`,
+console-script wrappers, `site-packages` and its merged package trees — and a
+wheel-owned file landing on one of those names is a Bazel action conflict,
+which fails analysis before any `package_collisions` policy can apply. The whole
+root is reserved rather than just the generated names: which names exist depends
+on the venv's interpreter version and console-script resolution, so a per-name
+rule would make the same wheel project or drop depending on which binary
+consumed it. This is stricter than pip, which would install e.g.
+`.data/data/lib/pkgconfig/foo.pc` or `.data/data/bin/helper`. The files still
+exist in the wheel's install tree; reach them with a
+`filegroup(output_group = "install_dir")` on the wheel target if you need them.
+
+The PEP 427 `scripts` and `headers` categories are not projected into the venv
+at all.
+
+**Source-built wheels project no data files.** When a package resolves to an
+sdist — no compatible wheel exists, or `no-binary-package` forces a source build
+— its contents are unknowable while repositories are generated, so no layout
+metadata is published for it. Imports still work through the `.pth` fallback and
+console scripts are recovered from the sdist's entry-point metadata, but a data
+file has neither: `sys.prefix` has no `addsitedir` analogue, and a wheel's data
+paths cannot be known without building it. The files are unpacked into the
+wheel's install tree and reachable through
+`filegroup(output_group = "install_dir")`, but nothing appears under
+`sys.prefix`. Prefer a prebuilt wheel for packages whose resources are
+discovered that way.
 
 ## Acknowledgements
 

@@ -1,5 +1,8 @@
 load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
-load("//py:defs.bzl", "py_test")
+load("//py:defs.bzl", "py_library", "py_test")
+load(":coverage_test.bzl", "cc_coverage_collector_test")
+
+package(default_testonly = True)
 
 _WINDOWS_INCOMPATIBLE = select({
     "@platforms//os:windows": ["@platforms//:incompatible"],
@@ -13,38 +16,59 @@ _EXTENSION_LINKOPTS = select({
 
 cc_binary(
     name = "example_library.so",
-    testonly = True,
     srcs = ["example_library.cpp"],
     linkopts = _EXTENSION_LINKOPTS,
     linkshared = True,
     target_compatible_with = _WINDOWS_INCOMPATIBLE,
-    deps = ["@rules_python//python/cc:current_py_cc_headers"],
+    deps = ["//py:current_py_cc_headers"],
 )
 
 cc_binary(
     name = "limited_api_library.so",
-    testonly = True,
     srcs = ["limited_api_library.cpp"],
     linkopts = _EXTENSION_LINKOPTS,
     linkshared = True,
     target_compatible_with = _WINDOWS_INCOMPATIBLE,
-    deps = ["@rules_python//python/cc:current_py_cc_headers_abi3"],
+    deps = ["//py:current_py_cc_headers_abi3"],
 )
 
+py_library(
+    name = "example_library_stubs",
+    srcs = ["example_library.pyi"],
+    imports = ["."],
+)
+
+py_library(
+    name = "limited_api_library_stubs",
+    srcs = ["limited_api_library.pyi"],
+    imports = ["."],
+)
+
+# Python extensions retain the terminal's interpreter configuration through
+# deps so their headers match the runtime that imports them.
 py_test(
     name = "test_smoke",
     srcs = ["test_smoke.py"],
-    data = [":example_library.so"],
     imports = ["."],
+    pyi_deps = [":example_library_stubs"],
     python_version = "3.13",
     target_compatible_with = _WINDOWS_INCOMPATIBLE,
+    deps = [":example_library.so"],
 )
 
 py_test(
     name = "test_limited_api",
     srcs = ["test_limited_api.py"],
-    data = [":limited_api_library.so"],
     imports = ["."],
+    pyi_deps = [":limited_api_library_stubs"],
     python_version = "3.13",
     target_compatible_with = _WINDOWS_INCOMPATIBLE,
+    deps = [":limited_api_library.so"],
+)
+
+# `bazel coverage` must collect what the native extension in :test_smoke writes.
+cc_coverage_collector_test(
+    name = "test_smoke_cc_coverage_collector",
+    target_compatible_with = _WINDOWS_INCOMPATIBLE,
+    target_under_test = ":test_smoke",
 )

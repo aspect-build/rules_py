@@ -1,6 +1,5 @@
 """A Bazel module extension for downloading and registering UV binaries."""
 
-load("@bazel_features//:features.bzl", features = "bazel_features")
 load("//uv/private/toolchain:repositories.bzl", "uv_hub_repository", "uv_repository")
 load("//uv/private/toolchain:versions.bzl", "UV_VERSIONS")
 
@@ -36,7 +35,7 @@ def _uv_bin_impl(module_ctx):
         hashes.update(cfg.sha256s)
         if not hashes:
             fail(
-                "uv_bin.toolchain(name = \"{}\", version = \"{}\") is not pinned in aspect_rules_py ".format(hub_name, cfg.version) +
+                "uv_bin.toolchain(name = \"{}\", version = \"{}\") is not pinned in rules_py ".format(hub_name, cfg.version) +
                 "and has no `sha256s` entries. Supply `sha256s` with at least " +
                 "one platform (value may be empty string for non-reproducible fetches).",
             )
@@ -65,8 +64,6 @@ def _uv_bin_impl(module_ctx):
             repo_prefix = repo_prefix,
         )
 
-    if not features.external_deps.extension_metadata_has_reproducible:
-        return None
     return module_ctx.extension_metadata(reproducible = True)
 
 _toolchain_tag = tag_class(
@@ -77,7 +74,7 @@ _toolchain_tag = tag_class(
         ),
         "version": attr.string(
             default = LATEST_UV_VERSION,
-            doc = "UV version to download (e.g. '0.11.6'). Defaults to the latest version known to aspect_rules_py.",
+            doc = "UV version to download (e.g. '0.13.4'). Defaults to the latest version known to rules_py.",
         ),
         "urls": attr.string_list(
             doc = "Download URL templates. Each entry is a format string with " +
@@ -88,7 +85,7 @@ _toolchain_tag = tag_class(
         "sha256s": attr.string_dict(
             doc = "Map of platform triple to SHA256 of the UV release archive. " +
                   "Overrides (or supplies, for unpinned versions) the hashes that " +
-                  "ship with aspect_rules_py. Use this when combining `version` " +
+                  "ship with rules_py. Use this when combining `version` " +
                   "with `urls` to point at a custom build or mirror.",
         ),
         "strip_prefix": attr.string(

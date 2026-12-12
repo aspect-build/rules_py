@@ -56,15 +56,15 @@ FAKE_MPICC = textwrap.dedent(
 )
 
 
-def find_build_helper():
+def find_build_helper() -> str:
     srcdir = os.environ["TEST_SRCDIR"]
     for root, _, files in os.walk(srcdir, followlinks=True):
-        if "build_helper.py" in files and root.endswith(os.path.join("uv", "private", "pep517_whl")):
+        if "build_helper.py" in files and root.endswith(os.path.join("uv", "private", "pep517_whl", "tools")):
             return os.path.join(root, "build_helper.py")
     raise AssertionError("build_helper.py not found under TEST_SRCDIR")
 
 
-def make_sdist(workdir):
+def make_sdist(workdir: str) -> str:
     pkgdir = os.path.join(workdir, "mpitest-1.0")
     os.makedirs(pkgdir)
     with open(os.path.join(pkgdir, "setup.py"), "w") as f:
@@ -75,7 +75,13 @@ def make_sdist(workdir):
     return sdist
 
 
-def run_helper(helper, sdist, outdir, path_entries, expect):
+def run_helper(
+    helper: str,
+    sdist: str,
+    output: str,
+    path_entries: list[str],
+    expect: str,
+) -> None:
     env = {
         "MPICC_TEST_EXPECT": expect,
         "PATH": os.pathsep.join(path_entries),
@@ -85,7 +91,7 @@ def run_helper(helper, sdist, outdir, path_entries, expect):
     if os.path.exists(cc):
         env["CC"] = cc
     result = subprocess.run(
-        [sys.executable, helper, sdist, outdir],
+        [sys.executable, helper, sdist, output],
         capture_output=True,
         text=True,
         env=env,
@@ -96,11 +102,10 @@ def run_helper(helper, sdist, outdir, path_entries, expect):
                 expect, result.stdout, result.stderr
             )
         )
-    wheels = [f for f in os.listdir(outdir) if f.endswith(".whl")]
-    assert wheels, "no wheel produced for expect={}".format(expect)
+    assert os.path.isfile(output), "no wheel produced for expect={}".format(expect)
 
 
-def main():
+def main() -> None:
     helper = find_build_helper()
     tmp = tempfile.mkdtemp(dir=os.environ.get("TEST_TMPDIR"))
     sdist = make_sdist(tmp)
@@ -113,10 +118,10 @@ def main():
         f.write(FAKE_MPICC)
     os.chmod(fake_mpicc, 0o755)
 
-    run_helper(helper, sdist, os.path.join(tmp, "out-system"), [fakebin] + system_path, "system")
+    run_helper(helper, sdist, os.path.join(tmp, "out-system.whl"), [fakebin] + system_path, "system")
 
     if not any(os.path.exists(os.path.join(d, "mpicc")) for d in system_path):
-        run_helper(helper, sdist, os.path.join(tmp, "out-unset"), system_path, "unset")
+        run_helper(helper, sdist, os.path.join(tmp, "out-unset.whl"), system_path, "unset")
 
     print("OK")
 

@@ -15,8 +15,10 @@
 
 import sys
 import os
-from pathlib import Path
-from typing import List
+
+import rules_py_launcher_env as launcher_env
+
+launcher_env.set_test_tmpdir()
 
 try:
     import pytest
@@ -24,43 +26,145 @@ except ModuleNotFoundError as e:
     print("ERROR: pytest must be included in the deps of the py_pytest_main or py_test target")
     raise e
 
-# None means coverage wasn't enabled
-cov = None
-# For workaround of https://github.com/nedbat/coveragepy/issues/963
-coveragepy_absfile_mapping = {}
-
-# Since our py_test had InstrumentedFilesInfo, we know Bazel will hand us this environment variable.
-# https://bazel.build/rules/lib/providers/InstrumentedFilesInfo
-if "COVERAGE_MANIFEST" in os.environ:
-    try:
-        import coverage
-        # The lines are files that matched the --instrumentation_filter flag
-        with open(os.getenv("COVERAGE_MANIFEST"), "r") as mf:
-            manifest_entries = mf.read().splitlines()
-            cov = coverage.Coverage(include = manifest_entries)
-            # coveragepy incorrectly converts our entries by following symlinks
-            # record a mapping of their conversion so we can undo it later in reporting the coverage
-            coveragepy_absfile_mapping = {coverage.files.abs_file(mfe): mfe for mfe in manifest_entries}
-        cov.start()
-    except ModuleNotFoundError as e:
-        print("WARNING: python coverage setup failed. Do you need to include the 'coverage' package as a dependency of py_pytest_main?", e)
-        pass
-
 from pytest_shard import ShardPlugin
 
-def main():
+# Short options in pytest that consume the next argument (or the remainder of
+# their own token when attached, e.g. `-kverbose`). Used to avoid mistaking a
+# flag's value for a verbosity or cacheprovider flag.
+_VALUE_SHORT_FLAGS = frozenset({"-k", "-m", "-o", "-p", "-r", "-c", "-W"})
+
+# Short boolean/count options in pytest that can be bundled before `-v`/`-q`
+# (e.g. `-xq`, `-sv`). Any other letter starts a value-taking option.
+_BOOL_SHORT_OPTS = frozenset({"s", "x", "l", "h", "V"})
+
+# Flags registered by pytest's `cacheprovider` and `stepwise` plugins that
+# require `cacheprovider` to stay loaded.
+_CACHEPROVIDER_EXACT_FLAGS = frozenset({
+    "--lf",
+    "--last-failed",
+    "--ff",
+    "--failed-first",
+    "--nf",
+    "--new-first",
+    "--cache-clear",
+    "--sw",
+    "--stepwise",
+    "--sw-skip",
+    "--stepwise-skip",
+    "--sw-reset",
+    "--stepwise-reset",
+})
+
+_CACHEPROVIDER_VALUE_FLAGS = (
+    "--cache-show",
+    "--lfnf",
+    "--last-failed-no-failures",
+)
+
+
+def _has_verbosity_flag(caller_args: list[str]) -> bool:
+    i = 0
+    while i < len(caller_args):
+        arg = caller_args[i]
+        if arg == "--":
+            break
+        if arg in _VALUE_SHORT_FLAGS:
+            i += 2
+            continue
+        if arg in ("--verbose", "--quiet", "--verbosity") or arg.startswith("--verbosity="):
+            return True
+        if arg.startswith("-") and not arg.startswith("--") and len(arg) > 1:
+            for ch in arg[1:]:
+                if ch in ("v", "q"):
+                    return True
+                if ch not in _BOOL_SHORT_OPTS:
+                    break
+        i += 1
+    return False
+
+
+def _needs_cacheprovider(caller_args: list[str]) -> bool:
+    i = 0
+    while i < len(caller_args):
+        arg = caller_args[i]
+        if arg == "--":
+            break
+        if arg == "-p":
+            if i + 1 < len(caller_args) and caller_args[i + 1] == "cacheprovider":
+                return True
+            i += 2
+            continue
+        if arg == "-pcacheprovider":
+            return True
+        if arg in _VALUE_SHORT_FLAGS:
+            i += 2
+            continue
+        if arg in _CACHEPROVIDER_EXACT_FLAGS:
+            return True
+        if any(arg == flag or arg.startswith(flag + "=") for flag in _CACHEPROVIDER_VALUE_FLAGS):
+            return True
+        i += 1
+    return False
+
+
+def main() -> int:
+    # Resolve the explicit test files from the .pytest_paths file written by the
+    # pytest_paths rule before any chdir: the file and the paths it lists are
+    # relative to the runfiles root, which is CWD at startup. Passing the files
+    # (not their directory) scopes collection to this target's own srcs — a
+    # workspace-root source would otherwise leave pytest to recurse the whole
+    # runfiles tree.
+    runfiles_root = os.getcwd()
+    test_paths: list[str] = []
+    target_name = os.environ.get("BAZEL_TARGET_NAME", "")
+    target = os.environ.get("BAZEL_TARGET", "")
+    if target:
+        # BAZEL_TARGET is "//pkg:name" in the main repository and
+        # "<canonical repo>//pkg:name" elsewhere. CWD is the main repository's
+        # runfiles directory, so another repository's package lives at
+        # ../<canonical repo>/<pkg>.
+        repo, _, label = target.partition("//")
+        package = label.split(":")[0]
+        if repo:
+            package = os.path.join("..", repo.lstrip("@"), package)
+        paths_file = os.path.join(package, target_name + ".pytest_paths")
+        if os.path.isfile(paths_file):
+            with open(paths_file) as f:
+                for line in f:
+                    p = line.strip()
+                    if p and os.path.exists(p):
+                        test_paths.append(os.path.abspath(p))
+
     # This statement will be replaced if the user provides a chdir path
     _ = 0  # no-op
 
+    # After the chdir so coverage discovers its config from the chdir target.
+    cov = launcher_env.start_coverage(runfiles_root)
+
     os.environ["ENV"] = "testing"
 
-    plugins = []
-    args = [
-        "--verbose",
+    plugins: list[ShardPlugin] = []
+    args: list[str] = []
+
+    # Apply each default only when the caller has not passed a flag that
+    # controls it (#469), so unrelated flags (e.g. `-x`, `-k`, `-s`, `-o`)
+    # preserve both defaults while `-q`/`-v`/`--verbosity` can override
+    # verbosity and `--lf`/`--ff`/`-p cacheprovider` can re-enable the cache.
+    # This list will be replaced if the user provides args to bake in
+    user_args: list[str] = []
+    cli_args = sys.argv[1:]
+    caller_args = user_args + cli_args
+    if not _has_verbosity_flag(caller_args):
+        args.append("--verbose")
+    if not _needs_cacheprovider(caller_args):
         # Avoid loading of the plugin "cacheprovider".
-        "-p",
-        "no:cacheprovider",
-    ]
+        args.extend(["-p", "no:cacheprovider"])
+
+    # Root pytest in the runfiles tree. Otherwise a config file found above
+    # it (e.g. a symlinked repo-root pyproject.toml) can pull the rootdir up
+    # to the execroot, where pytest walks into local-spawn-runner.* temp
+    # files and fails with FileNotFoundError on Windows.
+    args.append(f"--rootdir={runfiles_root}")
 
     # Ignore the legacy external/ symlink tree that Bazel may create
     # in WORKSPACE mode or as a compat shim under bzlmod.
@@ -75,51 +179,30 @@ def main():
         if suite_name:
             args.extend(["-o", f"junit_suite_name={suite_name}"])
 
-    test_shard_index = os.environ.get("TEST_SHARD_INDEX")
-    test_total_shards = os.environ.get("TEST_TOTAL_SHARDS")
-    test_shard_status_file = os.environ.get("TEST_SHARD_STATUS_FILE")
-    if (
-        all([test_shard_index, test_total_shards, test_shard_status_file])
-        and int(test_total_shards) > 1
-    ):
+    shard = launcher_env.shard_info()
+    if shard is not None:
+        shard_index, total_shards = shard
         args.extend([
-            f"--shard-id={test_shard_index}",
-            f"--num-shards={test_total_shards}",
+            f"--shard-id={shard_index}",
+            f"--num-shards={total_shards}",
         ])
-        Path(test_shard_status_file).touch()
+        launcher_env.advertise_sharding()
         plugins.append(ShardPlugin())
 
     test_filter = os.environ.get("TESTBRIDGE_TEST_ONLY")
     if test_filter is not None:
         args.append(f"-k={test_filter}")
 
-    # This list will be replaced if the user provides args to bake in
-    user_args: List[str] = []
     if len(user_args) > 0:
         args.extend(user_args)
 
-    cli_args = sys.argv[1:]
     if len(cli_args) > 0:
         args.extend(cli_args)
 
-    # Read the pytest paths args file written by the pytest_paths rule.
-    # Contains directories (one per line) where pytest should search for tests,
-    # relative to the workspace root (which is CWD at test time).  When present,
-    # these are passed as positional args so pytest collects only from those
-    # directories instead of autodiscovering from CWD.
-    target_name = os.environ.get("BAZEL_TARGET_NAME", "")
-    target = os.environ.get("BAZEL_TARGET", "")
-    if target:
-        package = target.split(":")[0].lstrip("/")
-        paths_file = os.path.join(package, target_name + ".pytest_paths")
-        if os.path.isfile(paths_file):
-            with open(paths_file) as f:
-                for line in f:
-                    d = line.strip()
-                    if not d:
-                        continue
-                    if os.path.isdir(d):
-                        args.append(d)
+    # Pass the test files as positional args so pytest collects only this
+    # target's own srcs instead of autodiscovering from CWD. Absolute so they
+    # stay valid even if the user baked in a chdir.
+    args.extend(test_paths)
 
     exit_code = pytest.main(args, plugins=plugins)
 
@@ -127,33 +210,7 @@ def main():
         print("Pytest exit code: " + str(exit_code), file=sys.stderr)
         print("Ran pytest.main with " + str(args), file=sys.stderr)
     elif cov:
-        cov.stop()
-        # https://bazel.build/configure/coverage
-        coverage_output_file = os.getenv("COVERAGE_OUTPUT_FILE")
-
-        unfixed_dat = coverage_output_file + ".tmp"
-        cov.lcov_report(outfile = unfixed_dat)
-        cov.save()
-        
-        with open(unfixed_dat, "r") as unfixed:
-          with open(coverage_output_file, "w") as output_file:
-            for line in unfixed:
-              # Workaround https://github.com/nedbat/coveragepy/issues/963
-              # by mapping SF: records to un-do the symlink-following
-              if line.startswith('SF:'):
-                sourcefile = line[3:].rstrip()
-                if sourcefile in coveragepy_absfile_mapping:
-                    output_file.write(f"SF:{coveragepy_absfile_mapping[sourcefile]}\n")
-                    continue
-              # Workaround https://github.com/bazelbuild/bazel/issues/25118
-              # by removing 'end line number' from FN: records
-              if line.startswith('FN:'):
-                parts = line[3:].split(",")  # Remove 'FN:' and split by commas
-                if len(parts) == 3:
-                  output_file.write(f"FN:{parts[0]},{parts[2]}")
-                  continue
-              output_file.write(line)
-        os.unlink(unfixed_dat)
+        launcher_env.write_lcov(cov)
 
     return exit_code
 

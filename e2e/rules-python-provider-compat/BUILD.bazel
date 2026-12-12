@@ -1,0 +1,89 @@
+load("@rules_py//py:defs.bzl", "py_binary", "py_library", rules_py_test = "py_test")
+load("@rules_python//python:py_library.bzl", rules_python_library = "py_library")
+load("@rules_python//python:py_test.bzl", rules_python_test = "py_test")
+load(":type_stubs_test.bzl", "merged_stubs_test")
+
+# One converted library, two consumers: the @rules_python test stands in
+# for a package the migration hasn't reached yet, the rules_py test for one it
+# has. Under the compatibility layer the library carries both rulesets'
+# providers, so neither consumer has to move before the other.
+
+py_library(
+    name = "lib",
+    testonly = True,
+    srcs = [
+        "lib.py",
+        "lib.pyi",
+    ],
+    imports = ["."],
+)
+
+# rules_python's PyInfo builder merges the emitted provider field by field, so
+# the stub partition must arrive in the shape it expects: direct/transitive
+# `pyi_files` populated, and no `.pyi` among `transitive_sources`.
+rules_python_library(
+    name = "rules_python_wrapper",
+    testonly = True,
+    deps = [":lib"],
+)
+
+merged_stubs_test(
+    name = "merged_stubs_test",
+    target_under_test = ":rules_python_wrapper",
+)
+
+rules_python_test(
+    name = "rules_python_consumer_test",
+    srcs = ["consumer_test.py"],
+    main = "consumer_test.py",
+    deps = [":lib"],
+)
+
+rules_py_test(
+    name = "rules_py_consumer_test",
+    srcs = ["consumer_test.py"],
+    main = "consumer_test.py",
+    deps = [":lib"],
+)
+
+# A transitive edge: the @rules_python consumer sees sources and imports from a
+# rules_py library it depends on only indirectly.
+py_library(
+    name = "leaf",
+    testonly = True,
+    srcs = ["leaf.py"],
+    imports = ["."],
+)
+
+py_library(
+    name = "middle",
+    testonly = True,
+    srcs = ["middle.py"],
+    imports = ["."],
+    deps = [":leaf"],
+)
+
+rules_python_test(
+    name = "rules_python_transitive_consumer_test",
+    srcs = ["transitive_consumer_test.py"],
+    main = "transitive_consumer_test.py",
+    deps = [":middle"],
+)
+
+# A converted binary as a dependency: the launcher rule (not just
+# py_library) must carry rules_python's PyInfo, surfacing the sibling
+# venv's imports and sources to an @rules_python consumer.
+py_binary(
+    name = "tool",
+    testonly = True,
+    srcs = ["tool.py"],
+    imports = ["."],
+    deps = [":lib"],
+)
+
+rules_python_test(
+    name = "rules_python_binary_consumer_test",
+    srcs = ["binary_consumer_test.py"],
+    main = "binary_consumer_test.py",
+    deps = [":tool"],
+)

@@ -1,5 +1,12 @@
-load("@aspect_rules_py//py:defs.bzl", "py_binary", "py_image_layer", "py_test")
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
+load("@rules_py//py:defs.bzl", "py_binary", "py_image_layer", "py_pex_binary", "py_test")
+load("@rules_py//uv:defs.bzl", "gazelle_python_manifest")
+
+gazelle_python_manifest(
+    name = "gazelle_manifest",
+    hub = "pypi_sdist_fallback",
+    venvs = ["uv_sdist_fallback"],
+)
 
 # Regression coverage for the sdist-fallback behavior preserved by the
 # "always keep sdist fallbacks when sources exist" fix. cowsay 6.0 has both
@@ -9,7 +16,10 @@ load("@bazel_skylib//rules:build_test.bzl", "build_test")
 py_test(
     name = "test",
     srcs = ["__test__.py"],
+    args = ["$(location :gazelle_manifest)"],
+    data = [":gazelle_manifest"],
     dep_group = "uv_sdist_fallback",
+    include_console_scripts = True,
     main = "__test__.py",
     python_version = "3.11",
     deps = [
@@ -33,6 +43,23 @@ py_image_layer(
     name = "image_layers",
     testonly = True,
     binary = ":image_bin",
+)
+
+# py_pex_binary must discover the source-built cowsay's install tree through
+# PyWheelsInfo (its analysis-time metadata is empty), the same path image
+# layering exercises above.
+py_pex_binary(
+    name = "sdist_pex",
+    testonly = True,
+    binary = ":image_bin",
+    python_interpreter_constraints = [],
+)
+
+py_test(
+    name = "sdist_pex_test",
+    srcs = ["sdist_pex_test.py"],
+    data = [":sdist_pex"],
+    main = "sdist_pex_test.py",
 )
 
 filegroup(

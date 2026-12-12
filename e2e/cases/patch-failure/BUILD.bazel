@@ -4,11 +4,9 @@
 #
 # gazelle:ignore
 
-load("@aspect_rules_py//uv/private/whl_install:rule.bzl", "whl_install")
+load("@rules_py//uv/private/whl_install:rule.bzl", "source_built_wheel", "whl_install")
 
-# A minimal wheel. The patch targets a `.data/data/` file, which installs to the
-# install-tree root (`<into>/marker.txt`) — no python-version path component, so
-# the patch doesn't depend on which py toolchain resolves.
+# A minimal wheel. The patch targets `fakepkg/marker.txt` in site-packages.
 genrule(
     name = "fake_wheel",
     outs = ["fakepkg-1.0.0-py3-none-any.whl"],
@@ -16,9 +14,9 @@ genrule(
         "set -e",
         'stage="$@.unpacked"',
         'rm -rf "$$stage"',
-        'mkdir -p "$$stage/fakepkg" "$$stage/fakepkg-1.0.0.data/data" "$$stage/fakepkg-1.0.0.dist-info"',
+        'mkdir -p "$$stage/fakepkg" "$$stage/fakepkg-1.0.0.dist-info"',
         "printf '# fakepkg\\n' > \"$$stage/fakepkg/__init__.py\"",
-        "printf 'MARKER_LINE_A\\nMARKER_LINE_B\\nMARKER_LINE_C\\n' > \"$$stage/fakepkg-1.0.0.data/data/marker.txt\"",
+        "printf 'MARKER_LINE_A\\nMARKER_LINE_B\\nMARKER_LINE_C\\n' > \"$$stage/fakepkg/marker.txt\"",
         "printf 'Metadata-Version: 2.1\\nName: fakepkg\\nVersion: 1.0.0\\n' > \"$$stage/fakepkg-1.0.0.dist-info/METADATA\"",
         "printf 'Wheel-Version: 1.0\\nGenerator: rules_py_patch_test\\nRoot-Is-Purelib: true\\nTag: py3-none-any\\n' > \"$$stage/fakepkg-1.0.0.dist-info/WHEEL\"",
         ': > "$$stage/fakepkg-1.0.0.dist-info/RECORD"',
@@ -29,13 +27,22 @@ genrule(
     tags = ["manual"],
 )
 
+# whl_install reads its layout from the selected wheel's PyWheelMetadataInfo, so
+# wrap the fake wheel. Its layout is intentionally unknown here (the test
+# exercises patch application, not the site-packages merge), which is exactly
+# what source_built_wheel represents — no RECORD extraction implied.
+source_built_wheel(
+    name = "fake_wheel_dist",
+    src = ":fake_wheel",
+    tags = ["manual"],
+)
+
 # A patch whose hunk applies with a large offset (its header claims line 20 but
 # the context lives at line 1). GNU patch's default would drop a `.orig` backup
 # here; the fix passes --no-backup-if-mismatch so it must not.
 whl_install(
     name = "offset_patch",
-    src = ":fake_wheel",
-    patch_strip = 1,
+    src = ":fake_wheel_dist",
     patches = ["offset.patch"],
     tags = ["manual"],
 )
@@ -45,8 +52,7 @@ whl_install(
 # context-only mismatch would be silently absorbed by GNU patch's default fuzz).
 whl_install(
     name = "broken_patch",
-    src = ":fake_wheel",
-    patch_strip = 1,
+    src = ":fake_wheel_dist",
     patches = ["broken.patch"],
     tags = ["manual"],
 )

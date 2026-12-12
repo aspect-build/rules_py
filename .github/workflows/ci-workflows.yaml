@@ -6,6 +6,11 @@ on:
     pull_request:
         branches: [main]
     workflow_dispatch:
+        inputs:
+            windows:
+                description: "Run the Windows test job"
+                type: boolean
+                default: false
 
 permissions:
     id-token: write
@@ -19,44 +24,92 @@ jobs:
         runs-on: ubuntu-latest
         steps:
             - uses: actions/checkout@v6
-            - uses: aspect-build/setup-aspect@c22a8f64fb38f82f59ce809cd7eb9f8ae096da44 # v2026.23.2
+            - uses: aspect-build/setup-aspect@ebca96eb49ef58c00d4226de8bd3a0813507dd87 # v2026.38.3
               with:
-                aspect-api-token: ${{ secrets.ASPECT_API_TOKEN }}
+                aspect-api-token: ${{ secrets.ASPECT_CLOUD_API_TOKEN }}
             - name: Buildifier
-              run: aspect buildifier --task-key=buildifier
+              run: aspect buildifier --task:name=buildifier
     gazelle:
         runs-on: ubuntu-latest
         steps:
             - uses: actions/checkout@v6
-            - uses: aspect-build/setup-aspect@c22a8f64fb38f82f59ce809cd7eb9f8ae096da44 # v2026.23.2
+            - uses: aspect-build/setup-aspect@ebca96eb49ef58c00d4226de8bd3a0813507dd87 # v2026.38.3
               with:
-                aspect-api-token: ${{ secrets.ASPECT_API_TOKEN }}
+                aspect-api-token: ${{ secrets.ASPECT_CLOUD_API_TOKEN }}
             - name: Gazelle
-              run: aspect gazelle --task-key=gazelle
+              run: aspect gazelle --task:name=gazelle
+    typecheck:
+        runs-on: ubuntu-latest
+        env:
+            # Pin the dev-group interpreter instead of taking the runner's: on an image
+            # whose Python is outside requires-python, uv picks one the locked pillow
+            # 10.3.0 has no wheel for, and its sdist fails to build.
+            UV_PYTHON: "3.12"
+        steps:
+            - uses: actions/checkout@v6
+            - uses: aspect-build/setup-aspect@ebca96eb49ef58c00d4226de8bd3a0813507dd87 # v2026.38.3
+              with:
+                aspect-api-token: ${{ secrets.ASPECT_CLOUD_API_TOKEN }}
+            - name: Ruff annotations
+              run: bazel run @uv -- run --locked --group dev -- ruff check .
+            - name: Typecheck maintained Python
+              run: |
+                runtime310=(
+                  py/private/launcher_env/rules_py_launcher_env.py
+                  py/private/py_image_layer_validator.py
+                  py/private/py_venv/templates/link.py
+                  py/private/py_venv/templates/windows_long_paths.py
+                  py/private/pyc_compile.py
+                  py/private/pytest_main.py
+                  py/private/pytest_shard/pytest_shard.py
+                  py/private/unittest_main.py
+                  py/tools/pex/main.py
+                  py/tools/site_merge/site_merge.py
+                  py/tools/unpack/unpack.py
+                  uv/private/gazelle_manifest/tools/generate.py
+                  uv/private/pep517_whl/tools/build_helper.py
+                  uv/private/pep517_whl/tools/memory_monitor.py
+                  uv/private/py_entrypoint_binary/search.py
+                )
+                runtime311=(
+                  uv/private/sdist_configure/detect_native.py
+                )
+                bazel run @uv -- run --locked --group dev -- pyright --pythonversion 3.10 --warnings "${runtime310[@]}"
+                bazel run @uv -- run --locked --group dev -- pyright --pythonversion 3.11 --warnings "${runtime311[@]}"
+                bazel run @uv -- run --locked --group dev -- ty check --python-version 3.10 --error-on-warning --output-format github "${runtime310[@]}"
+                bazel run @uv -- run --locked --group dev -- ty check --python-version 3.11 --error-on-warning --output-format github "${runtime311[@]}"
     test:
         name: test (${{ matrix.workspace.path }}, ${{ matrix.bazel.id }})
-        runs-on: ${{ matrix.workspace.runner }}
+        runs-on: ubuntu-latest
+        timeout-minutes: 90
         strategy:
             fail-fast: false
             matrix:
                 workspace:
-                - { path: ".", slug: "root", runner: "ubuntu-latest" }
-                - { path: "e2e/cases", slug: "e2e", runner: "ubuntu-22.04-32core" }
-                - { path: "e2e/interpreter-runtime-metadata", slug: "e2e-interpreter-runtime-metadata", runner: "ubuntu-latest" }
-                - { path: "e2e/interpreter-toolchain-settings", slug: "e2e-interpreter-toolchain-settings", runner: "ubuntu-latest" }
-                - { path: "e2e/interpreter-input-validation", slug: "e2e-interpreter-input-validation", runner: "ubuntu-latest" }
-                - { path: "e2e/rules-proto-grpc-python", slug: "e2e-rules-proto-grpc-python", runner: "ubuntu-22.04-32core" }
-                - { path: "examples/debugger", slug: "examples-debugger", runner: "ubuntu-latest" }
-                - { path: "examples/dev_deps", slug: "examples-dev_deps", runner: "ubuntu-latest" }
-                - { path: "examples/django", slug: "examples-django", runner: "ubuntu-latest" }
-                - { path: "examples/multi_version", slug: "examples-multi_version", runner: "ubuntu-latest" }
-                - { path: "examples/py_binary", slug: "examples-py_binary", runner: "ubuntu-latest" }
-                - { path: "examples/py_pex_binary", slug: "examples-py_pex_binary", runner: "ubuntu-latest" }
-                - { path: "examples/py_venv", slug: "examples-py_venv", runner: "ubuntu-latest" }
-                - { path: "examples/pytest", slug: "examples-pytest", runner: "ubuntu-latest" }
-                - { path: "examples/uv_pip_compile", slug: "examples-uv_pip_compile", runner: "ubuntu-latest" }
-                - { path: "examples/virtual_deps", slug: "examples-virtual_deps", runner: "ubuntu-latest" }
-                - { path: "examples/protobuf", slug: "examples-protobuf", runner: "ubuntu-22.04-32core" }
+                - { path: ".", slug: "root" }
+                - { path: "e2e/cases", slug: "e2e" }
+                - { path: "e2e/crossbuild", slug: "e2e-crossbuild" }
+                - { path: "e2e/interpreter-runtime-metadata", slug: "e2e-interpreter-runtime-metadata" }
+                - { path: "e2e/interpreter-toolchain-settings", slug: "e2e-interpreter-toolchain-settings" }
+                - { path: "e2e/interpreter-input-validation", slug: "e2e-interpreter-input-validation" }
+                - { path: "e2e/interpreter-build-config", slug: "e2e-interpreter-build-config" }
+                - { path: "e2e/rules-python-interop", slug: "e2e-rules-python-interop" }
+                - { path: "e2e/rules-python-provider-compat", slug: "e2e-rules-python-provider-compat" }
+                - { path: "e2e/rules-python-protobuf", slug: "e2e-rules-python-protobuf" }
+                - { path: "e2e/rules-lint-ty", slug: "e2e-rules-lint-ty" }
+                - { path: "e2e/lazy-deps", slug: "e2e-lazy-deps" }
+                - { path: "e2e/wheel-process", slug: "e2e-wheel-process" }
+                - { path: "examples/debugger", slug: "examples-debugger" }
+                - { path: "examples/dev_deps", slug: "examples-dev_deps" }
+                - { path: "examples/django", slug: "examples-django" }
+                - { path: "examples/multi_version", slug: "examples-multi_version" }
+                - { path: "examples/py_binary", slug: "examples-py_binary" }
+                - { path: "examples/py_pex_binary", slug: "examples-py_pex_binary" }
+                - { path: "examples/py_venv", slug: "examples-py_venv" }
+                - { path: "examples/pytest", slug: "examples-pytest" }
+                - { path: "examples/uv_pip_compile", slug: "examples-uv_pip_compile" }
+                - { path: "examples/virtual_deps", slug: "examples-virtual_deps" }
+                - { path: "examples/protobuf", slug: "examples-protobuf" }
                 bazel:
                 # An empty version falls back to the workspace's .bazelversion, which validates
                 # the committed MODULE.bazel.lock; alternate versions may regenerate it instead.
@@ -66,26 +119,348 @@ jobs:
             USE_BAZEL_VERSION: ${{ matrix.bazel.version }}
         steps:
             - uses: actions/checkout@v6
-            - uses: aspect-build/setup-aspect@c22a8f64fb38f82f59ce809cd7eb9f8ae096da44 # v2026.23.2
+            - uses: aspect-build/setup-aspect@ebca96eb49ef58c00d4226de8bd3a0813507dd87 # v2026.38.3
               with:
-                aspect-api-token: ${{ secrets.ASPECT_API_TOKEN }}
+                aspect-api-token: ${{ secrets.ASPECT_CLOUD_API_TOKEN }}
             # Run `test //...`, then the workspace's test.sh if it has one
             - name: Test
               working-directory: ${{ matrix.workspace.path }}
               run: |
-                aspect test --task-key=test-${{ matrix.workspace.slug }}-${{ matrix.bazel.id }} ${{ matrix.bazel.flags }} -- //...
+                aspect test --task:name=test-${{ matrix.workspace.slug }}-${{ matrix.bazel.id }} ${{ matrix.bazel.flags }} -- //...
                 if [ -f test.sh ]; then
                     bash test.sh
                 fi
+
+    test-indexed-imports:
+        name: test indexed imports (${{ matrix.workspace.path }})
+        runs-on: ubuntu-latest
+        timeout-minutes: 90
+        strategy:
+            fail-fast: false
+            matrix:
+                workspace:
+                - { path: ".", slug: "root" }
+                - { path: "e2e/cases", slug: "e2e" }
+        env:
+            USE_BAZEL_VERSION: 9.x
+        steps:
+            - uses: actions/checkout@v6
+            - uses: aspect-build/setup-aspect@ebca96eb49ef58c00d4226de8bd3a0813507dd87 # v2026.38.3
+              with:
+                aspect-api-token: ${{ secrets.ASPECT_CLOUD_API_TOKEN }}
+            # Only `test //...`: each test.sh invokes bazel without the flag.
+            - name: Test
+              working-directory: ${{ matrix.workspace.path }}
+              run: >-
+                aspect test --task:name=test-indexed-imports-${{ matrix.workspace.slug }}
+                --bazel-flag=--@rules_py//py:experimental_indexed_imports=true
+                --bazel-flag=--test_tag_filters=-skip-on-bazel9,-skip-on-indexed-imports
+                --bazel-flag=--lockfile_mode=update
+                -- //...
+
+    test-darwin:
+        name: test (., ${{ matrix.runner }})
+        if: >-
+            ${{ github.ref_name == 'main'
+                || contains(github.head_ref || github.ref_name, 'macos') }}
+        runs-on: ${{ matrix.runner }}
+        timeout-minutes: 90
+        strategy:
+            fail-fast: false
+            matrix:
+                runner: ["macos-latest", "macos-15-intel"]
+        steps:
+            - uses: actions/checkout@v6
+            - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
+              with:
+                  bazelisk-cache: true
+                  disk-cache: test-darwin-${{ matrix.runner }}
+                  repository-cache: true
+            - uses: aspect-build/setup-aspect@ebca96eb49ef58c00d4226de8bd3a0813507dd87 # v2026.38.3
+              with:
+                aspect-api-token: ${{ secrets.ASPECT_CLOUD_API_TOKEN }}
+            - name: Test
+              run: bazel test --test_tag_filters=-skip-on-bazel8 --lockfile_mode=error -- //...
+
+    # On-demand Windows check: skipped on main and regular PRs to keep runner
+    # costs down. Opt in via workflow_dispatch (inputs.windows=true) or by
+    # including "windows" in the branch name.
+    test-windows:
+        name: test (., windows-latest)
+        if: >-
+            ${{ (github.event_name == 'workflow_dispatch' && inputs.windows)
+                || contains(github.head_ref || github.ref_name, 'windows') }}
+        runs-on: windows-latest
+        timeout-minutes: 45
+        steps:
+            - uses: actions/checkout@v6
+            - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
+              with:
+                  bazelisk-cache: true
+                  disk-cache: test-windows
+                  repository-cache: true
+            - name: Test
+              shell: bash
+              env:
+                  MSYS_NO_PATHCONV: "1"
+                  MSYS2_ARG_CONV_EXCL: "*"
+              run: |
+                  # Startup flags: short output paths under C:/b (overrides
+                  # setup-bazel's default output_base) and real NTFS symlinks
+                  # so pyvenv.cfg with empty `home =` resolves stdlib.
+                  # Build flags: enable runfiles on Windows, disable path
+                  # mapping (unsupported without sandboxing), disable ty
+                  # type_check (empty_python lacks Lib/site-packages), and
+                  # prefer local MSVC over dev @llvm mingw clang.
+                  bazel --output_user_root=C:/b --output_base=C:/b/o --windows_enable_symlinks test \
+                    --build_tests_only \
+                    --enable_runfiles \
+                    --experimental_output_paths=off \
+                    --@rules_py//py:type_check=false \
+                    --extra_toolchains=@@rules_cc++cc_configure_extension+local_config_cc_toolchains//:cc-toolchain-x64_windows \
+                    --test_tag_filters=-skip-on-bazel8,-skip-on-windows \
+                    --lockfile_mode=error \
+                    -- //...
+
+    # Cross-build validation: build wheels for the opposite architecture on
+    # each Linux runner, then install and run the case's standalone test on a
+    # native runner of the target architecture. No OCI containers — just pip
+    # install the wheel and `python test_<case>.py`.
+
+    crossbuild-wheels-darwin:
+        name: build wheels on darwin
+        if: >-
+            ${{ github.ref_name == 'main'
+                || contains(github.head_ref || github.ref_name, 'macos') }}
+        runs-on: macos-latest
+        steps:
+            - uses: actions/checkout@v6
+            - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
+              with:
+                  bazelisk-cache: true
+                  disk-cache: macos-crossbuild-wheels
+                  repository-cache: true
+            # `aspect` must be on PATH here as the credential helper the
+            # aspect-cloud rc section names, not as a task runner.
+            - uses: aspect-build/setup-aspect@ebca96eb49ef58c00d4226de8bd3a0813507dd87 # v2026.38.3
+              with:
+                aspect-api-token: ${{ secrets.ASPECT_CLOUD_API_TOKEN }}
+            - name: Cross-build linux wheels from macOS
+              working-directory: e2e/crossbuild
+              shell: bash
+              run: |
+                set -euo pipefail
+                mkdir -p "${RUNNER_TEMP}/wheels"
+                targets=$(bazel query 'filter(".*_(amd64|arm64)_bundle$", //...)')
+                # toplevel: --config=ci's build-without-the-bytes must still materialize
+                # the tarballs this job exists to upload (a warm disk cache otherwise
+                # leaves them undownloaded).
+                bazel build --config=ci --remote_download_outputs=toplevel ${targets}
+                for target in ${targets}; do
+                    pkg="${target#//}"
+                    pkg="${pkg%:*}"
+                    target_name="${target##*:}"
+                    cp "bazel-bin/${pkg}/${target_name%_bundle}.tar.gz" "${RUNNER_TEMP}/wheels/"
+                done
+            - uses: actions/upload-artifact@v4
+              with:
+                name: crossbuild-wheels-darwin
+                path: ${{ runner.temp }}/wheels/*
+                retention-days: 1
+
+    crossbuild-run-darwin-built:
+        name: run darwin-built wheels on linux ${{ matrix.arch }}
+        needs: crossbuild-wheels-darwin
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                - { runner: "ubuntu-latest", arch: "amd64" }
+                - { runner: "ubuntu-24.04-arm", arch: "arm64" }
+        runs-on: ${{ matrix.runner }}
+        steps:
+            - uses: actions/download-artifact@v4
+              with:
+                name: crossbuild-wheels-darwin
+                path: wheels
+            - uses: actions/setup-python@v5
+              with:
+                python-version: "3.12"
+            - name: Install and run tests
+              run: |
+                set -euo pipefail
+                cd wheels
+                status=0
+                for bundle in *_${{ matrix.arch }}.tar.gz; do
+                    [ -e "${bundle}" ] || continue
+                    case_name="${bundle%_${{ matrix.arch }}.tar.gz}"
+                    echo "::group::${case_name}"
+                    tmp=$(mktemp -d)
+                    tar -xzf "${bundle}" -C "${tmp}"
+                    (cd "${tmp}" && pip install *.whl && python "test_${case_name}.py") || status=1
+                    rm -rf "${tmp}"
+                    echo "::endgroup::"
+                done
+                exit "${status}"
+
+    crossbuild-wheels-amd64:
+        name: build wheels on amd64
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v6
+            - uses: aspect-build/setup-aspect@ebca96eb49ef58c00d4226de8bd3a0813507dd87 # v2026.38.3
+              with:
+                aspect-api-token: ${{ secrets.ASPECT_CLOUD_API_TOKEN }}
+            - name: Cross-build arm64 wheels
+              working-directory: e2e/crossbuild
+              run: |
+                set -euo pipefail
+                mkdir -p "${RUNNER_TEMP}/wheels"
+                targets=$(bazel query 'filter(".*_arm64_bundle$", //...)')
+                # toplevel: --config=ci's build-without-the-bytes must still materialize
+                # the tarballs this job exists to upload (a warm disk cache otherwise
+                # leaves them undownloaded).
+                bazel build --config=ci --remote_download_outputs=toplevel ${targets}
+                for target in ${targets}; do
+                    pkg="${target#//}"
+                    pkg="${pkg%:*}"
+                    target_name="${target##*:}"
+                    cp "bazel-bin/${pkg}/${target_name%_bundle}.tar.gz" "${RUNNER_TEMP}/wheels/"
+                done
+            - uses: actions/upload-artifact@v4
+              with:
+                name: crossbuild-wheels-amd64-built
+                path: ${{ runner.temp }}/wheels/*
+                retention-days: 1
+
+    crossbuild-run-amd64-built:
+        name: run amd64-built wheels on arm64
+        needs: crossbuild-wheels-amd64
+        runs-on: ubuntu-24.04-arm
+        steps:
+            - uses: actions/download-artifact@v4
+              with:
+                name: crossbuild-wheels-amd64-built
+                path: wheels
+            - uses: actions/setup-python@v5
+              with:
+                python-version: "3.12"
+            - name: Install and run tests
+              run: |
+                set -euo pipefail
+                cd wheels
+                status=0
+                for bundle in *_arm64.tar.gz; do
+                    [ -e "${bundle}" ] || continue
+                    case_name="${bundle%_arm64.tar.gz}"
+                    echo "::group::${case_name}"
+                    tmp=$(mktemp -d)
+                    tar -xzf "${bundle}" -C "${tmp}"
+                    (cd "${tmp}" && pip install *.whl && python "test_${case_name}.py") || status=1
+                    rm -rf "${tmp}"
+                    echo "::endgroup::"
+                done
+                exit "${status}"
+
+    crossbuild-wheels-arm64:
+        name: build wheels on arm64
+        runs-on: ubuntu-24.04-arm
+        steps:
+            - uses: actions/checkout@v6
+            - uses: aspect-build/setup-aspect@ebca96eb49ef58c00d4226de8bd3a0813507dd87 # v2026.38.3
+              with:
+                aspect-api-token: ${{ secrets.ASPECT_CLOUD_API_TOKEN }}
+            - name: Cross-build amd64 wheels
+              working-directory: e2e/crossbuild
+              run: |
+                set -euo pipefail
+                mkdir -p "${RUNNER_TEMP}/wheels"
+                targets=$(bazel query 'filter(".*_amd64_bundle$", //...)')
+                # toplevel: --config=ci's build-without-the-bytes must still materialize
+                # the tarballs this job exists to upload (a warm disk cache otherwise
+                # leaves them undownloaded).
+                bazel build --config=ci --remote_download_outputs=toplevel ${targets}
+                for target in ${targets}; do
+                    pkg="${target#//}"
+                    pkg="${pkg%:*}"
+                    target_name="${target##*:}"
+                    cp "bazel-bin/${pkg}/${target_name%_bundle}.tar.gz" "${RUNNER_TEMP}/wheels/"
+                done
+            - uses: actions/upload-artifact@v4
+              with:
+                name: crossbuild-wheels-arm-built
+                path: ${{ runner.temp }}/wheels/*
+                retention-days: 1
+
+    crossbuild-run-arm64-built:
+        name: run arm64-built wheels on amd64
+        needs: crossbuild-wheels-arm64
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/download-artifact@v4
+              with:
+                name: crossbuild-wheels-arm-built
+                path: wheels
+            - uses: actions/setup-python@v5
+              with:
+                python-version: "3.12"
+            - name: Install and run tests
+              run: |
+                set -euo pipefail
+                cd wheels
+                status=0
+                for bundle in *_amd64.tar.gz; do
+                    [ -e "${bundle}" ] || continue
+                    case_name="${bundle%_amd64.tar.gz}"
+                    echo "::group::${case_name}"
+                    tmp=$(mktemp -d)
+                    tar -xzf "${bundle}" -C "${tmp}"
+                    (cd "${tmp}" && pip install *.whl && python "test_${case_name}.py") || status=1
+                    rm -rf "${tmp}"
+                    echo "::endgroup::"
+                done
+                exit "${status}"
+
     test-all:
         name: test-all
         runs-on: ubuntu-latest
-        needs: test
+        needs: [test, typecheck, crossbuild-run-amd64-built, crossbuild-run-arm64-built, crossbuild-run-darwin-built, test-darwin, test-windows]
         if: always()
         steps:
-            - name: All test matrix jobs succeeded
+            - name: All required jobs succeeded
+              env:
+                  NEEDS: ${{ toJSON(needs) }}
+                  # Same expression as the darwin/windows jobs' `if`: where a
+                  # pipeline is gated on, a skipped job means its upstream
+                  # build failed or was cancelled, and must fail here.
+                  # Off the gated branches, skipped is the only expected result.
+                  DARWIN_GATED: ${{ github.ref_name == 'main' || contains(github.head_ref || github.ref_name, 'macos') }}
+                  WINDOWS_GATED: ${{ (github.event_name == 'workflow_dispatch' && inputs.windows) || contains(github.head_ref || github.ref_name, 'windows') }}
               run: |
-                if [ "${{ needs.test.result }}" != "success" ]; then
-                    echo "One or more test matrix jobs did not succeed: ${{ needs.test.result }}"
-                    exit 1
-                fi
+                set -euo pipefail
+                names=$(jq -r 'keys[]' <<<"${NEEDS}")
+                [ -n "${names}" ]
+                status=0
+                for name in ${names}; do
+                    result=$(jq -r --arg n "${name}" '.[$n].result' <<<"${NEEDS}")
+                    case "${name}:${result}" in
+                        *:success) ;;
+                        crossbuild-run-darwin-built:skipped|test-darwin:skipped)
+                            if [ "${DARWIN_GATED}" = "true" ]; then
+                                echo "${name} was skipped although the darwin pipeline is gated on: its upstream build did not succeed"
+                                status=1
+                            fi
+                            ;;
+                        test-windows:skipped)
+                            if [ "${WINDOWS_GATED}" = "true" ]; then
+                                echo "${name} was skipped although the windows pipeline is gated on"
+                                status=1
+                            fi
+                            ;;
+                        *)
+                            echo "Required job did not succeed: ${name}=${result}"
+                            status=1
+                            ;;
+                    esac
+                done
+                exit "${status}"

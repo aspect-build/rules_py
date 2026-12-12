@@ -1,0 +1,67 @@
+load("@rules_py//py:defs.bzl", "py_library")
+load("@rules_py//uv/private/whl_install:defs.bzl", "select_chain")
+load("@rules_py//uv/private/whl_install:rule.bzl", "source_built_wheel", "whl_install")
+
+source_built_wheel(
+    name = "source_built_wheel",
+    src = "@@rules_py++uv+sdist_build__exclusions__cowsay__6_0//:whl",
+    console_scripts = [],
+    visibility = ["//visibility:private"],
+)
+
+
+alias(
+    name = "whl_default",
+    actual = select({
+        "@rules_py//uv/private/gazelle_manifest:is_indexing": "@whl__cowsay__77b07c508af48aa3//:whl",
+        "//conditions:default": ":source_built_wheel",
+    }),
+    visibility = ["//visibility:private"],
+)
+
+
+select_chain(
+   name = "whl",
+   arms = {
+       "@rules_py_pip_configurations//:py3-any-none": "@whl__cowsay__77b07c508af48aa3//:whl",
+       "@rules_py_pip_configurations//:py2-any-none": "@whl__cowsay__77b07c508af48aa3//:whl",
+   },
+   default_target = ":whl_default",
+   visibility = ["//visibility:public"],
+)
+
+
+whl_install(
+    name = "actual_install",
+    src = ":whl",
+    compile_pyc = select({
+        "@rules_py//uv/private/pyc:is_precompile": True,
+        "//conditions:default": False,
+    }),
+    pyc_invalidation_mode = select({
+        "@rules_py//uv/private/pyc:is_whl_install_checked_hash": "checked-hash",
+        "@rules_py//uv/private/pyc:is_whl_install_timestamp": "timestamp",
+        "//conditions:default": "unchecked-hash",
+    }),
+    patches = ["@@//uv-exclusions/patches:nested_test.patch"],
+    patch_strip = 1,
+    exclude_glob = [
+        "-vendor/tests",
+        "cowsay/**/tests/**",
+        "cowsay/sdk-core",
+        "cowsay-6.0.dist-info/LICENSE.txt",
+    ],
+    visibility = ["//visibility:private"],
+)
+
+alias(
+    name = "install",
+    actual = ":actual_install",
+    visibility = ["//visibility:public"],
+)
+
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//visibility:public"],
+)

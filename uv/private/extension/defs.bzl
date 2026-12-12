@@ -17,8 +17,8 @@ The following example shows how to use the `uv` module extension in a `MODULE.ba
 file:
 
 ```starlark
-uv = use_extension("@aspect_rules_py//uv:extension.bzl", "uv")
-uv.hub(name = "uv")
+uv = use_extension("@rules_py//uv:extensions.bzl", "uv")
+uv.declare_hub(hub_name = "uv")
 uv.project(
     hub_name = "uv",
     name = "my_project",
@@ -51,42 +51,124 @@ resolved dependencies available in the `@uv` repository.
 [2] https://peps.python.org/pep-0751/#locking-build-requirements-for-sdists
 """
 
-load("@bazel_features//:features.bzl", features = "bazel_features")
 load("@bazel_lib//lib:resource_sets.bzl", "resource_set_values")
-load("@bazel_skylib//lib:sets.bzl", "sets")
 load("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
 load("//py/private/interpreter:resolve.bzl", "resolve_host_interpreter_label")
 load("//uv/private:normalize_name.bzl", "normalize_name")
 load("//uv/private:normalize_version.bzl", "normalize_version")
-load("//uv/private:parse_whl_name.bzl", "parse_whl_name")
 load("//uv/private/constraints:repository.bzl", "configurations_hub")
 load("//uv/private/git_archive:repository.bzl", "git_archive")
 load("//uv/private/sdist_build:attrs.bzl", "validate_build_attrs")
 load("//uv/private/sdist_build:repository.bzl", "sdist_build")
 load("//uv/private/sdist_configure:defs.bzl", "DEFAULT_CONFIGURE_SCRIPT")
 load("//uv/private/tomltool:toml.bzl", "toml")
-load("//uv/private/uv_hub:repository.bzl", "uv_hub")
+load("//uv/private/uv_hub:repository.bzl", "DEP_GROUPS_REPO", "uv_dep_groups", "uv_hub")
 load("//uv/private/uv_project:repository.bzl", "uv_project")
-load("//uv/private/whl_install:repository.bzl", "parse_console_script", "whl_install")
-load(":graph_utils.bzl", "activate_extras", "collect_sccs")
+load("//uv/private/whl_install:dist_repository.bzl", "whl_dist")
+load("//uv/private/whl_install:metadata.bzl", "parse_console_script")
+load("//uv/private/whl_install:repository.bzl", "whl_install")
+load(":graph_utils.bzl", "activate_extras", "collect_build_deps", "collect_sccs")
 load(":lockfile.bzl", "build_marker_graph", "collect_bdists", "collect_configurations", "collect_sdists", "normalize_deps", "url_basename")
 load(":projectfile.bzl", "collate_versions_by_name", "collect_activated_extras", "extract_requirement_marker_pairs")
+
+# attr.string_dict cannot distinguish omission from an explicitly empty map.
+# The empty script name is invalid, so this sentinel cannot collide with a
+# valid console-script declaration.
+_CONSOLE_SCRIPTS_UNSET = {"": ""}
 
 def _dist_sha256(dist):
     """The distribution's sha256 for http_file, or None for other hash algorithms."""
     hash = dist.get("hash", "")
     return hash[len("sha256:"):] if hash.startswith("sha256:") else None
 
-def _deduplicate_whl_files(whls):
-    """Returns unique non-empty wheel labels while preserving order."""
-    whl_files = []
+def shared_install_key(install_cfg):
+    """Order-sensitive identity for a wheel install shareable across lock universes.
+
+    Two lockfiles that pin the same package version resolve to the same
+    content-addressed `whl_dist` labels, so their `whl_install` selector repos
+    generate byte-identical BUILD files and can collapse to one. Returns None
+    for project-local installs (source builds, patches, extra deps/data), whose
+    inputs are keyed per-lockfile and never interchangeable.
+    """
+    if install_cfg.sbuild or install_cfg.post_install_patches or install_cfg.extra_deps or install_cfg.extra_data:
+        return None
+    return json.encode([
+        # Wheel selection keeps the first candidate on a specificity tie, so
+        # ordering is significant and the pairs stay as an ordered list.
+        install_cfg.whls.items(),
+        install_cfg.exclude_glob,
+        install_cfg.testonly,
+    ])
+
+def dedupe_shared_installs(install_cfgs):
+    """Drop duplicate shareable installs, returning `{dropped_id: canonical_id}`.
+
+    Mutates `install_cfgs` in place, keeping the first install of each identity
+    as the canonical repo. Callers rewrite references to dropped ids through the
+    returned remap so no dangling `@dropped//:install` label survives.
+    """
     seen = {}
-    for whl in whls:
-        if not whl or whl in seen:
+    id_remap = {}
+    for install_id in install_cfgs:
+        key = shared_install_key(install_cfgs[install_id])
+        if key == None:
             continue
-        seen[whl] = True
-        whl_files.append(whl)
-    return whl_files
+        canonical = seen.get(key)
+        if canonical == None:
+            seen[key] = install_id
+        else:
+            id_remap[install_id] = canonical
+    for dropped in id_remap:
+        install_cfgs.pop(dropped)
+    return id_remap
+
+def shared_bdist_exclusions(install_cfgs):
+    """Group each consumed wheel's exclude_glob across its consumers.
+
+    Derive filtered layouts once when every consumer agrees on its exclusions.
+    Shared wheels with conflicting exclusions retain their RECORD paths so each
+    install can derive its own layout. Exclusions are compared as sets, since
+    glob order and duplicates do not change which files are removed.
+
+    Returns:
+      A struct with `exclusions`, `{bdist_name: sorted exclude_glob}` for
+      wheels whose consumers agree, and `conflicting`, the set (as
+      `{bdist_name: True}`) of wheels whose consumers disagree.
+    """
+    exclusions = {}
+    conflicting = {}
+    for install_cfg in install_cfgs.values():
+        globs = sorted({pattern: None for pattern in install_cfg.exclude_glob}.keys())
+        for whl_label in install_cfg.whls.values():
+            if not whl_label:
+                continue
+            bdist_name = whl_label.split("//", 1)[0].lstrip("@")
+            if bdist_name in conflicting:
+                continue
+            if exclusions.setdefault(bdist_name, globs) != globs:
+                exclusions.pop(bdist_name)
+                conflicting[bdist_name] = True
+    return struct(exclusions = exclusions, conflicting = conflicting)
+
+def map_scc_installs(scc_graph, install_table):
+    """Map SCC members to install labels, merging markers for shared targets.
+
+    Args:
+        scc_graph: SCC IDs mapped to member dependencies and marker sets.
+        install_table: Dependency tuples mapped to their install labels.
+
+    Returns:
+        SCC IDs mapped to install labels and their combined marker sets.
+        Members without installs, such as extra pseudo-packages, are omitted.
+    """
+    mapped = {}
+    for scc_id, members in scc_graph.items():
+        installs = {}
+        for member, markers in members.items():
+            if member in install_table:
+                installs.setdefault(install_table[member], {}).update(markers)
+        mapped[scc_id] = installs
+    return mapped
 
 def parse_declared_console_script(name, entry_point):
     """Canonicalize one override_package console-script declaration.
@@ -115,59 +197,68 @@ def parse_declared_console_script(name, entry_point):
     return parsed[1] if parsed != None else None
 
 def _merge_scc_dep_markers_by_surface_package(marked_deps):
+    """Merge SCC dep markers, re-keyed from lock tuple to surface package name.
+
+    SCC external deps are keyed by the fully versioned lock tuple, but the
+    generated hub targets key on the surface package alias. Merging across all
+    versions lets split dependencies (e.g. chdb -> pyarrow) preserve their full
+    platform coverage instead of overwriting each other.
+    """
     merged = {}
     for dep, markers in marked_deps.items():
-        # SCC external deps are keyed by the fully versioned lock tuple, but the
-        # generated hub targets depend on the surface package alias. Merge
-        # markers for all versions so split dependencies like chdb -> pyarrow
-        # preserve their full platform coverage instead of overwriting each other.
         merged.setdefault(dep[1], {}).update(markers)
     return merged
 
 def _parse_hubs(module_ctx):
-    """Parses `uv.hub()` declarations from all modules.
+    """Collect the set of hub names declared across all modules.
 
-    This function iterates through all the modules in the Bazel dependency graph
-    and collects the `uv.hub()` declarations. It produces a dictionary of hub
-    specifications that is used to validate project registrations.
+    The result is used only to validate that each `uv.project()` refers to a
+    declared hub. Uniqueness across repositories is deliberately NOT enforced:
+    the conventional `@pypi` hub may be referenced by many modules, since build
+    configuration is disambiguated on the venv, not the hub.
 
     Args:
         module_ctx: The Bazel module context.
 
     Returns:
-        A dictionary of hub specifications, keyed by hub name.
+        The set of declared hub names.
     """
-
-    # As with `rules_python` hub names have to be globally unique :/
-    hub_specs = {}
+    hub_specs = set()
 
     for mod in module_ctx.modules:
         for hub in mod.tags.declare_hub:
-            hub_specs[hub.hub_name] = True
-
-    # Note that we ARE NOT validating that the same hub name is registered by
-    # one and only one repository. This allows `@pypi` which we think should be
-    # the one and only conventional hub to be referenced by many modules since
-    # we disambiguate the build configuration on the "venv" not the hub.
+            if hub.hub_name == DEP_GROUPS_REPO:
+                fail("uv.declare_hub(hub_name = \"{}\"): that name is reserved for the repo that lists every hub's dep_groups. Pick another hub name.".format(hub.hub_name))
+            hub_specs.add(hub.hub_name)
 
     return hub_specs
 
 def _parse_projects(module_ctx, hub_specs):
-    """Parses all `uv.project()` declarations from all modules.
+    """Resolve every `uv.project()` declaration into repository-rule inputs.
 
-    This function is the core of the module extension's logic. It iterates
-    through all the `uv.project()` declarations, parses the `pyproject.toml` and
-    `uv.lock` files, and builds up the complete dependency graph.
+    For each project the `pyproject.toml` and `uv.lock` are decoded, the
+    dependency graph and its strongly connected components are computed, and the
+    per-package install/build/override configuration is assembled.
 
     Args:
         module_ctx: The Bazel module context.
-        hub_specs: A dictionary of hub specifications, as returned by
-            `_parse_hubs`.
+        hub_specs: Hub names known to be declared, as returned by `_parse_hubs`;
+            used to reject projects that reference an undeclared hub.
 
     Returns:
-        A struct containing all the parsed information, including the dependency
-        graph, SCCs, and configurations for all the repository rules that need
-        to be generated.
+        A struct of the inputs consumed by `_uv_impl`, with fields:
+
+          - project_cfgs: `{project_id -> {dep_to_scc, scc_deps, scc_graph}}`
+            graph data, JSON-encoded downstream.
+          - hub_cfgs: `{hub_name -> {configurations, packages}}` aggregated
+            per-hub configuration/package surface.
+          - install_cfgs: `{whl_install key -> install struct}` wiring each
+            resolved package to its wheels, optional sbuild and patches.
+          - sbuild_cfgs: `{sbuild_id -> sdist_build struct}` for packages that
+            may build a wheel from source.
+          - whl_cfgs: platform configuration matrix for `configurations_hub`.
+          - sdist_cfgs / bdist_cfgs: `{name -> fetch spec}` for `http_file` /
+            `git_archive` downloads.
     """
 
     hub_cfgs = {}
@@ -186,30 +277,56 @@ def _parse_projects(module_ctx, hub_specs):
     install_table = {}
 
     # FIXME: Collect build deps files/annotations
-
-    # Collect all hubs, ensure we have no dupes
     for mod in module_ctx.modules:
-        project_locks = {project.lock: True for project in mod.tags.project}
+        project_locks = set([project.lock for project in mod.tags.project])
         for override in mod.tags.override_package:
-            if override.lock not in project_locks:
+            if override.lock == None and override.target != None:
+                fail("uv.override_package() for '{}': `target` requires `lock`.".format(override.name))
+            if override.lock != None and override.lock not in project_locks:
                 fail("uv.override_package() for '{}' refers to lock '{}', but module '{}' has no uv.project() for that lock.".format(
                     override.name,
                     override.lock,
                     mod.name,
                 ))
 
+            if override.pre_build_patch_strip != 1 and not override.pre_build_patches:
+                fail("uv.override_package() for '{}': `pre_build_patch_strip` requires `pre_build_patches`.".format(override.name))
+            if override.post_install_patch_strip != 1 and not override.post_install_patches:
+                fail("uv.override_package() for '{}': `post_install_patch_strip` requires `post_install_patches`.".format(override.name))
+
+            has_target = override.target != None
+            has_modifications = (
+                override.testonly or
+                override.console_scripts != _CONSOLE_SCRIPTS_UNSET or
+                override.pre_build_patches or
+                override.post_install_patches or
+                override.exclude_glob or
+                override.extra_deps or
+                override.extra_data or
+                override.toolchains or
+                override.env or
+                override.config_settings or
+                override.cc_deps or
+                override.monitor_memory or
+                override.resource_set != "default"
+            )
+            if has_target and has_modifications:
+                fail("uv.override_package() for '{}': `target` is mutually exclusive with modification attributes. Use `target` for full replacement OR build, patch, and data attributes for modifications, not both.".format(override.name))
+            if not has_target and not has_modifications:
+                fail("uv.override_package() for '{}': must specify either `target` for full replacement or at least one modification attribute (testonly, console_scripts, pre_build_patches, post_install_patches, exclude_glob, extra_deps, extra_data, toolchains, env, config_settings, cc_deps, monitor_memory, resource_set).".format(override.name))
+
+        unscoped_matches = {i: 0 for i, override in enumerate(mod.tags.override_package) if override.lock == None}
+
         for project in mod.tags.project:
             project_data = toml.decode_file(module_ctx, project.pyproject)
             lock_data = toml.decode_file(module_ctx, project.lock)
 
-            # This SHOULD be stable enough.
-            # We'll rebuild the lock hub whenever the toml changes.
-            # Reusing the name is fine.
-            # project_stamp = sha1(str(project.pyproject))[:16]
+            # The stamp derives from the project name: stable across reloads and
+            # unique within a hub. Repository keys are rebuilt whenever the toml
+            # changes, so a human-readable stamp is safe to reuse.
             project_stamp = normalize_name(project_data["project"]["name"])
             project_id = "project__" + project_stamp
 
-            # Read these from the project or honor the module state
             project_name = project.name or project_data["project"]["name"]
 
             if project.hub_name not in hub_specs:
@@ -232,7 +349,7 @@ def _parse_projects(module_ctx, hub_specs):
 
             lock_build_dep_anns = {}
             lock_native_anns = {}
-            for ann in mod.tags.unstable_annotate_packages:
+            for ann in mod.tags.annotate_packages:
                 if ann.lock == project.lock:
                     annotations = toml.decode_file(module_ctx, ann.src)
                     for package in annotations.get("package", []):
@@ -256,19 +373,24 @@ def _parse_projects(module_ctx, hub_specs):
                             if not skip:
                                 lock_build_dep_anns[k] = deps
 
-            # Collect package overrides, validating no duplicates per (lock, name, version).
             package_overrides = {}
             package_console_scripts = {}
-            for override in mod.tags.override_package:
-                if override.lock != project.lock:
+            testonly_packages = {}
+            for i, override in enumerate(mod.tags.override_package):
+                if override.lock != None and override.lock != project.lock:
                     continue
 
                 name = normalize_name(override.name)
+                available_versions = package_versions.get(name, {})
+                if override.lock == None and not available_versions:
+                    continue
+
                 v = override.version or default_versions.get(name, (None, None, None, None))[2]
                 if not v:
                     fail("Overridden project {} neither specifies a version nor has an implied singular version in lock {}!".format(override.name, project.lock))
-                available_versions = package_versions.get(name, {})
                 if v not in available_versions:
+                    if override.lock == None:
+                        continue
                     fail("uv.override_package() for package '{}' selects version '{}', which is absent from lock '{}'; available versions: {}".format(
                         override.name,
                         v,
@@ -284,44 +406,29 @@ def _parse_projects(module_ctx, hub_specs):
                         project.lock,
                     ))
 
-                console_scripts = []
-                for raw_script_name, raw_entry_point in sorted(override.console_scripts.items()):
-                    console_script = parse_declared_console_script(raw_script_name, raw_entry_point)
-                    if console_script == None:
-                        fail("uv.override_package() for '{}=={}' in lock '{}': `console_scripts` must map valid script names to `module:object` entry points; got {} = {}".format(
-                            override.name,
-                            v,
-                            project.lock,
-                            repr(raw_script_name),
-                            repr(raw_entry_point),
-                        ))
-                    console_scripts.append(console_script)
+                if override.lock == None:
+                    unscoped_matches[i] += 1
+
+                console_scripts = None
+                if override.console_scripts != _CONSOLE_SCRIPTS_UNSET:
+                    console_scripts = []
+                    for raw_script_name, raw_entry_point in sorted(override.console_scripts.items()):
+                        console_script = parse_declared_console_script(raw_script_name, raw_entry_point)
+                        if console_script == None:
+                            fail("uv.override_package() for '{}=={}' in lock '{}': `console_scripts` must map valid script names to `module:object` entry points; got {} = {}".format(
+                                override.name,
+                                v,
+                                project.lock,
+                                repr(raw_script_name),
+                                repr(raw_entry_point),
+                            ))
+                        console_scripts.append(console_script)
 
                 has_target = override.target != None
-                if override.pre_build_patch_strip and not override.pre_build_patches:
-                    fail("uv.override_package() for '{}': `pre_build_patch_strip` requires `pre_build_patches`.".format(override.name))
-                if override.post_install_patch_strip and not override.post_install_patches:
-                    fail("uv.override_package() for '{}': `post_install_patch_strip` requires `post_install_patches`.".format(override.name))
-                has_modifications = (
-                    override.console_scripts or
-                    override.pre_build_patches or
-                    override.post_install_patches or
-                    override.extra_deps or
-                    override.extra_data or
-                    override.toolchains or
-                    override.env or
-                    override.monitor_memory or
-                    override.resource_set != "default"
-                )
-
-                if has_target and has_modifications:
-                    fail("uv.override_package() for '{}': `target` is mutually exclusive with modification attributes. Use `target` for full replacement OR build, patch, and data attributes for modifications, not both.".format(override.name))
-
-                if not has_target and not has_modifications:
-                    fail("uv.override_package() for '{}': must specify either `target` for full replacement or at least one modification attribute (console_scripts, pre_build_patches, post_install_patches, extra_deps, extra_data, toolchains, env, monitor_memory, resource_set).".format(override.name))
-
                 package_overrides[override_key] = override
                 package_console_scripts[override_key] = console_scripts
+                if override.testonly:
+                    testonly_packages[name] = True
 
                 k = (project_id, normalize_name(override.name), v, "__base__")
                 if has_target:
@@ -329,7 +436,6 @@ def _parse_projects(module_ctx, hub_specs):
                         print("Overriding {}@{} in {} with {}".format(override.name, v, project_name, override.target))
                     install_table[k] = str(override.target)
 
-            # Lazily evaluated cache
             lock_build_deps = None
 
             marker_graph = build_marker_graph(project_id, lock_data)
@@ -356,29 +462,26 @@ def _parse_projects(module_ctx, hub_specs):
             )
             version_activations = collate_versions_by_name(activated_extras)
 
-            # Mapping from SCC ID to marked SCC members
+            # SCC graph shapes:
+            #   scc_graph:        {scc_id -> {member -> markers}}
+            #   scc_deps:         {scc_id -> {dep -> markers}}
+            #   package_cfg_sccs: {package -> {cfg -> scc_id}}
             scc_graph = {}
-
-            # Mapping from SCC ID to marked SCC dependencies
             scc_deps = {}
-
-            # Mapping from package to cfg to the SCC for that package in that cfg
             package_cfg_sccs = {}
 
-            # Shared across configurations so identical SCC content keeps one
-            # id while content differing only in deps/markers stays distinct.
+            # Shared across configurations so SCCs with identical content share
+            # one id; content differing only in deps/markers stays distinct.
             scc_id_state = {}
             for cfg in configuration_names:
                 cfgd_marker_graph = activate_extras(marker_graph, activated_extras, cfg)
                 cfgd_dep_to_scc, cfgd_scc_graph, cfgd_scc_deps = collect_sccs(cfgd_marker_graph, scc_id_state)
 
-                # Aggregate the dependency graphs Note that this may be overly
-                # simplistic, since markers COULD vary per configured graph;
-                # ignoring that for now.
+                # Aggregated across configurations; markers that vary per graph
+                # are intentionally flattened here.
                 scc_graph.update(cfgd_scc_graph)
                 scc_deps.update(cfgd_scc_deps)
 
-                # This one's slightly tricky
                 for package, scc in cfgd_dep_to_scc.items():
                     package_cfg_sccs.setdefault(package, {})[cfg] = scc
 
@@ -386,32 +489,68 @@ def _parse_projects(module_ctx, hub_specs):
             for package, cfgs in version_activations.items():
                 for cfg, versions in cfgs.items():
                     for version, markers in versions.items():
-                        # Map the version to a scc in this configuration, while collecting version conditional markers
                         marked_package_cfg_sccs.setdefault(package, {}).setdefault(cfg, {}).setdefault(package_cfg_sccs[version][cfg], {}).update(markers)
+
+            # The lock may contain inactive dev-only packages. Keep the SCCs
+            # reachable from emitted aliases so they cannot leak into Gazelle.
+            reachable_sccs = {
+                scc_id: True
+                for cfgs in marked_package_cfg_sccs.values()
+                for sccs in cfgs.values()
+                for scc_id in sccs
+            }
+            missing_sccs = [scc_id for scc_id in reachable_sccs if scc_id not in scc_graph]
+            if missing_sccs:
+                fail("Surface package aliases reference missing SCCs: {}".format(missing_sccs))
+
+            scc_graph = {scc_id: members for scc_id, members in scc_graph.items() if scc_id in reachable_sccs}
+            scc_deps = {scc_id: deps for scc_id, deps in scc_deps.items() if scc_id in reachable_sccs}
+            for scc_id, deps in scc_deps.items():
+                for dep in deps:
+                    if dep[1] not in marked_package_cfg_sccs:
+                        fail("SCC {} depends on package {} without a surface alias".format(scc_id, dep[1]))
+
+            if testonly_packages:
+                for _ in range(len(scc_graph)):
+                    changed = False
+                    for scc_id, members in scc_graph.items():
+                        member_names = [member[1] for member in members]
+                        if not (
+                            any([name in testonly_packages for name in member_names]) or
+                            any([dep[1] in testonly_packages for dep in scc_deps.get(scc_id, {})])
+                        ):
+                            continue
+                        for name in member_names:
+                            if name not in testonly_packages:
+                                testonly_packages[name] = True
+                                changed = True
+                    if not changed:
+                        break
 
             # Pre-build the per-project available_deps mapping from the
             # lockfile. This gives each sdist configure tool visibility
             # into the packages within this project's dependency perimeter.
             project_available_deps = {}
+            build_package_keys = {}
+            project_has_sbuilds = False
             for package in lock_data.get("package", []):
                 if "editable" in package.get("source", {}) or "virtual" in package.get("source", {}):
                     continue
                 pkg_name = normalize_name(package["name"])
-                pkg_stamp = "whl_install__{}__{}__{}".format(
-                    project_stamp,
-                    package["name"],
-                    normalize_version(package["version"]),
-                )
-                project_available_deps[pkg_name] = "@{}//:install".format(pkg_stamp)
+                package_key = (project_id, package["name"], package["version"], "__base__")
+                build_package_keys.setdefault(pkg_name, {}).setdefault(package_key, {}).update({
+                    marker: 1
+                    for marker in package.get("resolution-markers") or [""]
+                })
+                project_available_deps[pkg_name] = "@{}//private/build_deps:{}".format(project_id, pkg_name)
 
-            # Translate the package lock into installs for this project
             for package in lock_data.get("package", []):
                 install_key = (project_id, package["name"], package["version"], "__base__")
                 k = "whl_install__{}__{}__{}".format(project_stamp, package["name"], normalize_version(package["version"]))
                 install_target = "@{}//:install".format(k)
                 existing_target = install_table.get(install_key)
                 if existing_target != None and existing_target != install_target:
-                    # Case of an overridden package
+                    # Already populated by a uv.override_package(target=...); skip.
                     continue
                 elif "virtual" in package["source"]:
                     override_key = (normalize_name(package["name"]), package["version"])
@@ -419,7 +558,6 @@ def _parse_projects(module_ctx, hub_specs):
                         fail("Virtual package {} in lockfile {} cannot use a modification-only `uv.override_package()` annotation because it is not installed.".format(package["name"], project.lock))
                     continue
                 elif "editable" in package["source"]:
-                    # Case of the workspace self-package
                     if normalize_name(package["name"]) == normalize_name(project_name):
                         override_key = (normalize_name(package["name"]), package["version"])
                         if override_key in package_overrides:
@@ -433,7 +571,7 @@ def _parse_projects(module_ctx, hub_specs):
                 sdist = sdist_table.get(sbuild_id)
                 override_key = (normalize_name(package["name"]), package["version"])
                 pkg_override = package_overrides.get(override_key)
-                sbuild_console_scripts = package_console_scripts.get(override_key, [])
+                sbuild_console_scripts = package_console_scripts.get(override_key)
 
                 # WARNING: Loop invariant; this flag needs to be False by
                 # default and set if we do a build.
@@ -448,6 +586,7 @@ def _parse_projects(module_ctx, hub_specs):
                         console_scripts = sbuild_console_scripts,
                         resource_set = pkg_override.resource_set,
                         env = pkg_override.env,
+                        config_settings = pkg_override.config_settings,
                         error = "uv.override_package() for '{}=={}' in lock '{}': build-only attributes require a source distribution, but the lock record has only wheels: {{}}".format(
                             package["name"],
                             package["version"],
@@ -458,8 +597,10 @@ def _parse_projects(module_ctx, hub_specs):
                         pre_build_patch_strip = pkg_override.pre_build_patch_strip,
                         supported = [],
                         toolchains = pkg_override.toolchains,
+                        cc_deps = pkg_override.cc_deps,
                     )
                 if sdist:
+                    project_has_sbuilds = True
                     # HACK: Note that we resolve these LAZILY so that
                     # bdist-only or fully overridden configurations don't
                     # have to provide the build tools.
@@ -491,25 +632,29 @@ def _parse_projects(module_ctx, hub_specs):
                             for it in extract_requirement_marker_pairs(project.lock, project_id, req, default_versions, package_versions, fail_if_missing = sbuild_required)
                         ]
 
-                    build_deps = sets.to_list(sets.make(build_deps + lock_build_deps))
+                    build_deps = list(set(build_deps + lock_build_deps))
 
-                    # Look up pre-build patches for this package
                     pre_build_patches = []
-                    pre_build_patch_strip = 0
+                    pre_build_patch_strip = 1
                     if pkg_override and pkg_override.pre_build_patches:
                         pre_build_patches = [str(p) for p in pkg_override.pre_build_patches]
                         pre_build_patch_strip = pkg_override.pre_build_patch_strip
 
-                    # `toolchains` / `env` on `uv.override_package` augment
-                    # the defaults baked into sdist_build's BUILD template —
-                    # they don't replace them. Empty == no augmentation.
+                    # `toolchains` / `env` / `cc_deps` on `uv.override_package`
+                    # augment the defaults baked into sdist_build's BUILD
+                    # template; they don't replace them. Empty == no
+                    # augmentation.
                     extra_toolchains = []
                     extra_env = {}
+                    extra_cc_deps = []
+                    config_settings = {}
                     monitor_memory = False
                     resource_set = "default"
                     if pkg_override:
                         extra_toolchains = [str(t) for t in pkg_override.toolchains]
                         extra_env = pkg_override.env
+                        extra_cc_deps = [str(d) for d in pkg_override.cc_deps]
+                        config_settings = pkg_override.config_settings
                         monitor_memory = pkg_override.monitor_memory
                         resource_set = pkg_override.resource_set
 
@@ -520,24 +665,27 @@ def _parse_projects(module_ctx, hub_specs):
                         version = package["version"],
                         pre_build_patches = pre_build_patches,
                         pre_build_patch_strip = pre_build_patch_strip,
-                        available_deps = project_available_deps,
-                        configure_command = project.unstable_configure_command,
+                        project_id = project_id,
+                        package_install = install_target,
                         extra_toolchains = extra_toolchains,
                         extra_env = extra_env,
+                        extra_cc_deps = extra_cc_deps,
+                        config_settings = config_settings,
                         monitor_memory = monitor_memory,
                         resource_set = resource_set,
                     )
 
                     has_sbuild = True
 
-                # Look up post-install patches and BUILD modifications
                 post_install_patches = []
-                post_install_patch_strip = 0
+                post_install_patch_strip = 1
+                exclude_glob = []
                 extra_deps = []
                 extra_data = []
                 if pkg_override and not pkg_override.target:
                     post_install_patches = [str(p) for p in pkg_override.post_install_patches]
                     post_install_patch_strip = pkg_override.post_install_patch_strip
+                    exclude_glob = pkg_override.exclude_glob
                     extra_deps = [str(d) for d in pkg_override.extra_deps]
                     extra_data = [str(d) for d in pkg_override.extra_data]
 
@@ -547,58 +695,66 @@ def _parse_projects(module_ctx, hub_specs):
                 # for the same install instead of overwriting (and thus
                 # dropping) it.
                 whls = {}
-                metadata_directory = None
                 if not is_no_binary:
                     prev_cfg = install_cfgs.get(k)
                     if prev_cfg:
                         whls.update(prev_cfg.whls)
-                        metadata_directory = prev_cfg.metadata_directory
                     for whl in package.get("wheels", []):
                         basename = url_basename(whl["url"])
                         whls[basename] = bdist_table.get(whl["url"])
 
-                        # Every wheel of a package/version installs the same
-                        # `<project>-<version>.dist-info` directory, so the
-                        # repo rule only needs one name to `extract` the
-                        # metadata regardless of which platform wheel is
-                        # selected. A divergence means our derivation is wrong.
-                        #
-                        # Derive both halves from the wheel filename: it and
-                        # the dist-info dir share the build backend's escaping,
-                        # and URL-encoded `+` is literal in the archive member.
-                        # The build tag (absent from dist-info) is dropped.
-                        whl_name = parse_whl_name(basename)
-                        candidate = "{}-{}.dist-info".format(
-                            whl_name.project,
-                            whl_name.version.replace("%2B", "+").replace("%2b", "+"),
-                        )
-                        if metadata_directory != None and candidate != metadata_directory:
-                            fail("wheel metadata directory mismatch for {}: {} vs {}".format(
-                                k,
-                                metadata_directory,
-                                candidate,
-                            ))
-                        metadata_directory = candidate
-
                 install_cfgs[k] = struct(
-                    metadata_directory = metadata_directory or "",
                     whls = whls,
                     sbuild = "@{}//:whl".format(sbuild_id) if has_sbuild else None,
                     sbuild_console_scripts = sbuild_console_scripts,
                     post_install_patches = post_install_patches,
                     post_install_patch_strip = post_install_patch_strip,
+                    exclude_glob = exclude_glob,
                     extra_deps = extra_deps,
                     extra_data = extra_data,
+                    testonly = pkg_override.testonly if pkg_override else False,
                 )
 
-            # Frustratingly we have to re-key all these structures so that they
-            # can be jsonified later. Note that the _key is a structured string
-            # which we can re-parse on the other side (sigh) so we DO NOT mangle
-            # them at all. Mangling will be done as needed on the other side(s).
+            # Build requirements need their runtime dependencies even when
+            # neither is activated by the consuming project's dependency group.
+            # Keep this graph separate from the runtime aliases and Gazelle index.
+            project_build_deps = None
+            if project_has_sbuilds:
+                build_dep_to_scc, build_scc_graph, build_scc_deps = collect_build_deps(marker_graph)
+                build_packages = {
+                    pkg_name: [
+                        {
+                            "deps": [
+                                install_table[package_key],
+                                "//private/build_deps/sccs:" + build_dep_to_scc[package_key],
+                            ],
+                            "markers": versions[package_key],
+                        }
+                        for package_key in sorted(versions)
+                    ]
+                    for pkg_name, versions in build_package_keys.items()
+                }
+
+                marked_build_scc_graph = map_scc_installs(build_scc_graph, install_table)
+                for scc_id, deps in build_scc_deps.items():
+                    for dep, markers in deps.items():
+                        marked_build_scc_graph[scc_id].setdefault("//private/build_deps/sccs:" + build_dep_to_scc[dep], {}).update(markers)
+
+                project_build_deps = {
+                    "packages": build_packages,
+                    "scc_graph": marked_build_scc_graph,
+                }
+
+            # These structures are re-keyed into JSON-serializable shapes for the
+            # repo-rule boundary. Structured keys are preserved verbatim and
+            # re-parsed on the other side; mangling happens there as needed.
             #
-            # FIXME: Can we make a re-keying helper?
+            # FIXME: extract a re-keying helper.
             project_cfgs[project_id] = struct(
+                available_deps = project_available_deps if project_has_sbuilds else None,
+                build_deps = project_build_deps,
                 dep_to_scc = marked_package_cfg_sccs,
+                testonly_packages = testonly_packages,
                 scc_deps = {
                     k: _merge_scc_dep_markers_by_surface_package(deps)
                     for k, deps in scc_deps.items()
@@ -617,22 +773,74 @@ def _parse_projects(module_ctx, hub_specs):
             hub_cfg = hub_cfgs.setdefault(project.hub_name, struct(
                 configurations = {},
                 packages = {},
+                testonly_packages = {},
             ))
+            hub_cfg.testonly_packages.update(testonly_packages)
 
-            for cfg in configuration_names.keys():
+            for cfg in configuration_names:
                 if cfg in hub_cfg.configurations:
                     fail("Conflict on configuration name {} in hub {}".format(cfg, project.hub_name))
 
-            # Build a mapping from configurations to the project containing that configuration
             hub_cfg.configurations.update({
                 name: project_id
-                for name in configuration_names.keys()
+                for name in configuration_names
             })
 
             # Build a {requirement: {cfg: target mapping}}
             for package, cfgs in version_activations.items():
-                for cfg in cfgs.keys():
+                for cfg in cfgs:
                     hub_cfg.packages.setdefault(package, {})[cfg] = "@{}//:{}".format(project_id, package)
+
+        for i, override in enumerate(mod.tags.override_package):
+            if override.lock == None and not unscoped_matches[i]:
+                if override.version:
+                    fail("uv.override_package() for '{}=={}' matches no uv.project() locks in module '{}'.".format(override.name, override.version, mod.name))
+                fail("uv.override_package() for '{}' matches no uv.project() locks in module '{}'.".format(override.name, mod.name))
+
+    # Collapse installs that resolve identically across lock universes into one
+    # repo, then rewrite install labels in the runtime and build-dependency
+    # graphs so dropped ids leave no dangling references.
+    id_remap = dedupe_shared_installs(install_cfgs)
+    if id_remap:
+        target_remap = {
+            "@{}//:install".format(dropped): "@{}//:install".format(canonical)
+            for dropped, canonical in id_remap.items()
+        }
+        project_cfgs = {
+            project_id: struct(
+                available_deps = pc.available_deps,
+                build_deps = {
+                    "packages": {
+                        package: [
+                            {
+                                "deps": [target_remap.get(target, target) for target in candidate["deps"]],
+                                "markers": candidate["markers"],
+                            }
+                            for candidate in candidates
+                        ]
+                        for package, candidates in pc.build_deps["packages"].items()
+                    },
+                    "scc_graph": {
+                        scc_id: {
+                            target_remap.get(target, target): markers
+                            for target, markers in members.items()
+                        }
+                        for scc_id, members in pc.build_deps["scc_graph"].items()
+                    },
+                } if pc.build_deps != None else None,
+                dep_to_scc = pc.dep_to_scc,
+                scc_deps = pc.scc_deps,
+                testonly_packages = pc.testonly_packages,
+                scc_graph = {
+                    scc_id: {
+                        target_remap.get(target, target): markers
+                        for target, markers in members.items()
+                    }
+                    for scc_id, members in pc.scc_graph.items()
+                },
+            )
+            for project_id, pc in project_cfgs.items()
+        }
 
     return struct(
         project_cfgs = project_cfgs,
@@ -649,7 +857,7 @@ def _uv_impl(module_ctx):
 
     This function is the main entry point for the module extension. It orchestrates
     the entire dependency resolution process, which includes:
-    - Parsing `uv.hub()` and `uv.project()` declarations.
+    - Parsing `uv.declare_hub()` and `uv.project()` declarations.
     - Generating repository rules for fetching and building all the declared
       dependencies.
     - Generating a `uv_project` repository rule for each pyproject.toml, which
@@ -667,7 +875,7 @@ def _uv_impl(module_ctx):
     cfg = _parse_projects(module_ctx, hub_specs)
 
     configurations_hub(
-        name = "aspect_rules_py_pip_configurations",
+        name = "rules_py_pip_configurations",
         configurations = cfg.whl_cfgs,
     )
 
@@ -693,12 +901,18 @@ def _uv_impl(module_ctx):
         else:
             fail("Unsupported archive! {}".format(repr(sdist_cfg)))
 
+    bdist_exclusions = shared_bdist_exclusions(cfg.install_cfgs)
+
     for bdist_name, bdist_cfg in cfg.bdist_cfgs.items():
-        http_file(
+        # A per-wheel repo that downloads the wheel AND peeks its RECORD for the
+        # install layout, so only the wheel a config selects is ever fetched.
+        whl_dist(
             name = bdist_name,
             url = bdist_cfg["url"],
-            sha256 = _dist_sha256(bdist_cfg),
+            sha256 = _dist_sha256(bdist_cfg) or "",
             downloaded_file_path = url_basename(bdist_cfg["url"]),
+            exclude_glob = bdist_exclusions.exclusions.get(bdist_name, []),
+            carry_record_paths = bdist_name in bdist_exclusions.conflicting,
         )
 
     # Resolve the sdist configure tool. The default is our bundled
@@ -714,20 +928,18 @@ def _uv_impl(module_ctx):
     for sbuild_id, sbuild_cfg in cfg.sbuild_cfgs.items():
         sbuild_kwargs = {
             "name": sbuild_id,
+            "available_deps_file": "@{}//:available_deps.json".format(sbuild_cfg.project_id),
+            "build_deps_file": "@{}//:build_deps.json".format(sbuild_cfg.project_id),
+            "package_install": sbuild_cfg.package_install,
             "src": sbuild_cfg.src,
             "deps": sbuild_cfg.deps,
             "is_native": sbuild_cfg.is_native,
             "version": sbuild_cfg.version,
         }
 
-        # Use per-project custom configure command if provided, otherwise the default.
-        if sbuild_cfg.configure_command:
-            sbuild_kwargs["configure_command"] = sbuild_cfg.configure_command
-        elif default_configure_command:
+        if default_configure_command:
             sbuild_kwargs["configure_command"] = default_configure_command
 
-        if sbuild_cfg.available_deps:
-            sbuild_kwargs["available_deps"] = json.encode(sbuild_cfg.available_deps)
         if sbuild_cfg.pre_build_patches:
             sbuild_kwargs["pre_build_patches"] = sbuild_cfg.pre_build_patches
             sbuild_kwargs["pre_build_patch_strip"] = sbuild_cfg.pre_build_patch_strip
@@ -735,6 +947,10 @@ def _uv_impl(module_ctx):
             sbuild_kwargs["extra_toolchains"] = sbuild_cfg.extra_toolchains
         if sbuild_cfg.extra_env:
             sbuild_kwargs["extra_env"] = sbuild_cfg.extra_env
+        if sbuild_cfg.extra_cc_deps:
+            sbuild_kwargs["extra_cc_deps"] = sbuild_cfg.extra_cc_deps
+        if sbuild_cfg.config_settings:
+            sbuild_kwargs["config_settings"] = sbuild_cfg.config_settings
         if sbuild_cfg.monitor_memory:
             sbuild_kwargs["monitor_memory"] = True
         if sbuild_cfg.resource_set != "default":
@@ -743,62 +959,93 @@ def _uv_impl(module_ctx):
 
     for install_id, install_cfg in cfg.install_cfgs.items():
         install_kwargs = {
-            "metadata_directory": install_cfg.metadata_directory,
             "name": install_id,
             "sbuild": install_cfg.sbuild,
-            "sbuild_console_scripts": install_cfg.sbuild_console_scripts,
+            "sbuild_console_scripts": install_cfg.sbuild_console_scripts or [],
             "whls": json.encode(install_cfg.whls),
-            # Parallel list of the same wheel labels as a real label_list,
-            # so the whl_install repo rule can `rctx.path()` them to peek
-            # at `*.dist-info/RECORD` for top-level metadata.
-            "whl_files": _deduplicate_whl_files(install_cfg.whls.values()),
         }
+        if install_cfg.sbuild_console_scripts != None:
+            install_kwargs["sbuild_console_scripts_override"] = True
         if install_cfg.post_install_patches:
             install_kwargs["post_install_patches"] = json.encode(install_cfg.post_install_patches)
             install_kwargs["post_install_patch_strip"] = install_cfg.post_install_patch_strip
+        if install_cfg.exclude_glob:
+            install_kwargs["exclude_glob"] = install_cfg.exclude_glob
         if install_cfg.extra_deps:
             install_kwargs["extra_deps"] = json.encode(install_cfg.extra_deps)
         if install_cfg.extra_data:
             install_kwargs["extra_data"] = json.encode(install_cfg.extra_data)
+        if install_cfg.testonly:
+            install_kwargs["package_testonly"] = True
         whl_install(**install_kwargs)
 
     for project_id, project_cfg in cfg.project_cfgs.items():
         uv_project(
             name = project_id,
+            available_deps_json = json.encode(project_cfg.available_deps) if project_cfg.available_deps != None else "",
+            build_deps_json = json.encode(project_cfg.build_deps) if project_cfg.build_deps != None else "",
             dep_to_scc = json.encode(project_cfg.dep_to_scc),
             scc_deps = json.encode(project_cfg.scc_deps),
             scc_graph = json.encode(project_cfg.scc_graph),
+            testonly_packages = json.encode(project_cfg.testonly_packages),
         )
+
+    uv_dep_groups(
+        name = DEP_GROUPS_REPO,
+        groups = sorted(set([
+            group
+            for hub_cfg in cfg.hub_cfgs.values()
+            for group in hub_cfg.configurations
+        ])),
+    )
 
     for hub_id, hub_cfg in cfg.hub_cfgs.items():
         uv_hub(
             name = hub_id,
             configurations = hub_cfg.configurations,
             packages = json.encode(hub_cfg.packages),
+            testonly_packages = json.encode(hub_cfg.testonly_packages),
         )
 
-    if not features.external_deps.extension_metadata_has_reproducible:
-        return None
     return module_ctx.extension_metadata(reproducible = True)
 
 _hub_tag = tag_class(
     attrs = {
         "hub_name": attr.string(mandatory = True),
     },
+    doc = """Declare a named hub: a shared dependency namespace that `uv.project()` registrations bind to.""",
 )
 
 _project_tag = tag_class(
     attrs = {
-        "hub_name": attr.string(mandatory = True),
-        "name": attr.string(mandatory = False),
-        "version": attr.string(mandatory = False),
-        "pyproject": attr.label(mandatory = True),
-        "lock": attr.label(mandatory = True),
+        "hub_name": attr.string(
+            mandatory = True,
+            doc = "Name of a hub previously declared with `uv.declare_hub`.",
+        ),
+        "name": attr.string(
+            mandatory = False,
+            doc = "Override the project name; defaults to `[project].name` in `pyproject.toml`.",
+        ),
+        "version": attr.string(
+            mandatory = False,
+            doc = "Override the project version; defaults to `[project].version` in `pyproject.toml`.",
+        ),
+        "pyproject": attr.label(
+            mandatory = True,
+            doc = "The `pyproject.toml` describing this project.",
+        ),
+        "lock": attr.label(
+            mandatory = True,
+            doc = "The `uv.lock` pinning this project's dependency graph.",
+        ),
         "default_build_dependencies": attr.string_list(
             mandatory = False,
             default = [
                 "build",
             ],
+            doc = "Requirement names resolved from the lock and injected as build tools " +
+                  "for sdists that build a wheel. Only demanded when an sbuild is " +
+                  "guaranteed to be selected (forced builds or sdist-only packages).",
         ),
         "include_project_dependencies": attr.bool(
             default = True,
@@ -806,46 +1053,49 @@ _project_tag = tag_class(
                   "dependency group. Set to false to make selected groups expose only " +
                   "their own requirements.",
         ),
-        "unstable_configure_command": attr.string_list(
-            mandatory = False,
-            doc = "Command to run as the sdist configure tool. Each element is either " +
-                  "a literal string argument or a $(location <label>) expansion. " +
-                  "The archive path and context file are appended as the final two " +
-                  "arguments. When set, replaces the default native-detection tool. " +
-                  "See //uv/private/sdist_configure:defs.bzl for the contract.",
-        ),
     },
+    doc = """Register a `pyproject.toml` + `uv.lock` pair into a hub, resolving the project's locked dependency graph.""",
 )
 
 _annotations_tag = tag_class(
     attrs = {
-        "lock": attr.label(mandatory = True),
-        "src": attr.label(mandatory = True),
+        "lock": attr.label(
+            mandatory = True,
+            doc = "The `uv.lock` these annotations apply to.",
+        ),
+        "src": attr.label(
+            mandatory = True,
+            doc = "TOML file of per-package annotations (`[package]` tables carrying `native` and/or `build-dependencies`).",
+        ),
     },
+    doc = """Attach per-package build annotations (native flag, extra build-dependencies) from a TOML file to a specific lock.""",
 )
 
 _override_package_tag = tag_class(
     attrs = {
-        "lock": attr.label(mandatory = True),
+        "lock": attr.label(
+            mandatory = False,
+            doc = "The `uv.lock` this override applies to. Omit it to apply modifications across every `uv.project()` declared by the same module.",
+        ),
         "name": attr.string(mandatory = True),
+        "testonly": attr.bool(
+            default = False,
+            doc = "Restrict this package and its generated Bazel targets to test-only consumers.",
+        ),
         "version": attr.string(mandatory = False),
-
-        # Full replacement: provide a target that substitutes for the package entirely.
-        # Mutually exclusive with patch/exclude attributes.
-        "target": attr.label(mandatory = False),
+        "target": attr.label(
+            mandatory = False,
+            doc = "Full replacement: a target that substitutes for the package entirely. " +
+                  "Mutually exclusive with all patch/data modification attributes.",
+        ),
         "console_scripts": attr.string_dict(
-            doc = "Complete console scripts for a source-built wheel, mapping script names to module:object entry points.",
+            default = _CONSOLE_SCRIPTS_UNSET,
+            doc = "Complete console scripts for a source-built wheel, mapping script names to module:object entry points. An explicit empty map suppresses all detected scripts.",
         ),
         "monitor_memory": attr.bool(
             default = False,
             doc = "Report approximate Linux process-tree RSS while building this package's wheel.",
         ),
-
-        # Per-package local execution resources for the wheel build action.
-        # Uses bazel-lib's predefined resource_set vocabulary (the same enum
-        # `ts_project` accepts), so Bazel reserves the named amount of RAM/CPU
-        # and won't overschedule concurrent native wheel builds. `"default"`
-        # reserves nothing extra.
         "resource_set": attr.string(
             default = "default",
             values = resource_set_values,
@@ -854,61 +1104,44 @@ _override_package_tag = tag_class(
                   "'cpu_2', 'cpu_4', 'default'). Bazel rounds a memory request up to the named " +
                   "bucket.",
         ),
-
-        # Per-package toolchain plumbing for native sdist builds. Both
-        # attributes AUGMENT the defaults baked into sdist_build's
-        # generated `pep517_native_whl(...)` call (the CC toolchain +
-        # CC/CXX/AR/LD/STRIP env) — they don't replace them. Use these
-        # to layer extra toolchains (Java runtime, Rust, …) and extra
-        # env vars on top of the defaults.
         "toolchains": attr.label_list(
             default = [],
-            doc = "Extra toolchain targets appended to the generated pep517_native_whl(...) call's `toolchains` list. Each target's TemplateVariableInfo make-variables become available for $(VAR) expansion in `env`.",
+            doc = "Extra toolchain targets forwarded to the generated pep517_native_whl(...) call's `toolchains` list. Each target's TemplateVariableInfo make-variables become available for $(VAR) expansion in `env`; the well-known ones (CARGO, RUSTC, RUST_HOST_SYSROOT, JAVA, JAVABASE, ANT_HOME, ANT_BIN_DIR) reach the build environment automatically.",
         ),
         "env": attr.string_dict(
             default = {},
-            doc = "Extra environment variables merged into the build action's `env` dict. Values may reference $(VAR) make-variables sourced from the default CC toolchain or any extra `toolchains` listed above.",
+            doc = "Extra environment variables merged into the build action's `env` dict. Values may reference $(VAR) make-variables sourced from extra `toolchains` listed above. Prefix an execroot-relative path with `$(EXECROOT)/` so it remains valid after the backend changes into the unpacked source tree. Omit CC/CXX/AR/LD/STRIP to use the configured C++ action tools; while CC and CXX are omitted, the toolchain's compile and link flags are passed too.",
         ),
-
-        # Pre-build patches: applied to extracted sdist source before wheel build.
+        "config_settings": attr.string_list_dict(
+            default = {},
+            doc = "PEP 517 `config_settings` for this package's build backend. Each key maps to a list of values: a single value reaches the backend as a string, several as a list. Keys and their meaning are defined by the backend, e.g. `{\"setup-args\": [\"-Dblas=none\"]}` for meson-python or `{\"cmake.define.FOO\": [\"1\"]}` for scikit-build-core. Applies to pure and native source builds.",
+        ),
+        "cc_deps": attr.label_list(
+            default = [],
+            doc = "CcInfo targets whose transitive headers, defines, include paths, and static archives are wired into the native sdist build (compile via CPPFLAGS, archives into the link post-object). Setuptools-backend sdists on non-MSVC toolchains only. Each label is referenced from the generated external build repository, so the target must be visible to it (e.g. `//visibility:public`).",
+        ),
         "pre_build_patches": attr.label_list(
             default = [],
             allow_files = [".patch", ".diff"],
             doc = "Patch files to apply to the sdist source tree before building a wheel.",
         ),
         "pre_build_patch_strip": attr.int(
-            default = 0,
+            default = 1,
             doc = "Strip count for pre-build patches (-p flag to the patch tool).",
         ),
-
-        # Post-install patches: applied to the installed tree artifact after wheel unpacking.
         "post_install_patches": attr.label_list(
             default = [],
             allow_files = [".patch", ".diff"],
-            doc = "Patch files to apply to the installed package after wheel unpacking.",
+            doc = "Patch files to apply to the installed package after wheel unpacking. Paths are site-packages-relative.",
         ),
         "post_install_patch_strip": attr.int(
-            default = 0,
+            default = 1,
             doc = "Strip count for post-install patches (-p flag to the patch tool).",
         ),
-
-        # BUILD-level modifications to the generated py_library target.
-        #
-        # FIXME: srcs_exclude_glob and data_exclude_glob are not yet implemented.
-        # Implementing them requires either extending the Rust unpack tool to
-        # accept exclusion patterns at install time, or adding a post-install
-        # tree-filtering action that can selectively remove files from a tree
-        # artifact. The attrs are commented out to avoid exposing a non-functional
-        # API surface.
-        #
-        # "srcs_exclude_glob": attr.string_list(
-        #     default = [],
-        #     doc = "Glob patterns to exclude from the package's srcs (e.g. '**/tests/**').",
-        # ),
-        # "data_exclude_glob": attr.string_list(
-        #     default = [],
-        #     doc = "Glob patterns to exclude from the package's data.",
-        # ),
+        "exclude_glob": attr.string_list(
+            default = [],
+            doc = "Site-packages-relative glob patterns to remove after wheel installation (e.g. 'numpy/**/tests/**').",
+        ),
         "extra_deps": attr.label_list(
             default = [],
             doc = "Additional deps to add to the package's py_library target.",
@@ -920,9 +1153,10 @@ _override_package_tag = tag_class(
     },
     doc = """Override or modify a Python package resolved from a lockfile.
 
-Use `target` for full replacement, or use the patch/exclude attributes
-for surgical modifications. Specifying `target` is mutually exclusive with
-all other modification attributes.""",
+Use `target` for full replacement, or use the patch/data attributes
+for surgical modifications. Omitting `lock` applies modifications across all
+project locks declared by the same module. Specifying `target` requires `lock`
+and is mutually exclusive with all other modification attributes.""",
 )
 
 uv = module_extension(
@@ -930,7 +1164,7 @@ uv = module_extension(
     tag_classes = {
         "declare_hub": _hub_tag,
         "project": _project_tag,
-        "unstable_annotate_packages": _annotations_tag,
+        "annotate_packages": _annotations_tag,
         "override_package": _override_package_tag,
     },
 )

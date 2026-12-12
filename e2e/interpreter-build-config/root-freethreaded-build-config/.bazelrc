@@ -1,0 +1,2 @@
+try-import %workspace%/../../../.aspect/bazelrc
+import %workspace%/../../../bazel/workspace.bazelrc

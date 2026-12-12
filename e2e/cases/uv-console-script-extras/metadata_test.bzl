@@ -1,14 +1,25 @@
 """Analysis test asserting `parse_console_script` strips entry-point extras.
 
 `PyWheelsInfo.console_scripts` is produced by `parse_console_script`
-(//uv/private/whl_install:repository.bzl) at repo-fetch time. This test pins the
+(//uv/private/whl_install:metadata.bzl) at repo-fetch time. This test pins the
 expected, normalised `name=module:func` values for real wheels that ship the
 legacy `name = module:func [extra]` syntax, so a regression that lets the
 `[extra]` suffix leak back into the value fails here.
 """
 
-load("@aspect_rules_py//py/private:providers.bzl", "PyWheelsInfo")
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
+load("@rules_py//py:defs.bzl", "PyWheelsInfo")
+
+def _forward_wheels_impl(ctx):
+    return [PyWheelsInfo(wheels = depset(order = "postorder", transitive = [
+        dep[PyWheelsInfo].wheels
+        for dep in ctx.attr.deps
+    ]))]
+
+forward_wheels = rule(
+    implementation = _forward_wheels_impl,
+    attrs = {"deps": attr.label_list(providers = [PyWheelsInfo])},
+)
 
 def _console_scripts_metadata_test_impl(ctx):
     env = analysistest.begin(ctx)

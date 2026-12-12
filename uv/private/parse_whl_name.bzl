@@ -20,8 +20,6 @@
 A starlark implementation of a Wheel filename parsing.
 """
 
-load("@bazel_skylib//lib:new_sets.bzl", "sets")
-
 # Taken from https://peps.python.org/pep-0600/
 _LEGACY_ALIASES = {
     "manylinux1_i686": "manylinux_2_5_i686",
@@ -91,13 +89,13 @@ def parse_whl_name(file):
 
     Returns:
         A struct with the following attributes:
-            distribution: the distribution name
+            project: the distribution name
             version: the version of the distribution
-            build_tag: the build tag for the wheel. None if there was no
-              build_tag in the given string.
-            python_tag: the python tag for the wheel
-            abi_tag: the ABI tag for the wheel
-            platform_tag: the platform tag
+            build: the build tag for the wheel. None if there was no
+              build tag in the given string.
+            python_tags: the sorted python tags for the wheel
+            abi_tags: the sorted, normalized ABI tags for the wheel
+            platform_tags: the sorted, normalized platform tags
     """
     if not file.endswith(".whl"):
         fail("not a valid wheel: {}".format(file))
@@ -138,7 +136,7 @@ def parse_whl_name(file):
         project = distribution,
         version = version,
         build = build_tag,
-        python_tags = sorted(sets.to_list(sets.make(python_tag.split(".")))),
-        abi_tags = sorted(sets.to_list(sets.make([normalize_abi_tag(it) for it in abi_tag.split(".")]))),
-        platform_tags = sorted(sets.to_list(sets.make(normalize_platform_tag(platform_tag).split(".")))),
+        python_tags = sorted(set(python_tag.split("."))),
+        abi_tags = sorted(set([normalize_abi_tag(it) for it in abi_tag.split(".")])),
+        platform_tags = sorted(set(normalize_platform_tag(platform_tag).split("."))),
     )

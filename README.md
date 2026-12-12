@@ -1,4 +1,7 @@
-# aspect_rules_py
+# rules_py
+
+> [!IMPORTANT]
+> This module was previously published as `aspect_rules_py`. To upgrade, replace `aspect_rules_py` with `rules_py` in your `bazel_dep`, `load()` statements and flags.
 
 > [!NOTE]
 > This repository uses the [Aspect CLI](https://github.com/aspect-build/aspect-cli) for CI and local development.
@@ -7,7 +10,7 @@
 > [!WARNING]
 > **This is the 2.x ALPHA branch.** APIs and behavior may change without notice. For stable documentation, see the [1.x branch](https://github.com/aspect-build/rules_py/tree/1.x).
 
-`aspect_rules_py` is a high-performance alternative to [rules_python](https://github.com/bazelbuild/rules_python), the
+`rules_py` is a high-performance alternative to [rules_python](https://github.com/bazelbuild/rules_python), the
 reference Python ruleset for Bazel.
 
 It provides drop-in replacements for `py_binary`, `py_library`, and `py_test` that prioritize:
@@ -17,8 +20,9 @@ It provides drop-in replacements for `py_binary`, `py_library`, and `py_test` th
 - **Idiomatic Python layouts** using standard `site-packages` symlink trees
 - **Seamless IDE compatibility** via virtualenv-native structures
 - **Production-ready containers** with optimized OCI image layers
+- **Built-in type checking** with [ty](https://github.com/astral-sh/ty)
 
-`aspect_rules_py` optimizes for modern Python development workflows, large-scale monorepos, and Remote Build Execution (
+`rules_py` optimizes for modern Python development workflows, large-scale monorepos, and Remote Build Execution (
 RBE) environments.
 
 ## Advantages Over `rules_python`
@@ -61,7 +65,7 @@ a Rust-native Python package resolver.
 
 ### Own Python Interpreter Provisioning
 
-`aspect_rules_py` ships its own [python-build-standalone](https://github.com/astral-sh/python-build-standalone)
+`rules_py` ships its own [python-build-standalone](https://github.com/astral-sh/python-build-standalone)
 interpreter extension—rules_python is not required as a toolchain provider.
 
 > [!NOTE]
@@ -69,7 +73,7 @@ interpreter extension—rules_python is not required as a toolchain provider.
 > and dependency resolution. They graduated from `//py/unstable` and `//uv/unstable` in rules_py v2.0.0.
 
 ```python
-interpreters = use_extension("@aspect_rules_py//py:extensions.bzl", "python_interpreters")
+interpreters = use_extension("@rules_py//py:extensions.bzl", "python_interpreters")
 interpreters.toolchain(python_version = "3.12")
 use_repo(interpreters, "python_interpreters")
 register_toolchains("@python_interpreters//:all")
@@ -77,7 +81,7 @@ register_toolchains("@python_interpreters//:all")
 
 ```text
 # .bazelrc
-common --@aspect_rules_py//py:python_version=3.12
+common --@rules_py//py:python_version=3.12
 ```
 
 This enables cross-compilation from any host to any target without host-installed Python, and is the foundation for
@@ -92,6 +96,22 @@ using symlink trees:
 - Matches standard Python expectations—tools just work
 - Native IDE compatibility: VSCode, PyCharm, and language servers resolve jump-to-definition correctly into the Bazel
   sandbox
+
+### Experimental Indexed Imports
+
+Large repositories can avoid creating a separate wheel-package symlink for every Python binary and test:
+
+```text
+# .bazelrc
+common --@rules_py//py:experimental_indexed_imports=true
+```
+
+When enabled, each private runtime virtual environment registers an import finder backed by a small ownership index.
+Packages with executable `.pth` files, native-layout requirements, or ambiguous ownership keep their physical
+projections. Public virtual environments remain physical so IDEs and other filesystem-based tools continue to work.
+
+Individual binaries and tests can opt out with `indexed_imports = False` when a tool must inspect the complete physical
+package tree or pass its `sys.path` to another Python interpreter.
 
 ### Strict Sandbox Isolation
 
@@ -123,26 +143,40 @@ Built-in rules for creating optimized container images:
 
 - [`py_image_layer`](py/defs.bzl): Creates layered tar files compatible with `rules_oci`
 - Cross-platform builds with automatic platform transitions
-- Optimized layer caching—dependencies and application code are separated
+- Optimized layer caching—the interpreter, dependencies and application code are separated
 
 ### Native Pytest Integration
 
-- First-class pytest support with `py_pytest_main`
+- First-class pytest support with `py_pytest_test`
 - Automatic test discovery with proper import handling
 - Compatible with `pytest-mock`, `pytest-xdist`, and other plugins
 
 ## Installation and Configuration
 
 ```bzl
-bazel_dep(name = "aspect_rules_py", version = "1.11.2")
+bazel_dep(name = "rules_py", version = "<version>")  # See https://github.com/aspect-build/rules_py/releases
 ```
+
+### Requirements
+
+The minimum supported Python version is **3.10**. The launcher, test runners, and build
+tools that run under your configured interpreter use 3.10 syntax, and CI only exercises
+3.10 and newer. Older interpreters can still be fetched via `interpreters.configure()`,
+but `py_binary` and `py_test` targets will fail at startup on them.
+
+Some `uv` features need newer versions:
+
+| Feature                                                                                                                 | Python |
+| ----------------------------------------------------------------------------------------------------------------------- | ------ |
+| Free-threaded interpreters (`freethreaded = True`), [first shipped in CPython 3.13](https://peps.python.org/pep-0703/) | 3.13+  |
+| `pyproject.toml` parsing in sdist native-dependency detection (needs stdlib `tomllib`)                                  | 3.11+  |
 
 ### Quick Start
 
-Load rules from `aspect_rules_py` in your `BUILD` files:
+Load rules from `rules_py` in your `BUILD` files:
 
 ```starlark
-load("@aspect_rules_py//py:defs.bzl", "py_binary", "py_library", "py_test")
+load("@rules_py//py:defs.bzl", "py_binary", "py_library", "py_test")
 
 py_library(
     name = "lib",
@@ -166,10 +200,10 @@ py_test(
 
 ## Dependency Resolution with `uv`
 
-`aspect_rules_py//uv` is our alternative to `rules_python`'s `pip.parse`:
+`rules_py//uv` is our alternative to `rules_python`'s `pip.parse`:
 
 ```bzl
-uv = use_extension("@aspect_rules_py//uv:extensions.bzl", "uv")
+uv = use_extension("@rules_py//uv:extensions.bzl", "uv")
 
 # 1. Declare a hub (a shared dependency namespace)
 uv.declare_hub(
@@ -197,7 +231,20 @@ uv.override_package(
     name = "some_other_package",
     lock = "//:uv.lock",
     post_install_patches = ["//third_party/patches:fix_some_other_package.patch"],
-    post_install_patch_strip = 1,
+)
+
+# 3c. (Optional) Remove bundled tests or other unused wheel content
+uv.override_package(
+    name = "another_package",
+    lock = "//:uv.lock",
+    exclude_glob = ["another_package/**/tests/**"],
+)
+
+# 3d. (Optional) Restrict a package and its dependents to test targets
+uv.override_package(
+    name = "pytest-postgresql",
+    lock = "//:uv.lock",
+    testonly = True,
 )
 
 use_repo(uv, "pypi")
@@ -275,7 +322,7 @@ py_binary(
 Build optimized OCI images with layer caching:
 
 ```starlark
-load("@aspect_rules_py//py:defs.bzl", "py_binary", "py_image_layer")
+load("@rules_py//py:defs.bzl", "py_binary", "py_image_layer")
 load("@rules_oci//oci:defs.bzl", "oci_image", "oci_load")
 
 py_binary(
@@ -309,9 +356,120 @@ Cross-compile for Linux from macOS:
 bazel build //:image --platforms=//platforms:linux_amd64
 ```
 
+### Layer compression
+
+Layers are written by bsdtar, so any libarchive write filter can compress them:
+`none`, `gzip` (the default, level 6), `bzip2`, `xz`, `lzma`, `lzop`, `lz4`,
+`lrzip`, `zstd`, and `compress`. The file extension follows the filter, which is
+what image tooling reads the layer's media type from.
+
+**The OCI image spec only defines `tar`, `+gzip` and `+zstd` layers**, so those
+are the three you can put in an image. `rules_oci` identifies a layer's
+compression by sniffing its magic; a codec it cannot sniff is labelled an
+uncompressed tar and keeps the *compressed* digest as its `diffid`, which builds
+successfully and produces an invalid image. `py_image_layer` and `py_layer_tier`
+therefore reject the other filters unless you set `allow_non_oci_layers = True`,
+which declares that the tars are going somewhere other than an OCI image.
+
+`py_layer_tier` sets compression for the layers it names — pip packages, the
+interpreter, and first-party groups:
+
+```starlark
+load("@rules_py//py:defs.bzl", "py_layer_tier")
+
+py_layer_tier(
+    name = "tier",
+    groups = {
+        "@pip//torch": "heavy",
+        "//src/common": "common",
+    },
+    interpreter_group = "interpreter",
+    compression = {
+        "heavy": ["zstd", "19"],   # [algorithm, level]
+        "common": ["gzip"],        # level omitted: libarchive's default
+        "interpreter": ["none"],   # an uncompressed layer
+    },
+)
+```
+
+Pip packages are matched by name, so `@pip//torch` and the hub's own spelling
+(`@pypi//torch`) select the same package.
+
+`py_image_layer` sets compression for the layers it creates itself — the
+`groups` tars, the squashed pip layer (`"packages"`), and the source layer
+(`"default"`) — and takes precedence over the tier for a group both name:
+
+```starlark
+py_image_layer(
+    name = "app_layers",
+    binary = ":app_bin",
+    layer_tier = ":tier",
+    group_compression = {"default": ["zstd", "3"]},
+)
+```
+
+A group that neither names takes the default codec: the tier's
+`default_compression`, else `--@rules_py//py:layer_compression` (`algorithm` or
+`algorithm:level`, default `gzip:6`). The flag sets the default for every image
+in the build, so it only accepts the OCI algorithms `gzip`, `zstd` and `none`.
+For a non-OCI default such as `xz`, put it on a tier, which scopes the opt-in to
+the images that use it:
+
+```starlark
+py_layer_tier(
+    name = "xz_tier",
+    default_compression = ["xz"],
+    allow_non_oci_layers = True,
+)
+```
+
+`group_compress_levels` is the gzip-only shorthand on `py_image_layer`: a group
+listed there is gzip at that level even when the default is another codec. So a
+layer that `py_image_layer` creates takes its codec from the first of:
+
+1. `py_image_layer`'s `group_compression` or `group_compressors`;
+2. the tier's `compression` or `compressors`;
+3. `py_image_layer`'s `group_compress_levels` (gzip);
+4. the tier's `default_compression`;
+5. `--@rules_py//py:layer_compression`.
+
+The tier's pip-package layers only go through steps 2, 4 and 5.
+
+For a different implementation of a codec — `pigz`, a tuned `zstd` — declare a
+`py_layer_compressor`. bsdtar pipes the archive through the program, so anything
+that reads stdin and writes compressed bytes to stdout works. The `extension` is
+how you declare what it emits, and it decides whether the result is OCI-valid:
+
+```starlark
+load("@rules_py//py:defs.bzl", "py_layer_compressor")
+
+py_layer_compressor(
+    name = "pigz",
+    tool = "//tools:pigz",
+    args = ["-11"],
+    extension = ".tar.gz",  # gzip bytes, so a valid OCI layer
+)
+
+py_layer_tier(
+    name = "tier",
+    groups = {"@pip//torch": "heavy"},
+    compressors = {":pigz": "heavy"},
+)
+```
+
+A compressor declaring anything other than `.tar`, `.tar.gz` or `.tar.zst` is
+treated as non-OCI and needs `allow_non_oci_layers = True` — the program's bytes
+are opaque, so the extension is the only claim available about what an image
+consumer would find.
+
+`py_image_layer` accepts the same mapping as `group_compressors` for its own
+tars. Note that `lzop` and `lrzip` are the two filters libarchive implements by
+shelling out to a same-named binary, which a sandboxed action is not guaranteed
+to have — prefer a `py_layer_compressor` there.
+
 ## IDE Integration
 
-`aspect_rules_py` generates standard virtualenv structures that IDEs understand.
+`rules_py` generates standard virtualenv structures that IDEs understand.
 In v2.0 the venv targets that the v1.x docs auto-emitted alongside every
 `py_binary` are opt-in — declare them on the targets you actually want your
 IDE to follow.
@@ -319,7 +477,7 @@ IDE to follow.
 The recommended one-liner:
 
 ```starlark
-load("@aspect_rules_py//py:defs.bzl", "py_binary")
+load("@rules_py//py:defs.bzl", "py_binary")
 
 py_binary(
     name = "my_app",
@@ -336,7 +494,9 @@ py_binary(
   binary's deps.
 - `bazel run //:my_app.venv_link` — materialises a workspace-local symlink
   pointing at the target's complete runfiles tree and prints the venv's nested
-  path below that link. **Point your IDE at the printed venv path.**
+  path below that link. **Point your IDE at the printed venv path.** The
+  linked venv carries `bin/activate` and the console-script wrappers of its
+  wheels, so `source <printed path>/bin/activate` works in a shell.
 
 Then point your IDE to the virtualenv path printed by the command:
 
@@ -369,7 +529,10 @@ the link target on a subset of binaries.
 
 > **Migrating from v1.x?** `py_binary` no longer auto-emits a `.venv` sibling.
 > Add `expose_venv_link = True` for the equivalent IDE-symlink behavior,
-> or use the explicit two-target form when you want fine-grained control.
+> or use the explicit two-target form when you want fine-grained control. The
+> workspace link now points to the complete runfiles tree, so update IDE,
+> shell, direnv, and automation paths such as `.venv/bin` to use the nested
+> virtualenv path printed by `bazel run :<name>.venv_link`.
 
 ### Debugger Support (VSCode/PyCharm)
 
@@ -415,12 +578,12 @@ Generate `BUILD` files automatically with the Gazelle extension:
 ```bzl
 # MODULE.bazel
 bazel_dep(name = "gazelle", version = "0.42.0")
-bazel_dep(name = "aspect_rules_py", version = "1.11.2")
+bazel_dep(name = "rules_py", version = "<version>")  # See https://github.com/aspect-build/rules_py/releases
 
 # In your BUILD file
-# gazelle:map_kind py_library py_library @aspect_rules_py//py:defs.bzl
-# gazelle:map_kind py_binary py_binary @aspect_rules_py//py:defs.bzl
-# gazelle:map_kind py_test py_test @aspect_rules_py//py:defs.bzl
+# gazelle:map_kind py_library py_library @rules_py//py:defs.bzl
+# gazelle:map_kind py_binary py_binary @rules_py//py:defs.bzl
+# gazelle:map_kind py_test py_test @rules_py//py:defs.bzl
 ```
 
 ```bash
@@ -429,18 +592,21 @@ bazel run //:gazelle
 ```
 
 > [!NOTE]
->  When using `pytest_main=True`, you can create a [small wrapper macro](https://github.com/aspect-build/aspect-workflows-template/blob/main/%7B%7B%20.ProjectSnake%20%7D%7D/tools/pytest/defs.bzl) for `py_test` that presets `pytest_main=True` and automatically adds `pytest` as dep.
-> Then you need to update ` gazelle:map_kind py_test py_test` to point to your wrapper rule.
+>  For pytest suites, use `py_pytest_test` (always drives pytest) instead of the generic `py_test`.
+> Because Gazelle can't infer the `pytest` dependency for assert-only tests, map `py_test` to a
+> thin wrapper that injects it rather than mapping directly — see
+> [docs/test-drivers.md](docs/test-drivers.md#gazelle). `py_pytest_test`/`py_unittest_test` require
+> a release that includes them (later than the `1.11.2` pinned above).
 
 ## Migration from `rules_python`
 
-`aspect_rules_py` is designed for incremental adoption:
+`rules_py` is designed for incremental adoption:
 
-1. **Swap the rules**: Load `py_binary`, `py_library`, `py_test` from `@aspect_rules_py//py:defs.bzl` instead of
+1. **Swap the rules**: Load `py_binary`, `py_library`, `py_test` from `@rules_py//py:defs.bzl` instead of
    `@rules_python//python:defs.bzl`
-2. **Migrate dependencies**: Replace `pip.parse` with `uv.hub` and generate a `uv.lock`
+2. **Migrate dependencies**: Replace `pip.parse` with `uv.declare_hub` and generate a `uv.lock`
 3. **Optionally migrate toolchains**: Replace `rules_python` interpreter provisioning with
-   the `aspect_rules_py` interpreter extension for fully independent hermetic interpreters
+   the `rules_py` interpreter extension for fully independent hermetic interpreters
 
 For detailed migration guidance, see [docs/migrating.md](docs/migrating.md).
 
@@ -448,7 +614,9 @@ For detailed migration guidance, see [docs/migrating.md](docs/migrating.md).
 
 - [Dependency resolution with `uv`](docs/uv.md)
 - [Virtual dependencies](docs/virtual_deps.md)
+- [Type checking](docs/type-checking.md)
 - [Interpreter configuration](docs/interpreter.md)
+- [Python version project scoping (experimental)](docs/python-version-project-scope.md)
 - [Migration guide](docs/migrating.md)
 - [Contributing](CONTRIBUTING.md)
 
@@ -471,9 +639,9 @@ For detailed migration guidance, see [docs/migrating.md](docs/migrating.md).
 
 | Layer          | Implementation         | Description                                                                          |
 |:---------------|:-----------------------|:-------------------------------------------------------------------------------------|
-| **Toolchains** | `@aspect_rules_py//py` | Own python-build-standalone interpreter provisioning; `@rules_python` optional       |
-| **Resolution** | `@aspect_rules_py//uv` | Fast, lockfile-backed dependency resolution with `uv`                                |
-| **Execution**  | `@aspect_rules_py//py` | Drop-in replacements for `py_binary`, `py_library`, `py_test` with sandbox isolation |
+| **Toolchains** | `@rules_py//py` | Own python-build-standalone interpreter provisioning; `@rules_python` optional       |
+| **Resolution** | `@rules_py//uv` | Fast, lockfile-backed dependency resolution with `uv`                                |
+| **Execution**  | `@rules_py//py` | Drop-in replacements for `py_binary`, `py_library`, `py_test` with sandbox isolation |
 | **Generation** | `aspect-gazelle`       | Pre-compiled Gazelle extension—no CGO toolchain required                             |
 
 ## License

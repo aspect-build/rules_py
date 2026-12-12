@@ -1,4 +1,11 @@
-load("//py/private/py_venv:py_venv_exec.bzl", "py_venv_exec_test")
+load("//py/private/py_venv:defs.bzl", "py_venv_exec_test")
+
+package(default_testonly = True)
+
+exports_files(
+    ["foreign_source.py"],
+    visibility = ["//visibility:public"],
+)
 
 # A py_venv_exec_test consuming a `:shared_venv` defined in a sibling
 # package. Exercises cross-package visibility of the venv label and
@@ -8,5 +15,6 @@ load("//py/private/py_venv:py_venv_exec.bzl", "py_venv_exec_test")
 py_venv_exec_test(
     name = "test_cross_pkg",
     main = "entry_cross_pkg.py",
+    tags = ["skip-on-windows"],
     venv = "//py/tests/py-venv-multi-exec:shared_venv",
 )

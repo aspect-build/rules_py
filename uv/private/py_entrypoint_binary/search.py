@@ -4,6 +4,8 @@
 Search installed packages for entrypoints and expand the entrypoint template.
 """
 
+from __future__ import annotations
+
 import argparse
 import configparser
 from pathlib import Path
@@ -11,7 +13,8 @@ import sys
 
 
 class CaseSensitiveConfigParser(configparser.ConfigParser):
-    optionxform = staticmethod(str)
+    def optionxform(self, optionstr: str) -> str:
+        return optionstr
 
 # Quick and dirty re-implementation of the setuptools search.
 
@@ -21,6 +24,13 @@ PARSER.add_argument("--script")
 opts = PARSER.parse_args()
 
 entrypoint = None
+if "_aspect_rules_py_import_index" in sys.modules:
+    from importlib.metadata import entry_points
+
+    match = next(iter(entry_points(group="console_scripts", name=opts.script)), None)
+    if match is not None:
+        entrypoint = match.value
+
 for e in sys.path:
     if entrypoint:
         break

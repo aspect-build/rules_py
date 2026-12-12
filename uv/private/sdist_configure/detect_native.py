@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-"""Default sdist configure tool for aspect_rules_py.
+"""Default sdist configure tool for rules_py.
 
 Inspects a source distribution archive and reports:
 - Whether it contains native/compiled source files
@@ -13,7 +13,11 @@ Requires Python >= 3.11 (tomllib) to parse pyproject.toml; on older
 interpreters [build-system] metadata is skipped with a warning.
 """
 
+from __future__ import annotations
+
 import configparser
+import email.parser
+import importlib
 import os
 import importlib.abc
 import importlib.machinery
@@ -24,9 +28,11 @@ import tarfile
 import tempfile
 import types
 import zipfile
+from typing import NoReturn, TypedDict
+from collections.abc import Callable, Iterator, Sequence
 
 try:
-    import tomllib
+    tomllib: types.ModuleType | None = importlib.import_module("tomllib")
 except ModuleNotFoundError:
     tomllib = None
 from pathlib import PurePosixPath
@@ -59,12 +65,39 @@ EXTENSION_TO_BUILD_DEP = {
 _REQ_NAME_RE = re.compile(r"^([A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?)")
 
 
-def _normalize_name(name):
+class ConfigureContext(TypedDict, total=False):
+    src: str
+    version: str
+    deps: list[str]
+    available_deps: dict[str, str]
+
+
+class _OptionalDetectionResult(TypedDict, total=False):
+    backend_path: list[str]
+
+
+class DetectionResult(_OptionalDetectionResult):
+    is_native: bool
+    native_files: list[str]
+    build_requires: list[str]
+    inferred_build_requires: list[str]
+    extra_deps: list[str]
+    build_backend: str | None
+    has_pyproject: bool
+    has_setup_py: bool
+    has_setup_cfg: bool
+    setup_py_setup_requires: list[str]
+    setup_py_install_requires: list[str]
+    console_scripts: list[str]
+    reproducible: bool
+
+
+def _normalize_name(name: str) -> str:
     """Normalize a Python package name (PEP 503)."""
     return re.sub(r"[-_.]+", "_", name).lower()
 
 
-def _extract_name(requirement_str):
+def _extract_name(requirement_str: str) -> str | None:
     """Extract the normalized package name from a PEP 508 requirement string."""
     m = _REQ_NAME_RE.match(requirement_str.strip())
     if m:
@@ -74,7 +107,7 @@ def _extract_name(requirement_str):
 
 # --- Archive helpers ---
 
-def _read_tar_member(tf, member_name):
+def _read_tar_member(tf: tarfile.TarFile, member_name: str) -> str | None:
     try:
         f = tf.extractfile(tf.getmember(member_name))
         return f.read().decode("utf-8", errors="replace") if f else None
@@ -82,14 +115,16 @@ def _read_tar_member(tf, member_name):
         return None
 
 
-def _read_zip_member(zf, member_name):
+def _read_zip_member(zf: zipfile.ZipFile, member_name: str) -> str | None:
     try:
         return zf.read(member_name).decode("utf-8", errors="replace")
     except KeyError:
         return None
 
 
-def _open_archive(path):
+def _open_archive(
+    path: str,
+) -> tuple[list[str], Callable[[str], str | None], Callable[[], None]]:
     """Open an archive. Returns (members, reader_fn, closer)."""
     if zipfile.is_zipfile(path):
         zf = zipfile.ZipFile(path, "r")
@@ -103,7 +138,9 @@ def _open_archive(path):
 
 # --- Config file parsers ---
 
-def _parse_pyproject_build_system(content):
+def _parse_pyproject_build_system(
+    content: str,
+) -> tuple[list[str], str | None, list[str] | None]:
     """Extract [build-system] metadata from pyproject.toml content.
 
     Returns (requires, build_backend, backend_path) where:
@@ -122,16 +159,16 @@ def _parse_pyproject_build_system(content):
     data = tomllib.loads(content)
     build_system = data.get("build-system", {})
     requires = [
-        _extract_name(r)
-        for r in build_system.get("requires", [])
-        if _extract_name(r)
+        name
+        for requirement in build_system.get("requires", [])
+        if (name := _extract_name(requirement))
     ]
     build_backend = build_system.get("build-backend")
     backend_path = build_system.get("backend-path")
     return requires, build_backend, backend_path
 
 
-def _parse_setup_cfg_build_requires(content):
+def _parse_setup_cfg_build_requires(content: str) -> list[str]:
     """Extract [options] setup_requires from setup.cfg content."""
     parser = configparser.ConfigParser()
     parser.read_string(content)
@@ -139,9 +176,9 @@ def _parse_setup_cfg_build_requires(content):
     if not raw:
         return []
     return [
-        _extract_name(line.strip())
+        name
         for line in raw.strip().splitlines()
-        if _extract_name(line.strip())
+        if (name := _extract_name(line.strip()))
     ]
 
 
@@ -169,12 +206,12 @@ class _MockModule(types.ModuleType):
     analysis environment (which is most of them).
     """
 
-    def __init__(self, name):
+    def __init__(self, name: str) -> None:
         super().__init__(name)
         self.__path__ = []
         self.__file__ = f"<mock:{name}>"
 
-    def __getattr__(self, name):
+    def __getattr__(self, name: str) -> object:
         if name in ("__path__", "__file__", "__name__", "__loader__", "__spec__"):
             return super().__getattribute__(name)
         # Return a new mock module for sub-attribute access
@@ -182,29 +219,29 @@ class _MockModule(types.ModuleType):
         setattr(self, name, child)
         return child
 
-    def __call__(self, *args, **kwargs):
+    def __call__(self, *args: object, **kwargs: object) -> _MockModule:
         return _MockModule(f"{self.__name__}()")
 
-    def __iter__(self):
+    def __iter__(self) -> Iterator[object]:
         return iter([])
 
-    def __bool__(self):
+    def __bool__(self) -> bool:
         return False
 
-    def __str__(self):
+    def __str__(self) -> str:
         return ""
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return f"<mock:{self.__name__}>"
 
 
 class _MockImportLoader(importlib.abc.Loader):
     """Loader that creates mock modules."""
 
-    def create_module(self, spec):
+    def create_module(self, spec: importlib.machinery.ModuleSpec) -> _MockModule:
         return _MockModule(spec.name)
 
-    def exec_module(self, module):
+    def exec_module(self, module: types.ModuleType) -> None:
         pass  # MockModule handles everything via __getattr__
 
 
@@ -227,7 +264,12 @@ class _MockImportFinder(importlib.abc.MetaPathFinder):
         "configparser", "json",
     })
 
-    def find_spec(self, fullname, path, target=None):
+    def find_spec(
+        self,
+        fullname: str,
+        path: Sequence[str] | None,
+        target: types.ModuleType | None = None,
+    ) -> importlib.machinery.ModuleSpec | None:
         # Let stdlib and already-loaded modules through
         if fullname in self._PASSTHROUGH or fullname in sys.modules:
             return None
@@ -240,7 +282,7 @@ class _MockImportFinder(importlib.abc.MetaPathFinder):
         )
 
 
-def _parse_setup_py_requires(content):
+def _parse_setup_py_requires(content: str) -> tuple[list[str], list[str]]:
     """Extract setup_requires and install_requires from setup.py via exec.
 
     Executes the setup.py with a fake setup() that captures its keyword
@@ -253,23 +295,23 @@ def _parse_setup_py_requires(content):
         (setup_requires, install_requires) where each is a list of
         normalized package names. Returns empty lists on failure.
     """
-    captured = {}
+    captured: dict[str, object] = {}
 
-    def _fake_setup(*args, **kwargs):
+    def _fake_setup(*args: object, **kwargs: object) -> NoReturn:
         captured.update(kwargs)
         raise _SetupCapture()
 
     # Build fake setuptools/distutils modules with our capturing setup()
     fake_setuptools = _MockModule("setuptools")
-    fake_setuptools.setup = _fake_setup
-    fake_setuptools.find_packages = lambda *a, **kw: []
-    fake_setuptools.find_namespace_packages = lambda *a, **kw: []
-    fake_setuptools.Extension = lambda *a, **kw: None
+    setattr(fake_setuptools, "setup", _fake_setup)
+    setattr(fake_setuptools, "find_packages", lambda *a, **kw: [])
+    setattr(fake_setuptools, "find_namespace_packages", lambda *a, **kw: [])
+    setattr(fake_setuptools, "Extension", lambda *a, **kw: None)
 
     fake_distutils = _MockModule("distutils")
     fake_distutils_core = _MockModule("distutils.core")
-    fake_distutils_core.setup = _fake_setup
-    fake_distutils.core = fake_distutils_core
+    setattr(fake_distutils_core, "setup", _fake_setup)
+    setattr(fake_distutils, "core", fake_distutils_core)
 
     # Snapshot state we're about to mutate
     old_meta_path = sys.meta_path[:]
@@ -344,14 +386,14 @@ def _parse_setup_py_requires(content):
     if failed:
         return [], []
 
-    def _extract_names(key):
+    def _extract_names(key: str) -> list[str]:
         value = captured.get(key)
         if not isinstance(value, (list, tuple)):
             return []
         return [
-            _extract_name(item)
+            name
             for item in value
-            if isinstance(item, str) and _extract_name(item)
+            if isinstance(item, str) and (name := _extract_name(item))
         ]
 
     setup_requires = _extract_names("setup_requires")
@@ -361,7 +403,7 @@ def _parse_setup_py_requires(content):
 
 # --- Detection ---
 
-def _find_config_file(members, filename):
+def _find_config_file(members: Sequence[str], filename: str) -> str | None:
     """Find a config file, accounting for the typical top-level sdist directory."""
     if filename in members:
         return filename
@@ -372,7 +414,42 @@ def _find_config_file(members, filename):
     return None
 
 
-def detect(archive_path, context):
+def _parse_console_scripts(content: str) -> list[str]:
+    """Return normalized console scripts from an egg-info entry_points.txt."""
+    scripts: dict[str, str] = {}
+    in_console_scripts = False
+    for raw_line in content.splitlines():
+        line = raw_line.split(";", 1)[0].split("#", 1)[0].strip()
+        if not line:
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            in_console_scripts = line[1:-1].strip() == "console_scripts"
+            continue
+        if not in_console_scripts:
+            continue
+
+        name, separator, target = line.partition("=")
+        name = name.strip()
+        module, colon, function = target.partition(":")
+        module = module.strip()
+        function, extra, extras = function.partition("[")
+        function = function.strip()
+        if (
+            not separator
+            or not colon
+            or name in ("", ".", "..")
+            or any(char in name for char in ("/", "\\", "=", " ", "\t", "\n", "\r"))
+            or not module
+            or not function
+            or (extra and (not extras.endswith("]") or "[" in extras or "]" in extras[:-1]))
+            or any(char in module or char in function for char in ("=", ":", "[", "]", " ", "\t", "\n", "\r"))
+        ):
+            continue
+        scripts[name] = f"{name}={module}:{function}"
+    return sorted(scripts.values())
+
+
+def detect(archive_path: str, context: ConfigureContext) -> DetectionResult:
     """Run detection on an sdist archive.
 
     Args:
@@ -418,14 +495,58 @@ def detect(archive_path, context):
             if content:
                 declared.extend(_parse_setup_cfg_build_requires(content))
 
+        # Match the root distribution name rather than path depth: setuptools
+        # src-layout projects place their own egg-info below src/ or another
+        # package directory, while differently named metadata may be vendored.
+        member_paths = [(name, PurePosixPath(name)) for name in members]
+        rooted = len({path.parts[0] for _, path in member_paths}) == 1
+        pkg_info_paths = [
+            name for name, path in member_paths
+            if len(path.parts) == (2 if rooted else 1)
+            and path.name == "PKG-INFO"
+        ]
+        package_name = None
+        if len(pkg_info_paths) == 1:
+            content = read_fn(pkg_info_paths[0])
+            if content:
+                package_name = email.parser.Parser().parsestr(content, headersonly=True).get("Name")
+                if package_name:
+                    package_name = _normalize_name(package_name)
+        egg_info = [
+            (name, path) for name, path in member_paths
+            if len(path.parts) >= 2
+            and path.parts[-2].endswith(".egg-info")
+            and path.name == "entry_points.txt"
+        ]
+        if package_name:
+            entry_points_paths = [
+                name for name, path in egg_info
+                if _normalize_name(path.parts[-2][:-len(".egg-info")]) == package_name
+            ]
+        else:
+            # Git archives may not carry root PKG-INFO. Preserve the direct
+            # egg-info fallback without admitting nested vendored metadata.
+            depth = 3 if rooted else 2
+            entry_points_paths = [
+                name for name, path in egg_info
+                if len(path.parts) == depth
+            ]
+        console_scripts = []
+        if len(entry_points_paths) == 1:
+            content = read_fn(entry_points_paths[0])
+            if content:
+                console_scripts = _parse_console_scripts(content)
+
         # Parse setup.py for setup_requires / install_requires
         setup_py_path = _find_config_file(members, "setup.py")
         has_setup_py = setup_py_path is not None
-        setup_py_setup_requires = []
-        setup_py_install_requires = []
+        executed_setup_py = False
+        setup_py_setup_requires: list[str] = []
+        setup_py_install_requires: list[str] = []
         if setup_py_path:
             setup_py_content = read_fn(setup_py_path)
             if setup_py_content:
+                executed_setup_py = True
                 setup_py_setup_requires, setup_py_install_requires = (
                     _parse_setup_py_requires(setup_py_content)
                 )
@@ -461,7 +582,15 @@ def detect(archive_path, context):
         and available_deps[name] not in provided_labels
     )
 
-    result = {
+    # Reproducible only when inspection relied solely on static metadata from
+    # the archive: executing setup.py can observe host state (or fail and fall
+    # back to empty lists), and skipping pyproject.toml on Python < 3.11
+    # depends on the host interpreter version.
+    reproducible = not executed_setup_py and not (
+        pyproject_path is not None and tomllib is None
+    )
+
+    result: DetectionResult = {
         "is_native": bool(native_files),
         "native_files": native_files,
         "build_requires": declared_dedup,
@@ -473,13 +602,15 @@ def detect(archive_path, context):
         "has_setup_cfg": setup_cfg_path is not None,
         "setup_py_setup_requires": setup_py_setup_requires,
         "setup_py_install_requires": setup_py_install_requires,
+        "console_scripts": console_scripts,
+        "reproducible": reproducible,
     }
     if backend_path is not None:
         result["backend_path"] = backend_path
     return result
 
 
-def main():
+def main() -> None:
     if len(sys.argv) not in (2, 3):
         print(
             "Usage: detect_native.py <archive-path> [<context-json-path>]",
@@ -488,7 +619,7 @@ def main():
         sys.exit(1)
 
     archive_path = sys.argv[1]
-    context = {}
+    context: ConfigureContext = {}
     if len(sys.argv) == 3:
         with open(sys.argv[2]) as f:
             context = json.load(f)

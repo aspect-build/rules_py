@@ -1,18 +1,56 @@
 """Module extension for provisioning Python interpreters from python-build-standalone."""
 
-load(":repository.bzl", "python_interpreter", "python_toolchains")
+load("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
+load(":repository.bzl", "python_interpreter", "python_interpreter_unavailable", "python_toolchains")
 load(":sanitize.bzl", "sanitize")
 load(":version_util.bzl", "is_decimal", "is_pre_release", "version_gt")
-load(":versions.bzl", "DEFAULT_RELEASE_BASE_URL", "DEFAULT_RELEASE_DATES", "PLATFORMS", "RUNTIME_MODES")
+load(":versions.bzl", "DEFAULT_RELEASE_BASE_URL", "DEFAULT_RELEASE_DATES", "PLATFORMS", "parse_build_config", "validate_build_config")
 
 # The GitHub API endpoint for resolving "latest" releases.
 _GITHUB_API_LATEST = "https://api.github.com/repos/{owner}/{repo}/releases/latest"
 
+# Default hub-level build configuration: the optimized, minimal redistributable.
+_DEFAULT_BUILD_CONFIG = "install_only"
+
 # Facts can outlive an extension implementation change, so index shape changes
 # must use a new key rather than accepting cached data from the old schema.
-_RELEASE_INDEX_SCHEMA = 1
+# v2: mode keys became "default"/"freethreaded" and the default mode's archive
+# suffix is build_config-dependent (folded into the facts key).
+_RELEASE_INDEX_SCHEMA = 2
 
-def _parse_sha256sums(content, release_date):
+def _resolve_modes(build_config):
+    """Build the ordered list of runtime modes to provision.
+
+    "default" uses the hub-level build_config's archive on every platform;
+    "freethreaded" parses each platform's own freethreaded_suffix, so
+    free-threading stays a build-time select() (see the freethreaded
+    config_setting in repository.bzl). Order is default-then-freethreaded to
+    keep generated output stable.
+
+    Each mode maps platform -> parse_build_config() dict (suffix, extension,
+    strip_prefix, abi_flags, ...) in config_for_platform.
+    """
+    default = validate_build_config(build_config)
+
+    return [
+        {
+            "name": "default",
+            "repo_suffix": "",  # the default mode owns the unsuffixed repo name
+            "freethreaded": False,
+            "config_for_platform": {platform: default for platform in PLATFORMS},
+        },
+        {
+            "name": "freethreaded",
+            "repo_suffix": "freethreaded",
+            "freethreaded": True,
+            "config_for_platform": {
+                platform: parse_build_config(info["freethreaded_suffix"])
+                for platform, info in PLATFORMS.items()
+            },
+        },
+    ]
+
+def _parse_sha256sums(content, release_date, modes):
     """Parse a SHA256SUMS file into a structured index.
 
     Returns a dict mapping (major_minor, platform, runtime_mode) -> {
@@ -21,20 +59,21 @@ def _parse_sha256sums(content, release_date):
         "full_version": str,
     }
 
-    When multiple patch versions exist for the same major.minor, only the
-    newest is kept.
+    where runtime_mode is a mode name from _resolve_modes ("default" or
+    "freethreaded"). When multiple patch versions exist for the same
+    major.minor, only the newest is kept.
     """
     index = {}
     configured_assets = {}
 
-    for platform, platform_info in PLATFORMS.items():
-        for mode_name, mode_info in RUNTIME_MODES.items():
+    for mode in modes:
+        for platform, config in mode["config_for_platform"].items():
             asset = "{}-{}.{}".format(
                 platform,
-                platform_info["asset_suffixes"][mode_name],
-                mode_info["extension"],
+                config["suffix"],
+                config["extension"],
             )
-            configured_assets[asset] = (platform, mode_name)
+            configured_assets[asset] = (platform, mode["name"])
 
     for line in content.split("\n"):
         line = line.strip()
@@ -50,7 +89,7 @@ def _parse_sha256sums(content, release_date):
         sha256 = parts[0].strip()
         filename = parts[1].strip()
 
-        if not filename.startswith("cpython-"):
+        if not filename.startswith("cpython-") or "/" in filename or "\\" in filename:
             continue
 
         # Parse: cpython-{version}+{date}-{platform}-{suffix}.{ext}
@@ -64,8 +103,12 @@ def _parse_sha256sums(content, release_date):
             continue
         major_minor = "{}.{}".format(version_parts[0], version_parts[1])
 
-        # Match the complete platform, suffix, and extension.
-        remainder = filename[plus_idx + 1 + len(release_date) + 1:]  # skip "{date}-"
+        # Match the release date and the complete platform, suffix, and extension.
+        after_plus = filename[plus_idx + 1:]
+        date_prefix = release_date + "-"
+        if not after_plus.startswith(date_prefix):
+            continue
+        remainder = after_plus[len(date_prefix):]
         matched_asset = configured_assets.get(remainder)
         if not matched_asset:
             continue
@@ -86,8 +129,10 @@ def _parse_sha256sums(content, release_date):
 
     return index
 
-def _release_index_facts_key(release_date, base_url):
-    return "release_index_v{}_{}_{}".format(_RELEASE_INDEX_SCHEMA, release_date, base_url)
+def _release_index_facts_key(release_date, base_url, build_config):
+    # build_config selects the default mode's archive, so it changes the parsed
+    # index contents and must scope the cache key.
+    return "release_index_v{}_{}_{}_{}".format(_RELEASE_INDEX_SCHEMA, release_date, base_url, build_config)
 
 def _owner_repo_from_base_url(base_url):
     """Extract GitHub owner/repo from a base URL like https://github.com/{owner}/{repo}/releases/download."""
@@ -125,12 +170,21 @@ def _resolve_latest(module_ctx, base_url):
         fail('Could not resolve "latest" release from {}'.format(api_url))
     return tag
 
-def _fetch_release_index(module_ctx, release_date, base_url, facts):
+def _fetch_release_index(module_ctx, release_date, base_url, build_config, modes, facts, sha256sums = None):
     """Fetch and parse SHA256SUMS for a release, using facts as cache.
+
+    When `sha256sums` is a label, the file is read from the workspace instead
+    of being downloaded, and facts are not consulted.
 
     Returns the parsed index dict for this release date.
     """
-    facts_key = _release_index_facts_key(release_date, base_url)
+    if sha256sums:
+        index = _parse_sha256sums(module_ctx.read(sha256sums), release_date, modes)
+        if not index:
+            fail("No CPython assets found in {} for release date \"{}\".".format(sha256sums, release_date))
+        return index
+
+    facts_key = _release_index_facts_key(release_date, base_url, build_config)
     cached = facts.get(facts_key)
     if cached:
         return cached
@@ -145,7 +199,7 @@ def _fetch_release_index(module_ctx, release_date, base_url, facts):
     )
     content = module_ctx.read(sha256sums_path)
 
-    index = _parse_sha256sums(content, release_date)
+    index = _parse_sha256sums(content, release_date, modes)
     if not index:
         fail(
             "No CPython assets found in SHA256SUMS for release date \"{}\". ".format(release_date) +
@@ -155,11 +209,9 @@ def _fetch_release_index(module_ctx, release_date, base_url, facts):
     return index
 
 def _python_interpreters_impl(module_ctx):
-    has_facts = hasattr(module_ctx, "facts")
-
     # Facts is a special Bazel type that supports .get() but is not iterable.
     # We read from it with .get(key) and build a new dict for output.
-    facts = module_ctx.facts if has_facts else {}
+    facts = module_ctx.facts
 
     # Track whether the extension is reproducible. Using "latest" as a release
     # date makes it non-reproducible since the resolution depends on when it runs.
@@ -170,6 +222,8 @@ def _python_interpreters_impl(module_ctx):
     # to carry a configure() for development without breaking downstream users.
     release_dates = []
     release_base_urls = {}  # date -> base_url
+    release_sha256sums = {}  # date -> label of a local SHA256SUMS
+    build_config = _DEFAULT_BUILD_CONFIG
     has_configure = False
 
     for mod in module_ctx.modules:
@@ -182,6 +236,7 @@ def _python_interpreters_impl(module_ctx):
                     "Pass all release dates as a single list.",
                 )
             has_configure = True
+            build_config = tag.build_config
             base_url = tag.base_url if tag.base_url else DEFAULT_RELEASE_BASE_URL
             for date in tag.releases:
                 if date == "latest":
@@ -194,6 +249,10 @@ def _python_interpreters_impl(module_ctx):
                 if date not in release_dates:
                     release_dates.append(date)
                     release_base_urls[date] = base_url
+            release_sha256sums = dict(tag.sha256sums)
+            for date in release_sha256sums:
+                if date not in release_dates:
+                    fail("interpreters.configure(sha256sums) has a key '{}' that is not in releases.".format(date))
 
     if not has_configure:
         release_dates = list(DEFAULT_RELEASE_DATES)
@@ -203,12 +262,16 @@ def _python_interpreters_impl(module_ctx):
     # Sort newest-first for "prefer newest release" semantics
     release_dates = sorted(release_dates, reverse = True)
 
+    # Resolve the runtime modes to provision. Validates build_config eagerly so
+    # a typo fails before any downloads happen.
+    modes = _resolve_modes(build_config)
+
     # Collect all requested Python versions. Any module can request a version,
     # but only the root module's pre_release flag and toolchain settings are
     # honored.
     requested_versions = []
     version_sources = {}  # major_minor -> list of module names (for error messages)
-    allow_pre_release = {}  # major_minor -> bool
+    allow_pre_release = set()  # major_minor
     root_settings = {}  # major_minor -> root-owned toolchain settings
 
     for mod in module_ctx.modules:
@@ -256,21 +319,29 @@ def _python_interpreters_impl(module_ctx):
             # requesting 3.15 needs the root to allow pre-releases for that
             # version.
             if mod.is_root and tag.pre_release:
-                allow_pre_release[major_minor] = True
+                allow_pre_release.add(major_minor)
 
     if not requested_versions:
-        return _return_metadata(module_ctx, has_facts, facts, is_reproducible)
+        return module_ctx.extension_metadata(
+            facts = facts,
+            reproducible = is_reproducible,
+        )
 
     new_facts = {}
     release_indices = {}
 
     for date in release_dates:
         base_url = release_base_urls.get(date, DEFAULT_RELEASE_BASE_URL)
-        index = _fetch_release_index(module_ctx, date, base_url, facts)
+        index = _fetch_release_index(module_ctx, date, base_url, build_config, modes, facts, release_sha256sums.get(date))
         release_indices[date] = index
 
+        # A local SHA256SUMS is the source of truth and is never cached: its
+        # facts key would claim that this index came from base_url.
+        if date in release_sha256sums:
+            continue
+
         # Cache in facts for next run — but never cache under "latest"
-        facts_key = _release_index_facts_key(date, base_url)
+        facts_key = _release_index_facts_key(date, base_url, build_config)
         new_facts[facts_key] = index
 
     # Create per-platform, per-runtime-mode interpreter repos and collect
@@ -278,50 +349,65 @@ def _python_interpreters_impl(module_ctx):
     # which entries are eligible.
     toolchain_entries = []
 
-    # Keep generated output stable: regular modes, then freethreaded modes.
-    ordered_modes = (
-        [(name, mode) for name, mode in RUNTIME_MODES.items() if not mode["freethreaded"]] +
-        [(name, mode) for name, mode in RUNTIME_MODES.items() if mode["freethreaded"]]
-    )
-
     # Target-pattern registration orders toolchains lexicographically by name,
     # so BUILD declaration order cannot select a default toolchain:
     # https://bazel.build/extending/toolchains#registering-building-toolchains
     for major_minor in sorted(requested_versions):
         version_found = False
+        default_mode_found = False
+        pre_release_versions = set()  # full_version, rejected by the pre_release gate
         settings = root_settings.get(major_minor, {
             "config_settings": [],
             "exec_compatible_with": [],
             "target_compatible_with": [],
         })
-        for mode_name, mode_info in ordered_modes:
+        for mode in modes:
             for platform_triple, platform_info in PLATFORMS.items():
+                config = mode["config_for_platform"][platform_triple]
                 repo_name = "python_{}_{}".format(
                     sanitize(major_minor),
                     sanitize(platform_triple),
                 )
-                if mode_name != "install_only":
-                    repo_name += "_" + sanitize(mode_name)
+                if mode["repo_suffix"]:
+                    repo_name += "_" + sanitize(mode["repo_suffix"])
 
                 # Find the best release for this version/platform/mode
                 asset_info = _find_asset(
                     major_minor,
                     platform_triple,
-                    mode_name,
+                    mode["name"],
                     release_dates,
                     release_indices,
                 )
 
+                unavailable = None
                 if not asset_info:
-                    # Version/platform/mode combo doesn't exist — skip it
-                    # rather than registering a stub toolchain.
-                    continue
+                    unavailable = "No CPython {} '{}' archive for {} in the configured PBS releases ({}).".format(
+                        major_minor,
+                        config["suffix"],
+                        platform_triple,
+                        ", ".join(release_dates),
+                    )
+                elif is_pre_release(asset_info["full_version"]) and major_minor not in allow_pre_release:
+                    pre_release_versions.add(asset_info["full_version"])
+                    unavailable = "CPython {} for {} is a pre-release ({}) not enabled via interpreters.toolchain(pre_release = True).".format(
+                        major_minor,
+                        platform_triple,
+                        asset_info["full_version"],
+                    )
 
-                # Skip pre-release versions unless explicitly allowed
-                if is_pre_release(asset_info["full_version"]) and not allow_pre_release.get(major_minor, False):
+                if unavailable:
+                    # No toolchain, but the repo name must still exist so
+                    # use_repo() imports stay valid for every build_config.
+                    python_interpreter_unavailable(
+                        name = repo_name,
+                        message = unavailable,
+                    )
                     continue
 
                 version_found = True
+                if mode["name"] == "default":
+                    default_mode_found = True
 
                 base_url = release_base_urls.get(asset_info["release_date"], DEFAULT_RELEASE_BASE_URL)
                 url = "{}/{}/{}".format(
@@ -331,19 +417,29 @@ def _python_interpreters_impl(module_ctx):
                 )
                 python_interpreter(
                     name = repo_name,
-                    abi_flags = mode_info["abi_flags"],
+                    abi_flags = config["abi_flags"],
+                    archive = "@{}_archive//file".format(repo_name),
                     python_version = asset_info["full_version"],
                     platform = platform_triple,
                     url = url,
                     sha256 = asset_info["sha256"],
-                    strip_prefix = mode_info["strip_prefix"],
+                    strip_prefix = config["strip_prefix"],
+                )
+
+                # The unextracted archive, which a py_pex_binary scie embeds. The
+                # repository cache already holds it once the interpreter is fetched.
+                http_file(
+                    name = repo_name + "_archive",
+                    urls = [url],
+                    sha256 = asset_info["sha256"],
+                    downloaded_file_path = asset_info["filename"],
                 )
 
                 toolchain_entries.append(json.encode({
                     "name": repo_name,
                     "repo": repo_name,
                     "python_version": major_minor,
-                    "freethreaded": mode_info["freethreaded"],
+                    "freethreaded": mode["freethreaded"],
                     "compatible_with": platform_info["compatible_with"],
                     "platform_target_settings": platform_info.get("target_settings", {}),
                     "config_settings": settings["config_settings"],
@@ -352,13 +448,36 @@ def _python_interpreters_impl(module_ctx):
                     "register_exec_tools": platform_info["register_exec_tools"],
                 }))
 
-        if not version_found:
+        # A version backed only by free-threaded toolchains is unusable in the
+        # default runtime mode, so a build_config with no matching platform is
+        # an eager failure, not a hub of stubs.
+        if not version_found or not default_mode_found:
             sources = version_sources.get(major_minor, ["unknown"])
+            if version_found:
+                what = "No CPython {} '{}' archives found for any platform in the configured PBS releases. ".format(major_minor, build_config)
+            else:
+                what = "No CPython {} builds found in any configured PBS release. ".format(major_minor)
+            if pre_release_versions:
+                hint = (
+                    "CPython {} exists only as a pre-release ({}); enable it with ".format(major_minor, ", ".join(sorted(pre_release_versions))) +
+                    "interpreters.toolchain(pre_release = True). "
+                )
+            elif build_config != _DEFAULT_BUILD_CONFIG:
+                hint = (
+                    "PBS publishes build_config '{}' only for some ".format(build_config) +
+                    "version/platform combinations; check the release SHA256SUMS " +
+                    "manifests or use 'install_only'. "
+                )
+            else:
+                hint = (
+                    "The root module's interpreters.configure(releases = [...]) must include " +
+                    "a release that contains this version. "
+                )
             fail(
-                "No CPython {} builds found in any configured PBS release. ".format(major_minor) +
+                what +
                 "Requested by module(s): {}. ".format(", ".join(sources)) +
-                "The root module's interpreters.configure(releases = [...]) must include " +
-                "a release that contains this version. Configured releases: " +
+                hint +
+                "Configured releases: " +
                 ", ".join(release_dates),
             )
 
@@ -368,7 +487,12 @@ def _python_interpreters_impl(module_ctx):
         toolchains = toolchain_entries,
     )
 
-    return _return_metadata(module_ctx, has_facts, new_facts, is_reproducible)
+    # Non-reproducible means "latest" was used: signal this to Bazel so it
+    # warns the user and doesn't cache the extension evaluation.
+    return module_ctx.extension_metadata(
+        facts = new_facts,
+        reproducible = is_reproducible,
+    )
 
 def _find_asset(major_minor, platform, runtime_mode, release_dates, release_indices):
     """Find the best asset across releases, preferring newer releases."""
@@ -385,22 +509,30 @@ def _find_asset(major_minor, platform, runtime_mode, release_dates, release_indi
             }
     return None
 
-def _return_metadata(module_ctx, has_facts, facts, is_reproducible):
-    """Return extension_metadata with facts and reproducibility info.
-
-    Non-reproducible means "latest" was used: signal this to Bazel so it
-    warns the user and doesn't cache the extension evaluation.
-    """
-    if not has_facts or not hasattr(module_ctx, "extension_metadata"):
-        return None
-
-    return module_ctx.extension_metadata(
-        facts = facts,
-        reproducible = is_reproducible,
-    )
-
 _configure_tag = tag_class(
     attrs = {
+        "build_config": attr.string(
+            default = _DEFAULT_BUILD_CONFIG,
+            doc = """\
+python-build-standalone build configuration for the non-free-threaded
+interpreter, hub-wide. This is the archive suffix PBS publishes, and selects
+size/optimization/debug tradeoffs for every provisioned version and platform.
+
+Supported values:
+  - "install_only" (default): optimized, minimal redistributable (tar.gz).
+  - "install_only_stripped": same as install_only with debug symbols removed
+    (smallest download).
+  - "<opt>[+<opt>...]-full": a full archive, where each component is one of
+    debug, noopt, pgo, lto, in that order. Examples: "pgo+lto-full",
+    "lto-full", "noopt-full", "debug-full".
+
+Per-platform availability of the "-full" flavors, the "+static" and
+"freethreaded" exclusions, and the Py_DEBUG caveat are documented in
+docs/interpreter.md under "Build configuration".
+
+Only honored from the root module.
+""",
+        ),
         "base_url": attr.string(
             default = "",
             doc = """\
@@ -409,6 +541,22 @@ Override this to fetch from a mirror or fork, e.g.
 "https://github.com/my-org/python-build-standalone/releases/download".
 The URL should point to the directory containing release date directories,
 such that {base_url}/{date}/SHA256SUMS is a valid path.
+
+Only honored from the root module.
+""",
+        ),
+        "sha256sums": attr.string_keyed_label_dict(
+            default = {},
+            allow_files = True,
+            doc = """\
+Map of release date to a SHA256SUMS file in the workspace, e.g.
+{"20260303": "//third_party/pbs:SHA256SUMS.20260303"}. For these releases the
+extension reads the file instead of downloading
+{base_url}/{date}/SHA256SUMS, so the interpreter index needs no network
+access. The file has the format of the upstream SHA256SUMS. Each key must be a
+resolved release date listed in `releases`; when `releases` contains `"latest"`,
+the key must be the resolved date (using `"latest"` as a key fails with
+`not in releases`).
 
 Only honored from the root module.
 """,
@@ -496,4 +644,11 @@ python_interpreters = module_extension(
         "configure": _configure_tag,
         "toolchain": _toolchain_tag,
     },
+)
+
+# Exposed for unit tests only.
+extension_testlib = struct(
+    fetch_release_index = _fetch_release_index,
+    parse_sha256sums = _parse_sha256sums,
+    resolve_modes = _resolve_modes,
 )

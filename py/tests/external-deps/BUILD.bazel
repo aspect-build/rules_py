@@ -2,6 +2,8 @@ load("@bazel_lib//lib:write_source_files.bzl", "write_source_files")
 load("//py:defs.bzl", "py_binary", "py_library", "py_test")
 load("//py/tests/external-deps/custom-macro:macro.bzl", "click_cli_binary")
 
+package(default_testonly = True)
+
 py_library(
     name = "lib",
     srcs = ["lib.py"],
@@ -43,11 +45,13 @@ write_source_files(
         "expected_click": "click_out",
         "expected_click_cli_binary": "click_cli_binary_out",
     },
+    tags = ["skip-on-windows"],
 )
 
 py_test(
     name = "test_can_import_runfiles_helper",
     srcs = ["test_can_import_runfiles_helper.py"],
+    tags = ["skip-on-windows"],
     deps = [
         "@pypi//bazel_runfiles",
     ],

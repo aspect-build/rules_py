@@ -7,9 +7,15 @@ attrs to the auto-generated sibling.
 """
 
 load("@bazel_lib//lib:expand_make_vars.bzl", "expand_locations", "expand_variables")
+load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@hermetic_launcher//launcher:lib.bzl", "launcher")
+load("//py/private:import_dirs_info.bzl", "ImportDirsInfo")
+load("//py/private:lazy_graph.bzl", "HAS_DORMANT_DEPS", "PyLazyClosureInfo")
 load("//py/private:py_info.bzl", "PyInfo")
+load("//py/private:py_info_interop.bzl", "RulesPythonPyInfo", "get_transitive_sources", "has_py_info")
 load("//py/private:py_semantics.bzl", _py_semantics = "semantics")
+load("//py/private:pyc.bzl", "PRECOMPILE_ATTRS", "PYC_OUTPUT_GROUP", "PycInfo", "data_pyc_of", "precompile_mode", "pyc_of")
+load("//py/private:transitions.bzl", "reset_python_flags_transition", "venv_python_transition")
 load(":types.bzl", "VirtualenvInfo", "venv_root")
 
 # Identifiers the launcher always sets to the analysing rule's contextual
@@ -17,6 +23,14 @@ load(":types.bzl", "VirtualenvInfo", "venv_root")
 # `env_inherit` entry can't let an outer shell shadow the contextual
 # label at run time.
 _CONTEXTUAL_ENV_KEYS = ("BAZEL_TARGET", "BAZEL_WORKSPACE", "BAZEL_TARGET_NAME")
+
+def _single_venv(value):
+    # A transitioned label attr may present as a single-element list.
+    if type(value) == "list":
+        if len(value) != 1:
+            fail("venv must resolve to exactly one target, got {}".format(len(value)))
+        return value[0]
+    return value
 
 def _py_venv_exec_impl(ctx):
     # The launcher itself doesn't need a python toolchain — it just
@@ -34,7 +48,7 @@ def _py_venv_exec_impl(ctx):
     if not main.basename.endswith(".py"):
         fail("main must end in '.py', got: " + main.basename)
 
-    venv = ctx.attr.venv
+    venv = _single_venv(ctx.attr.venv)
     vinfo = venv[VirtualenvInfo]
 
     # Merge env vars: start from the venv's `env` (if any), then
@@ -86,7 +100,12 @@ def _py_venv_exec_impl(ctx):
     #   [N]  main module path (runfiles-resolved)
     # The launcher runtime resolves transformed-arg positions through
     # the Bazel runfiles manifest, then `execve`s the venv python.
-    executable_launcher = ctx.actions.declare_file(ctx.attr.name)
+    # Windows finds and starts programs by their extension, so the
+    # Windows stub needs `.exe`.
+    executable_name = ctx.attr.name
+    if ctx.target_platform_has_constraint(ctx.attr._windows_constraint[platform_common.ConstraintValueInfo]):
+        executable_name += ".exe"
+    executable_launcher = ctx.actions.declare_file(executable_name)
     embedded_args, transformed_args = launcher.args_from_entrypoint(vinfo.bin_python)
     for flag in flags:
         embedded_args, transformed_args = launcher.append_embedded_arg(
@@ -107,12 +126,35 @@ def _py_venv_exec_impl(ctx):
     )
 
     # Merge runfiles, supporting `py_venv_exec(main)` not being in the `py_venv` runfiles.
+    data_sources = [
+        get_transitive_sources(target)
+        for target in ctx.attr.data
+        if has_py_info(target)
+    ]
+
+    # First-party import sources attach explicitly; everything else the venv
+    # needs at runtime (venv files, wheels, data) comes from its
+    # runtime_runfiles, so a terminal can substitute the source set without
+    # re-deriving the rest.
     runfiles = ctx.runfiles(
         files = ctx.files.data + [main],
-    ).merge_all(
-        [target[DefaultInfo].default_runfiles for target in ctx.attr.data] +
-        [venv[DefaultInfo].default_runfiles],
+        transitive_files = depset(transitive = [vinfo.transitive_sources] + data_sources),
+    ).merge(vinfo.runtime_runfiles).merge_all(
+        [target[DefaultInfo].default_runfiles for target in ctx.attr.data],
     )
+    if ctx.attr.include_console_scripts:
+        runfiles = runfiles.merge(ctx.runfiles(transitive_files = vinfo.console_scripts))
+
+    # The exported bytecode covers what PyInfo.transitive_sources does: the
+    # venv's own sources and deps. Python `data` targets' bytecode goes in
+    # this binary's runfiles only, beside the sources they carry there.
+    pyc = pyc_of([venv])
+    tag = venv[PycInfo].tag
+    data_pyc = data_pyc_of(ctx.attr.data, tag)
+    precompile = precompile_mode(ctx)
+    runfiles_without_pyc = depset([executable_launcher], transitive = [runfiles.files])
+    if precompile == "pycache":
+        runfiles = runfiles.merge(ctx.runfiles(transitive_files = depset(transitive = [pyc, data_pyc])))
 
     instrumented_files_info = coverage_common.instrumented_files_info(
         ctx,
@@ -121,7 +163,7 @@ def _py_venv_exec_impl(ctx):
         extensions = ["py"],
     )
 
-    return [
+    providers = [
         DefaultInfo(
             files = depset([executable_launcher, main]),
             executable = executable_launcher,
@@ -134,19 +176,43 @@ def _py_venv_exec_impl(ctx):
             # launcher will run with. `srcs` / `deps` live on the
             # sibling venv, not on this rule.
             imports = vinfo.imports,
+            pyi_imports = vinfo.pyi_imports,
+            transitive_pyi_files = vinfo.transitive_pyi_files,
             transitive_sources = vinfo.transitive_sources,
-            has_py2_only_sources = False,
-            has_py3_only_sources = True,
-            uses_shared_libraries = False,
+            virtual_dependencies = depset(),
+            virtual_resolutions = depset(),
         ),
+        venv[ImportDirsInfo],
         instrumented_files_info,
         RunEnvironmentInfo(
             environment = passed_env,
             inherited_environment = inherited_env,
         ),
+        OutputGroupInfo(**{PYC_OUTPUT_GROUP: pyc}),
+        PycInfo(
+            transitive = pyc,
+            own = depset(),
+            precompile = precompile,
+            runfiles_without_pyc = runfiles_without_pyc,
+            tag = tag,
+            runfiles_bytecode = depset(transitive = [pyc, data_pyc]) if precompile == "pycache" else depset(),
+        ),
     ]
 
-_attrs = dict({
+    # A binary used as a dep hands its closure on to the consumer's check.
+    if HAS_DORMANT_DEPS:
+        providers.append(venv[PyLazyClosureInfo])
+
+    if ctx.attr._emit_rules_python_providers[BuildSettingInfo].value:
+        providers.append(RulesPythonPyInfo(
+            imports = depset(transitive = [vinfo.imports, vinfo.pyi_imports]),
+            transitive_pyi_files = vinfo.transitive_pyi_files,
+            transitive_sources = vinfo.transitive_sources,
+        ))
+
+    return providers
+
+_attrs = PRECOMPILE_ATTRS | dict({
     "env": attr.string_dict(
         doc = "Environment variables to set when running the binary.",
         default = {},
@@ -155,26 +221,25 @@ _attrs = dict({
         doc = "Names of environment variables to pass through from the invoking environment.",
         default = [],
     ),
+    "include_console_scripts": attr.bool(
+        default = False,
+        doc = """Add the venv's wheel-declared `bin/<name>` console-script wrappers, and its
+`bin/activate`, to this binary's runfiles so subprocesses can invoke them by name via `PATH`.
+Off by default: each wrapper is one action and one runfile per binary and most binaries never
+spawn one.""",
+    ),
     "main": attr.label(
         allow_single_file = True,
         doc = """
 Script to execute with the Python interpreter.
 
-Must be a label pointing to a `.py` source file.
-If such a label is provided, it will be honored.
-
-If no label is provided AND there is only one `srcs` file, that `srcs` file will be used.
-
-If there are more than one `srcs`, a file matching `{name}.py` is searched for.
-This is for historical compatibility with the Bazel native `py_binary` and `rules_python`.
-Relying on this behavior is STRONGLY discouraged, may produce warnings and may
-be deprecated in the future.
-
+Required. Must be a label pointing to a `.py` source file.
 """,
     ),
     "venv": attr.label(
         providers = [[VirtualenvInfo]],
         mandatory = True,
+        cfg = venv_python_transition,
         doc = """Internal: set by the `py_binary_with_venv` macro for
 every public `py_binary` / `py_test` invocation (the macro splits the
 call into a py_venv target + a rule call routed at it). Not a
@@ -182,9 +247,25 @@ user-facing attribute — direct settings on the rule are blocked at
 the macro layer in `//py:defs.bzl`.
 
 The binary's launcher exec's the referenced venv's `bin/python`; its
-runfiles inherit the venv's default_runfiles so all wheels and first-
-party sources land at their usual rlocation paths.
+runfiles inherit the venv's runtime runfiles for wheels and runtime data,
+and add first-party sources from `VirtualenvInfo.transitive_sources` at
+their usual rlocation paths. The edge transition forwards this launcher's
+`python_version` / `freethreaded` choices to the venv's configuration, so
+several launchers can resolve one venv label under different interpreter
+versions or GIL modes; unset, the inherited configuration passes through
+untouched.
 """,
+    ),
+    "python_version": attr.string(
+        default = "",
+        doc = "Python version for this direct py_venv_exec consumer. Usually set on py_binary/py_test instead.",
+    ),
+    "freethreaded": attr.string(
+        default = "",
+        values = ["", "false", "true"],
+        doc = """Free-threaded interpreter mode for this direct py_venv_exec
+consumer, in the tri-state string form of py_venv's attribute ("" inherits).
+Usually set on py_binary/py_test instead.""",
     ),
     "interpreter_options": attr.string_list(
         doc = "Additional options to pass to the Python interpreter in addition to -B and -I passed by rules_py",
@@ -195,10 +276,9 @@ party sources land at their usual rlocation paths.
         doc = """When True (default), the launcher invokes Python with `-I`
 (isolated mode: ignore PYTHON* env vars, skip user site-packages, don't
 auto-add the script's dir to sys.path). Set to False to drop `-I` — the
-launcher then respects `PYTHONPATH` and loads user site-packages if the
-sibling venv has `include_user_site_packages = True` set. The deprecated
-`py_venv_binary` / `py_venv_test` aliases default this to False to
-match their historical permissive behaviour.""",
+launcher then respects `PYTHONPATH` and loads user site-packages. The
+deprecated `py_venv_binary` / `py_venv_test` aliases default this to
+False to match their historical permissive behaviour.""",
     ),
     # `data` is the only py_library attr the launcher reads (env-var
     # location expansion, runfiles merge, coverage walk). `srcs`,
@@ -212,8 +292,11 @@ The transitive closure of the `data` dependencies will be available in
 the `.runfiles` folder for this binary/test. The program may optionally
 use the Runfiles lookup library to locate the data files, see
 https://pypi.org/project/bazel-runfiles/.
+Data is analyzed in the inherited caller configuration. Put artifacts
+that must match the terminal's Python environment in `deps`.
 """,
         allow_files = True,
+        cfg = reset_python_flags_transition,
     ),
     # Forwarded to the sibling py_venv (which is where srcs actually
     # feed sys.path). Carried on the launcher only so Bazel's `args`
@@ -223,6 +306,19 @@ https://pypi.org/project/bazel-runfiles/.
     "srcs": attr.label_list(
         doc = "Python source files. Forwarded to the sibling py_venv.",
         allow_files = [".py"],
+    ),
+    "pyi_srcs": attr.label_list(
+        doc = "Type definition files, typically `.pyi` stubs. Forwarded to the sibling py_venv.",
+        allow_files = True,
+    ),
+    "_allowlist_function_transition": attr.label(
+        default = "@bazel_tools//tools/allowlists/function_transition_allowlist",
+    ),
+    "_emit_rules_python_providers": attr.label(
+        default = "//py/private:emit_rules_python_providers",
+    ),
+    "_windows_constraint": attr.label(
+        default = "@platforms//os:windows",
     ),
 })
 
@@ -237,6 +333,15 @@ _test_attrs = dict({
         executable = True,
         cfg = "exec",
     ),
+    # Magic attribute that makes Bazel run its C/C++ coverage collector after
+    # the test, so profiles written by instrumented native code the test loads
+    # (e.g. extension modules) end up in coverage.dat, as for cc_test.
+    # See TestActionBuilder.java; rules_python's py_test sets the same.
+    "_collect_cc_coverage": attr.label(
+        default = "@bazel_tools//tools/test:collect_cc_coverage",
+        executable = True,
+        cfg = "exec",
+    ),
 })
 
 py_venv_exec = rule(
@@ -245,6 +350,7 @@ py_venv_exec = rule(
     attrs = _attrs,
     executable = True,
     toolchains = [launcher.finalizer_toolchain_type, launcher.template_toolchain_type],
+    provides = [DefaultInfo, ImportDirsInfo, PyInfo, PycInfo] + ([PyLazyClosureInfo] if HAS_DORMANT_DEPS else []),
 )
 
 py_venv_exec_test = rule(
@@ -253,4 +359,5 @@ py_venv_exec_test = rule(
     attrs = _attrs | _test_attrs,
     test = True,
     toolchains = [launcher.finalizer_toolchain_type, launcher.template_toolchain_type],
+    provides = [DefaultInfo, ImportDirsInfo, PyInfo, PycInfo] + ([PyLazyClosureInfo] if HAS_DORMANT_DEPS else []),
 )

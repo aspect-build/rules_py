@@ -1,3 +1,4 @@
+load("@bazel_lib//:bzl_library.bzl", "bzl_library")
 load("@bazel_skylib//rules:common_settings.bzl", "string_flag")
 
 string_flag(
@@ -9,4 +10,21 @@ string_flag(
     # active (will be default in Bazel 10; bazelbuild/bazel#26909).
     scope = "universal",
     visibility = ["//visibility:public"],
+)
+
+# Internal transition scratch state. Python terminals capture the dep group
+# they inherited before applying their own dep_group attr, then data edges use
+# it to return runtime files to the caller's configuration.
+string_flag(
+    name = "baseline",
+    build_setting_default = "<unset>",
+    scope = "universal",
+    visibility = ["//py:__subpackages__"],
+)
+
+bzl_library(
+    name = "unknown",
+    srcs = ["unknown.bzl"],
+    visibility = ["//uv:__subpackages__"],
+    deps = ["@bazel_skylib//rules:common_settings"],
 )

@@ -1,19 +1,33 @@
 load("//py:defs.bzl", "py_test")
 
+# Shared test vectors are data, not a public Starlark library.
+# gazelle:exclude exclude_glob_test_vectors.bzl
+
 exports_files(
-    ["unpack.py"],
+    [
+        "exclude_glob.py",
+        "unpack.py",
+    ],
     visibility = ["//visibility:public"],
+)
+
+exports_files(
+    ["exclude_glob_test_vectors.bzl"],
+    visibility = ["//py/tools/site_merge:__pkg__"],
 )
 
 py_test(
     name = "unpack_test",
-    size = "small",
+    size = "medium",
     srcs = ["unpack_test.py"],
     args = ["$(rootpath :unpack.py)"],
-    data = [":unpack.py"],
+    data = [
+        ":exclude_glob.py",
+        ":exclude_glob_test_vectors.bzl",
+        ":unpack.py",
+    ],
     target_compatible_with = select({
         "@platforms//os:windows": ["@platforms//:incompatible"],
         "//conditions:default": [],
     }),
-    visibility = ["//visibility:public"],
 )

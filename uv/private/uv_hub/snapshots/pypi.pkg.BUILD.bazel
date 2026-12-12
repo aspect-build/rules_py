@@ -1,34 +1,22 @@
 load("//:defs.bzl", "compatible_with")
 
 
-# This target is for a "hard" dependency.
-# Dependencies on this target will cause build failures if it's unavailable.
-alias(
-    name = "lib",
-    actual = "pkg",
-    visibility = ["//visibility:public"],
-)
 alias(
     name = "whl",
     actual = select({
-          "//dep_group:aspect_rules_py": "@project__aspect_rules_py//:pkg_whl",
+          "//dep_group:rules_py": "@project__rules_py//:pkg_whl",
+          "//conditions:default": "@project__rules_py//:pkg_whl",
       }),
-    target_compatible_with = select(compatible_with(["aspect_rules_py"])),
-    visibility = ["//visibility:public"],
-)
-filegroup(
-    name = "dist_info",
-    srcs = [":pkg"],
+    target_compatible_with = select(compatible_with(["rules_py"])),
     visibility = ["//visibility:public"],
 )
 alias(
     name = "pkg",
     actual = select({
-          "//dep_group:aspect_rules_py": "@project__aspect_rules_py//:pkg",
-      },
-        no_match_error = "Available only in dep_groups: aspect_rules_py",
-    ),
-    target_compatible_with = select(compatible_with(["aspect_rules_py"])),
+          "//dep_group:rules_py": "@project__rules_py//:pkg",
+          "//conditions:default": "@project__rules_py//:pkg",
+      }),
+    target_compatible_with = select(compatible_with(["rules_py"])),
     visibility = ["//visibility:public"],
 )
 

@@ -1,0 +1,14 @@
+module(name = "all_lock_override_target")
+
+bazel_dep(name = "rules_py")
+local_path_override(
+    module_name = "rules_py",
+    path = "../../../..",
+)
+
+uv = use_extension("@rules_py//uv:extensions.bzl", "uv")
+uv.override_package(
+    name = "demo",
+    target = "@rules_py//e2e/cases/uv-all-lock-overrides:pyproject.toml",
+)
+use_repo(uv, "target_hub")

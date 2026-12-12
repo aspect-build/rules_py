@@ -15,44 +15,61 @@
 """py_test entrypoint generation.
 """
 
-load(":py_library.bzl", default_py_library = "py_library")
+load(":py_library_macro.bzl", default_py_library = "py_library")
 
 def _pytest_paths_impl(ctx):
-    """Compute the unique directories containing test sources and write them to a file."""
-    dirs = {}
-    for src in ctx.files.srcs:
-        p = src.short_path
+    """Write the test source files pytest should collect (runfiles-relative).
 
-        # Skip external-repo sources (../reponame/...) — only the test's
-        # own workspace sources should be discovery roots.
-        if p.startswith("../"):
-            continue
-        if "/" in p:
-            dirs[p.rsplit("/", 1)[0]] = True
-        else:
-            dirs[""] = True
+    Every src is a test module by contract, so pytest collects exactly these
+    paths: a target scopes to its own srcs instead of a directory (a
+    workspace-root source would otherwise yield an empty root and make pytest
+    recurse the whole runfiles tree, collecting unrelated files supplied as
+    data). Support code belongs in `deps`, and conftest.py in `data`."""
+    files = set()
+    for src in ctx.files.srcs:
+        # short_path is runfiles-relative, so external-repo sources
+        # (../reponame/...) resolve from the runfiles root at collection time
+        # too — keep them instead of dropping a target's only sources.
+        files.add(src.short_path)
     out = ctx.actions.declare_file(ctx.attr.name)
-    ctx.actions.write(out, "\n".join(sorted(dirs.keys())))
+    ctx.actions.write(out, "\n".join(sorted(files)))
     return [DefaultInfo(
         files = depset([out]),
         runfiles = ctx.runfiles(files = [out]),
     )]
 
 pytest_paths = rule(
-    doc = "Computes the set of directories containing test sources for pytest collection.",
+    doc = "Writes the test source files for pytest to collect (one path per line).",
     implementation = _pytest_paths_impl,
     attrs = {
         "srcs": attr.label_list(
             allow_files = True,
-            doc = "Source files whose parent directories become pytest search roots.",
+            doc = "Test source files passed to pytest as explicit collection targets.",
         ),
     },
 )
 
+def wrapped_main_filename(name):
+    """The generated pytest-main filename for `name`, dunder-wrapping only the
+    final path segment so pytest won't collect it (#723) while preserving any
+    directory prefix from a `/`-containing target name (#483)."""
+    if "/" in name:
+        prefix, base = name.rsplit("/", 1)
+        prefix += "/"
+    else:
+        prefix, base = "", name
+
+    # Skip re-wrapping a segment that is already dunder-wrapped (e.g. "__test__").
+    if base.startswith("__") and base.endswith("__"):
+        return prefix + base + ".py"
+    return prefix + "__test__" + base + "__.py"
+
 def _py_pytest_main_impl(ctx):
     substitutions = {
-        "user_args: List[str] = []": "user_args: List[str] = " + repr([f for f in ctx.attr.args]),
-        "_ = 0  # no-op": "os.chdir('{}')".format(ctx.attr.chdir) if ctx.attr.chdir else "_ = 0  # no-op",
+        "user_args: list[str] = []": "user_args: list[str] = " + repr([f for f in ctx.attr.args]),
+        # repr() renders a valid Python string literal, so paths containing
+        # quotes/backslashes (e.g. "pkg/it's-data") don't break the chdir call.
+        "_ = 0  # no-op": "os.chdir({})".format(repr(ctx.attr.chdir)) if ctx.attr.chdir else "_ = 0  # no-op",
     }
 
     ctx.actions.expand_template(
@@ -69,7 +86,7 @@ _py_pytest_main = rule(
             doc = "Additional arguments to pass to pytest.",
         ),
         "chdir": attr.string(
-            doc = "A path to a directory to chdir when the test starts.",
+            doc = "A path to a directory to chdir when the test starts, relative to the runfiles root.",
             mandatory = False,
         ),
         "out": attr.output(
@@ -87,6 +104,10 @@ _py_pytest_main = rule(
 def py_pytest_main(name, py_library = default_py_library, deps = [], data = [], testonly = True, **kwargs):
     """py_pytest_main wraps the template rendering target and the final py_library.
 
+    Low-level escape hatch: prefer [py_pytest_test](#py_pytest_test) for pytest
+    suites. Use this only for hand-written or wrapped entrypoints (e.g. exposing
+    an importable `main()` for custom setup/teardown around pytest).
+
     Args:
         name: The name of the runable target that updates the test entry file.
         py_library: Use this attribute to override the default py_library rule.
@@ -96,16 +117,11 @@ def py_pytest_main(name, py_library = default_py_library, deps = [], data = [], 
         **kwargs: The extra arguments passed to the template rendering target.
     """
 
-    # Use __test__<name>__.py so pytest won't discover the generated main
-    # as a test module (see #723). The double-underscore wrapping signals
-    # "internal/dunder" to pytest's default collection rules.
-    # Skip wrapping if the name is already dunder-wrapped (e.g. "__test__").
-    if name.startswith("__") and name.endswith("__"):
-        test_main = name + ".py"
-    else:
-        test_main = "__test__" + name + "__.py"
+    # Dunder-wrap the generated main so pytest won't collect it as a test
+    # module (#723), preserving any directory prefix for slash names (#483).
+    test_main = wrapped_main_filename(name)
     tags = kwargs.pop("tags", [])
-    visibility = kwargs.pop("visibility", [])
+    visibility = kwargs.pop("visibility", None)
 
     _py_pytest_main(
         name = "%s_template" % name,
@@ -121,6 +137,11 @@ def py_pytest_main(name, py_library = default_py_library, deps = [], data = [], 
         srcs = [test_main],
         tags = tags,
         visibility = visibility,
-        deps = deps + [Label("//py/private/pytest_shard")],
+        deps = deps + [
+            Label("//py/private/launcher_env"),
+            Label("//py/private/pytest_shard"),
+        ],
         data = data,
+        # This code was generated from our own template and does not need to be type checked.
+        type_check = False,
     )

@@ -42,18 +42,51 @@ Duplicate dependency edges do not create another precedence position. Fields:
     into a merge tree without changing the library's physical origin.
   * `site_packages_rfpath`: str — runfiles-root-relative path to the wheel's site-packages.
   * `console_scripts`: tuple[str] — entry points encoded as `"name=module:func"`.
+  * `data_files`: tuple[str] — PEP 427 `.data/data/` prefix-relative install
+    paths (e.g. `share/jupyter/...`), projected into the venv prefix. Must
+    enumerate the wheel's prefix tree completely: venv assembly binds a whole
+    directory when one wheel owns everything resolved beneath it, so an
+    undeclared sibling file in that directory is still exposed under
+    `sys.prefix`. Validated by `make_wheel_record`. May be absent on structs
+    from older producers; consumers use `getattr` with `()`.
   * `install_tree`: File — complete installed wheel tree.
   * `tl_claims`, `metadata_top_levels`, `cs_claims`: derived fields
     precomputed by `make_wheel_record` so venv assembly's collision
     resolution does per-wheel parsing once instead of per consuming binary.
     Each `tl_claims` entry carries the top-level's namespace, directory,
-    native-root, and namespace-entry facts.
+    native-root, namespace-entry, and namespace-directory facts.
 
 Records must be built with `make_wheel_record` so the derived fields are
 present and consistent with the raw ones.
 """,
     },
 )
+
+def _validate_data_files(data_files, site_packages_rfpath, install_tree):
+    """Reject data paths venv assembly could not turn into a prefix output.
+
+    Runs once per wheel here rather than once per consuming venv: every path
+    becomes a `ctx.actions.declare_symlink` under the prefix, so an empty, `.`,
+    or `..` component would escape it or synthesise a phantom parent output. An
+    absolute path is caught by the same test — it splits to a leading empty
+    segment.
+
+    Not routed through `package_collisions`: a path like this is a malformed
+    record, not a contested name, and `"ignore"` must not let it through.
+    """
+    if not data_files:
+        return
+    if install_tree == None:
+        fail(("wheel {} declares data files but no `install_tree`; the prefix " +
+              "projection resolves each data path inside that tree, and " +
+              "`py_pex_binary` packages it from there.").format(site_packages_rfpath))
+    for path in data_files:
+        for seg in path.split("/"):
+            if seg and seg not in (".", ".."):
+                continue
+            fail(("wheel {} declares the data file `{}`, which escapes the virtual " +
+                  "environment prefix. PEP 427 `.data/data/` paths must be relative " +
+                  "and free of `.`/`..` components.").format(site_packages_rfpath, path))
 
 def make_wheel_record(
         *,
@@ -66,7 +99,8 @@ def make_wheel_record(
         namespace_dirs = (),
         regular_roots = (),
         native_roots = (),
-        console_scripts = ()):
+        console_scripts = (),
+        data_files = ()):
     """Build one PyWheelsInfo wheel record.
 
     Precomputes the collision-resolution claim structs that venv assembly
@@ -84,16 +118,23 @@ def make_wheel_record(
         regular_roots: minimal `__init__.py`-carrying directories under the top-levels.
         native_roots: collision-relevant roots containing native-library entries.
         console_scripts: entry points encoded as `"name=module:func"`.
+        data_files: PEP 427 `.data/data/` prefix-relative install paths. Must be
+            the wheel's complete prefix tree (see the PyWheelsInfo field docs).
 
     Returns:
         A struct for PyWheelsInfo.wheels.
     """
-    ns_set = {tl: True for tl in namespace_top_levels}
-    top_level_dir_set = {tl: True for tl in top_level_dirs}
-    native_root_set = {root: True for root in native_roots}
+    _validate_data_files(data_files, site_packages_rfpath, install_tree)
+
+    ns_set = set(namespace_top_levels)
+    top_level_dir_set = set(top_level_dirs)
+    native_root_set = set(native_roots)
     ns_entries_by_tl = {}
     for entry in namespace_entries:
         ns_entries_by_tl.setdefault(entry.split("/")[0], []).append(entry)
+    ns_dirs_by_tl = {}
+    for directory in namespace_dirs:
+        ns_dirs_by_tl.setdefault(directory.split("/")[0], []).append(directory)
 
     tl_claims = []
     metadata_top_levels = []
@@ -107,6 +148,7 @@ def make_wheel_record(
             is_dir = tl in top_level_dir_set,
             is_native = tl in native_root_set,
             ns_entries = tuple(ns_entries_by_tl.get(tl, [])),
+            ns_dirs = tuple(ns_dirs_by_tl.get(tl, [])),
         )))
 
     cs_claims = []
@@ -139,16 +181,9 @@ def make_wheel_record(
         native_roots = tuple(native_roots),
         site_packages_rfpath = site_packages_rfpath,
         console_scripts = tuple(console_scripts),
+        data_files = tuple(data_files),
         install_tree = install_tree,
         tl_claims = tuple(tl_claims),
         metadata_top_levels = tuple(metadata_top_levels),
         cs_claims = tuple(cs_claims),
     )
-
-PyVirtualInfo = provider(
-    doc = "FIXME",
-    fields = {
-        "dependencies": "Depset of required virtual dependencies, independent of their resolution status",
-        "resolutions": "FIXME",
-    },
-)

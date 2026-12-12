@@ -17,7 +17,7 @@ import sys
 import sysconfig
 
 
-def test_namespace_imports():
+def test_namespace_imports() -> None:
     """Both jaraco sub-packages must be importable."""
     import jaraco.functools
     import jaraco.classes
@@ -31,7 +31,7 @@ def test_namespace_imports():
     )
 
 
-def test_jaraco_is_namespace_package():
+def test_jaraco_is_namespace_package() -> None:
     """The jaraco package must be a namespace package, not a regular one."""
     import jaraco
 
@@ -44,7 +44,7 @@ def test_jaraco_is_namespace_package():
     )
 
 
-def test_concrete_namespace_entries_in_site_packages():
+def test_concrete_namespace_entries_in_site_packages() -> None:
     """The merged namespace must exist concretely in site-packages.
 
     Mimics how mypy/pyright discover packages: plain directory traversal
@@ -81,5 +81,9 @@ def test_concrete_namespace_entries_in_site_packages():
 if __name__ == "__main__":
     test_namespace_imports()
     test_jaraco_is_namespace_package()
-    test_concrete_namespace_entries_in_site_packages()
+    # An indexed private venv (--@rules_py//py:experimental_indexed_imports)
+    # resolves these packages through its import index, not site-packages
+    # entries; static tools read the physical public venv instead.
+    if "_aspect_rules_py_import_index" not in sys.modules:
+        test_concrete_namespace_entries_in_site_packages()
     print("PASS: namespace package resolution works correctly")

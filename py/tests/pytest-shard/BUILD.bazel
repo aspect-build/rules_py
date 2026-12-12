@@ -1,11 +1,29 @@
-load("//py:defs.bzl", "py_test")
+load("//py:defs.bzl", "py_pytest_test")
 
-py_test(
+package(default_testonly = True)
+
+py_pytest_test(
     name = "pytest_shard_test",
     srcs = ["pytest_shard_test.py"],
-    pytest_main = True,
+    tags = ["skip-on-windows"],
     deps = [
         "//py/private/pytest_shard",
         "@pypi//pytest",
     ],
+)
+
+# Regression: sharding must split the tests left after pytest's own -k / -m /
+# --deselect filtering. The case names are chosen so that the hash ranking of
+# all six puts every keep case in shard 0: splitting first would leave shard 1
+# with only deselected tests (exit code 5).
+py_pytest_test(
+    name = "filter_then_shard_test",
+    srcs = ["filter_then_shard_test.py"],
+    pytest_args = [
+        "-k",
+        "keep",
+    ],
+    shard_count = 2,
+    tags = ["skip-on-windows"],
+    deps = ["@pypi//pytest"],
 )

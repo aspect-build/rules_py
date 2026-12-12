@@ -1,4 +1,4 @@
-load("@aspect_rules_py//py:defs.bzl", "py_library")
+load("@rules_py//py:defs.bzl", "py_library")
 
 py_library(
     name = "empty",
@@ -10,34 +10,18 @@ py_library(
 
 
 # scc: cowsay__6_1
-# members:
-# {
-#     "@whl_install__single_project_hub__cowsay__6_1//:install": {
-#         "": 1,
-#     },
-# }
-# deps:
-# {}
 
 
 py_library(
     name = "cowsay__6_1",
     deps = [
-        "@whl_install__single_project_hub__cowsay__6_1//:install",
+        "@whl_install__arch_alias_marker__cowsay__6_1//:install",
     ],
     visibility = ["//:__subpackages__"],
 )
 
 
 # scc: single_project_hub__0_0_0
-# members:
-# {}
-# deps:
-# {
-#     "cowsay": {
-#         "": 1,
-#     },
-# }
 
 
 py_library(
