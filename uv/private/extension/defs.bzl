@@ -233,6 +233,68 @@ def _parse_hubs(module_ctx):
 
     return hub_specs
 
+def _resolve_rust_toolchain_type(toolchain, toolchain_type, module_name):
+    """Resolve the rules_rust toolchain_type for one `uv.rust_toolchain()` tag."""
+    if toolchain_type != None:
+        return struct(label = toolchain_type, error = None)
+    if toolchain.repo_name and toolchain.package == "rust/toolchain":
+        return struct(label = Label("@@%s//rust:toolchain_type" % toolchain.repo_name), error = None)
+    return struct(
+        label = None,
+        error = (
+            "uv.rust_toolchain() in module '{}': cannot infer `toolchain_type` from '{}'; " +
+            "pass `toolchain_type` explicitly (e.g. `toolchain_type = \"@rules_rust//rust:toolchain_type\"`)."
+        ).format(module_name, toolchain),
+    )
+
+def parse_rust_toolchains(tags, project_locks, module_name):
+    """Index a module's `uv.rust_toolchain()` tags by scope.
+
+    Args:
+        tags: The module's `rust_toolchain` tags (anything with `lock`,
+            `toolchain`, and optional `toolchain_type` fields).
+        project_locks: Lock labels of the module's own `uv.project()` tags.
+        module_name: For error messages.
+
+    Returns:
+        struct(default, by_lock, error): `default` is the module-wide entry or
+        None; `by_lock` maps a lock label to its entry; `error` is the message
+        to fail with, or None. Each entry is `struct(toolchain, toolchain_type)`.
+        Two tags with the same scope, an unknown lock, or a target whose
+        toolchain_type cannot be inferred without an explicit `toolchain_type`
+        are errors.
+    """
+    default = None
+    by_lock = {}
+    for tag in tags:
+        resolved_type = _resolve_rust_toolchain_type(tag.toolchain, getattr(tag, "toolchain_type", None), module_name)
+        if resolved_type.error:
+            return struct(default = None, by_lock = {}, error = resolved_type.error)
+        entry = struct(toolchain = tag.toolchain, toolchain_type = resolved_type.label)
+        if tag.lock != None and tag.lock not in project_locks:
+            err = "uv.rust_toolchain() refers to lock '{}', but module '{}' has no uv.project() for that lock.".format(tag.lock, module_name)
+        elif tag.lock != None:
+            err = "uv.rust_toolchain() in module '{}': lock '{}' is declared twice.".format(module_name, tag.lock) if tag.lock in by_lock else None
+            by_lock[tag.lock] = entry
+        else:
+            err = "uv.rust_toolchain() in module '{}': more than one module-wide declaration; scope all but one with `lock`.".format(module_name) if default != None else None
+            default = entry
+        if err:
+            return struct(default = None, by_lock = {}, error = err)
+    return struct(default = default, by_lock = by_lock, error = None)
+
+def resolve_rust_toolchain(rust_toolchains, lock):
+    """The Rust toolchain entry for one project's sdists: its lock's declaration, else the module's, else None.
+
+    Args:
+        rust_toolchains: As returned by parse_rust_toolchains.
+        lock: The project's lock label.
+
+    Returns:
+        `struct(toolchain, toolchain_type)`, or None.
+    """
+    return rust_toolchains.by_lock.get(lock) or rust_toolchains.default
+
 def _parse_projects(module_ctx, hub_specs):
     """Resolve every `uv.project()` declaration into repository-rule inputs.
 
@@ -306,6 +368,7 @@ def _parse_projects(module_ctx, hub_specs):
                 override.toolchains or
                 override.env or
                 override.config_settings or
+                override.cargo_lock or
                 override.cc_deps or
                 override.monitor_memory or
                 override.resource_set != "default"
@@ -313,9 +376,13 @@ def _parse_projects(module_ctx, hub_specs):
             if has_target and has_modifications:
                 fail("uv.override_package() for '{}': `target` is mutually exclusive with modification attributes. Use `target` for full replacement OR build, patch, and data attributes for modifications, not both.".format(override.name))
             if not has_target and not has_modifications:
-                fail("uv.override_package() for '{}': must specify either `target` for full replacement or at least one modification attribute (testonly, console_scripts, pre_build_patches, post_install_patches, exclude_glob, extra_deps, extra_data, toolchains, env, config_settings, cc_deps, monitor_memory, resource_set).".format(override.name))
+                fail("uv.override_package() for '{}': must specify either `target` for full replacement or at least one modification attribute (testonly, console_scripts, pre_build_patches, post_install_patches, exclude_glob, extra_deps, extra_data, toolchains, env, config_settings, cargo_lock, cc_deps, monitor_memory, resource_set).".format(override.name))
 
         unscoped_matches = {i: 0 for i, override in enumerate(mod.tags.override_package) if override.lock == None}
+
+        rust_toolchains = parse_rust_toolchains(mod.tags.rust_toolchain, project_locks, mod.name)
+        if rust_toolchains.error:
+            fail(rust_toolchains.error)
 
         for project in mod.tags.project:
             project_data = toml.decode_file(module_ctx, project.pyproject)
@@ -586,6 +653,7 @@ def _parse_projects(module_ctx, hub_specs):
                         monitor_memory = pkg_override.monitor_memory,
                         pre_build_patches = pkg_override.pre_build_patches,
                         pre_build_patch_strip = pkg_override.pre_build_patch_strip,
+                        cargo_lock = pkg_override.cargo_lock,
                         supported = [],
                         toolchains = pkg_override.toolchains,
                         cc_deps = pkg_override.cc_deps,
@@ -639,6 +707,7 @@ def _parse_projects(module_ctx, hub_specs):
                     extra_env = {}
                     extra_cc_deps = []
                     config_settings = {}
+                    cargo_lock = None
                     monitor_memory = False
                     resource_set = "default"
                     if pkg_override:
@@ -646,9 +715,11 @@ def _parse_projects(module_ctx, hub_specs):
                         extra_env = pkg_override.env
                         extra_cc_deps = [str(d) for d in pkg_override.cc_deps]
                         config_settings = pkg_override.config_settings
+                        cargo_lock = pkg_override.cargo_lock
                         monitor_memory = pkg_override.monitor_memory
                         resource_set = pkg_override.resource_set
 
+                    project_rust_toolchain = resolve_rust_toolchain(rust_toolchains, project.lock)
                     sbuild_specs[sbuild_id] = struct(
                         src = sdist,
                         deps = ["@{0}//:{1}".format(*it) for it in build_deps],
@@ -662,8 +733,11 @@ def _parse_projects(module_ctx, hub_specs):
                         extra_env = extra_env,
                         extra_cc_deps = extra_cc_deps,
                         config_settings = config_settings,
+                        cargo_lock = cargo_lock,
                         monitor_memory = monitor_memory,
                         resource_set = resource_set,
+                        rust_toolchain = project_rust_toolchain.toolchain if project_rust_toolchain != None else None,
+                        rust_toolchain_type = project_rust_toolchain.toolchain_type if project_rust_toolchain != None else None,
                     )
 
                     has_sbuild = True
@@ -942,6 +1016,12 @@ def _uv_impl(module_ctx):
             sbuild_kwargs["extra_cc_deps"] = sbuild_cfg.extra_cc_deps
         if sbuild_cfg.config_settings:
             sbuild_kwargs["config_settings"] = sbuild_cfg.config_settings
+        if sbuild_cfg.cargo_lock:
+            sbuild_kwargs["cargo_lock"] = sbuild_cfg.cargo_lock
+        if sbuild_cfg.rust_toolchain:
+            sbuild_kwargs["rust_toolchain"] = sbuild_cfg.rust_toolchain
+        if sbuild_cfg.rust_toolchain_type:
+            sbuild_kwargs["rust_toolchain_type"] = sbuild_cfg.rust_toolchain_type
         if sbuild_cfg.monitor_memory:
             sbuild_kwargs["monitor_memory"] = True
         if sbuild_cfg.resource_set != "default":
@@ -1091,11 +1171,15 @@ _override_package_tag = tag_class(
         ),
         "toolchains": attr.label_list(
             default = [],
-            doc = "Extra toolchain targets forwarded to the generated pep517_native_whl(...) call's `toolchains` list. Each target's TemplateVariableInfo make-variables become available for $(VAR) expansion in `env`; the well-known ones (CARGO, RUSTC, RUST_HOST_SYSROOT, JAVA, JAVABASE, ANT_HOME, ANT_BIN_DIR) reach the build environment automatically.",
+            doc = "Extra toolchain targets forwarded to the generated pep517_native_whl(...) call's `toolchains` list. Each target's TemplateVariableInfo make-variables become available for $(VAR) expansion in `env`; the well-known ones (CARGO, RUSTC, RUST_SYSROOT, RUST_HOST_SYSROOT, JAVA, JAVABASE, ANT_HOME, ANT_BIN_DIR) reach the build environment automatically.",
         ),
         "env": attr.string_dict(
             default = {},
             doc = "Extra environment variables merged into the build action's `env` dict. Values may reference $(VAR) make-variables sourced from extra `toolchains` listed above. Prefix an execroot-relative path with `$(EXECROOT)/` so it remains valid after the backend changes into the unpacked source tree. Omit CC/CXX/AR/LD/STRIP to use the configured C++ action tools; while CC and CXX are omitted, the toolchain's compile and link flags are passed too.",
+        ),
+        "cargo_lock": attr.label(
+            allow_single_file = True,
+            doc = "Cargo.lock for a Rust sdist that ships none. Its crates.io entries are vendored while the repository is generated and the file is placed next to the sdist's Cargo.toml before the build, so cargo builds offline. Requires a `uv.rust_toolchain()` covering the project.",
         ),
         "config_settings": attr.string_list_dict(
             default = {},
@@ -1144,6 +1228,40 @@ project locks declared by the same module. Specifying `target` requires `lock`
 and is mutually exclusive with all other modification attributes.""",
 )
 
+_rust_toolchain_tag = tag_class(
+    attrs = {
+        "toolchain": attr.label(
+            mandatory = True,
+            doc = "A rules_rust `current_rust_toolchain`-style target: any target exposing rules_rust's " +
+                  "toolchain providers, from rules_rust, rules_rs, or a consumer alias (pass " +
+                  "`toolchain_type` when `toolchain` is not a `//rust/toolchain:*` target in an external " +
+                  "repository). Every sdist in scope whose build backend is maturin or setuptools-rust " +
+                  "resolves cargo, rustc, target std, and host std inside the wheel action's execution " +
+                  "group automatically; other sdists ignore it.",
+        ),
+        "toolchain_type": attr.label(
+            mandatory = False,
+            doc = "The rules_rust `//rust:toolchain_type` label resolved in the wheel action's execution " +
+                  "group. Defaults to `//rust:toolchain_type` in `toolchain`'s repository when `toolchain` " +
+                  "is a `//rust/toolchain:*` target in an external repository; required otherwise (such as " +
+                  "consumer-defined aliases).",
+        ),
+        "lock": attr.label(
+            mandatory = False,
+            doc = "Scope the declaration to the `uv.project()` pinned by this `uv.lock`. Without it the " +
+                  "declaration applies to every project of the module; a lock-scoped one wins for its project.",
+        ),
+    },
+    doc = """The Rust toolchain for the sdists a module's `uv.project()` declarations build from source.
+
+The toolchain is detected into place: the extension wires it only into builds
+whose backend is maturin or setuptools-rust, so one module-wide declaration is
+enough and reaches nothing else. Scope is the module (no `lock`) or one
+project (`lock`); two declarations with the same scope fail. Toolchains a
+single package needs beyond Rust (a JDK, Ant) go on
+`uv.override_package(toolchains = ...)`.""",
+)
+
 uv = module_extension(
     implementation = _uv_impl,
     tag_classes = {
@@ -1151,5 +1269,6 @@ uv = module_extension(
         "project": _project_tag,
         "annotate_packages": _annotations_tag,
         "override_package": _override_package_tag,
+        "rust_toolchain": _rust_toolchain_tag,
     },
 )

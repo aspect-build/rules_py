@@ -28,13 +28,15 @@ _CC_TOOLCHAIN_TYPE = Label("@bazel_tools//tools/cpp:toolchain_type")
 
 # TemplateVariableInfo make-variable -> build helper env key, for the
 # toolchains a native build commonly layers in: rules_rust's
-# current_rust_toolchain (CARGO/RUSTC), an exec-configured rust sysroot
-# layer (RUST_HOST_SYSROOT), a Java runtime (JAVA/JAVABASE) and an Ant layer
-# (ANT_HOME/ANT_BIN_DIR). The env keys are the helper's contract
-# (build_helper.py absolutizes exactly this set).
+# current_rust_toolchain (CARGO/RUSTC and its generated RUST_SYSROOT, where
+# rustc and rust-std meet whatever repositories they were fetched into), an
+# exec-configured rust sysroot layer (RUST_HOST_SYSROOT), a Java runtime
+# (JAVA/JAVABASE) and an Ant layer (ANT_HOME/ANT_BIN_DIR). The env keys are
+# the helper's contract (build_helper.py absolutizes exactly this set).
 _DERIVED_ENV = {
     "CARGO": "CARGO",
     "RUSTC": "RUSTC",
+    "RUST_SYSROOT": "RULES_PY_RUST_SYSROOT",
     "RUST_HOST_SYSROOT": "RULES_PY_RUST_HOST_SYSROOT",
     "JAVA": "JAVA",
     "JAVABASE": "JAVA_HOME",
@@ -46,8 +48,10 @@ _INFER_CXX_COMPANION = "RULES_PY_INFER_CXX_COMPANION"
 
 # CcToolchainInfo.compiler values that cl.exe builds are driven by.
 _MSVC_COMPILERS = ["msvc-cl"]
+_RUST_TOOLCHAIN_VARS = ("CARGO", "RUSTC", "RUST_SYSROOT", "RUST_HOST_SYSROOT")
+_RUST_TOOLCHAIN_ENV_KEYS = ("CARGO", "RUSTC", "RUST_SYSROOT", "RUST_HOST_SYSROOT", "RULES_PY_RUST_SYSROOT", "RULES_PY_RUST_HOST_SYSROOT")
 
-def _collect_toolchain_inputs_and_vars(ctx):
+def _collect_toolchain_inputs_and_vars(ctx, exec_group_rust_toolchain = None, exec_group_rust_host_toolchain = None):
     """Gather files + Make-variable substitutions from `ctx.attr.toolchains`.
 
     Each target passed via the rule's `toolchains = [...]` attribute is
@@ -58,10 +62,39 @@ def _collect_toolchain_inputs_and_vars(ctx):
 
     Pattern mirrors rules_rust's cargo_build_script
     (see cargo/private/cargo_build_script.bzl).
+
+    Args:
+        ctx: the rule context.
+        exec_group_rust_toolchain: the rust ToolchainInfo resolved inside
+            TARGET_EXEC_GROUP, or None. When present, CARGO, RUSTC, and
+            RUST_SYSROOT (target std) come from it, and conflicting Rust
+            toolchain variables in `toolchains` or `env` fail explicitly.
+        exec_group_rust_host_toolchain: the target resolved with
+            `config.exec(exec_group = TARGET_EXEC_GROUP)`, providing the host
+            std (RUST_HOST_SYSROOT) and its files for the wheel execution
+            platform, or None.
+
+    Returns:
+        (extra_inputs, known_variables): depsets added to the action inputs
+        and the make-variable substitutions for `env`.
     """
     extra_inputs = []
     known_variables = {}
     for target in ctx.attr.toolchains:
+        if exec_group_rust_toolchain != None and platform_common.TemplateVariableInfo in target:
+            conflicts = [
+                var
+                for var in _RUST_TOOLCHAIN_VARS
+                if var in target[platform_common.TemplateVariableInfo].variables
+            ]
+            if conflicts:
+                fail(
+                    "{}: extra toolchain {} exports Rust toolchain variable(s) ({}) while `uv.rust_toolchain()` is active. ".format(
+                        ctx.label,
+                        target.label,
+                        ", ".join(conflicts),
+                    ) + "Remove the duplicate Rust toolchain from `uv.override_package(toolchains = ...)` to avoid mixing toolchains.",
+                )
         if DefaultInfo in target:
             extra_inputs.append(target[DefaultInfo].files)
 
@@ -77,6 +110,42 @@ def _collect_toolchain_inputs_and_vars(ctx):
                 extra_inputs.append(all_files)
         if platform_common.TemplateVariableInfo in target:
             known_variables.update(target[platform_common.TemplateVariableInfo].variables)
+    if exec_group_rust_toolchain != None:
+        env_conflicts = [key for key in _RUST_TOOLCHAIN_ENV_KEYS if key in ctx.attr.env]
+        if env_conflicts:
+            fail(
+                "{}: `env` sets Rust toolchain variable(s) ({}) while `uv.rust_toolchain()` is active. ".format(
+                    ctx.label,
+                    ", ".join(env_conflicts),
+                ) + "Remove them from `uv.override_package(env = ...)` to avoid mixing toolchains.",
+            )
+        all_files = getattr(exec_group_rust_toolchain, "all_files", None)
+        if all_files:
+            extra_inputs.append(all_files)
+        tvi = getattr(exec_group_rust_toolchain, "make_variables", None)
+        if tvi:
+            for var in ("CARGO", "RUSTC", "RUST_SYSROOT"):
+                if var in tvi.variables:
+                    known_variables[var] = tvi.variables[var]
+        if "RUST_SYSROOT" not in known_variables:
+            sysroot = getattr(exec_group_rust_toolchain, "sysroot", None)
+            if sysroot:
+                known_variables["RUST_SYSROOT"] = sysroot
+    if exec_group_rust_host_toolchain != None:
+        if DefaultInfo in exec_group_rust_host_toolchain:
+            extra_inputs.append(exec_group_rust_host_toolchain[DefaultInfo].files)
+            default_runfiles = exec_group_rust_host_toolchain[DefaultInfo].default_runfiles
+            if default_runfiles:
+                extra_inputs.append(default_runfiles.files)
+        host_tc = exec_group_rust_host_toolchain[platform_common.ToolchainInfo]
+        host_files = getattr(host_tc, "all_files", None)
+        if host_files:
+            extra_inputs.append(host_files)
+        host_sysroot = getattr(host_tc, "sysroot", None)
+        if not host_sysroot and platform_common.TemplateVariableInfo in exec_group_rust_host_toolchain:
+            host_sysroot = exec_group_rust_host_toolchain[platform_common.TemplateVariableInfo].variables.get("RUST_SYSROOT")
+        if host_sysroot:
+            known_variables["RUST_HOST_SYSROOT"] = host_sysroot
     return extra_inputs, known_variables
 
 def _cc_toolchain_inputs_and_tools(ctx):
@@ -275,13 +344,19 @@ cross_detection_test_util = struct(
     cross_decision = _cross_decision,
 )
 
+def _vendor_dir(label, subdir):
+    """The execroot-relative vendor directory derived from the target's label without flattening files."""
+    parts = [p for p in (label.workspace_root, label.package, subdir.strip("/")) if p]
+    return "/".join(parts) if parts else None
+
 # Exposed for the unit tests in tests/pep517_whl_test.bzl only.
 cross_identity_test_util = struct(
     derive_python_host_platform = _derive_python_host_platform,
     target_python_artifacts = _target_python_artifacts,
+    vendor_dir = _vendor_dir,
 )
 
-def _pep517_native_whl(ctx):
+def _pep517_native_whl(ctx, exec_group_rust_toolchain = None, exec_group_rust_host_toolchain = None):
     archive = ctx.file.src
 
     eg_toolchains = ctx.exec_groups[TARGET_EXEC_GROUP].toolchains
@@ -309,7 +384,11 @@ def _pep517_native_whl(ctx):
     patch_args, patch_inputs = patch_args_and_inputs(ctx)
 
     env = common_env(ctx)
-    extra_inputs, known_variables = _collect_toolchain_inputs_and_vars(ctx)
+    extra_inputs, known_variables = _collect_toolchain_inputs_and_vars(
+        ctx,
+        exec_group_rust_toolchain = exec_group_rust_toolchain,
+        exec_group_rust_host_toolchain = exec_group_rust_host_toolchain,
+    )
 
     if "EXECROOT" in known_variables:
         fail("A toolchain listed in `toolchains` exports the reserved `EXECROOT` make-variable.")
@@ -346,6 +425,17 @@ def _pep517_native_whl(ctx):
         env[_INFER_CXX_COMPANION] = "1"
 
     cross_args = []
+    cargo_args = []
+    if ctx.attr.vendored_crates:
+        extra_inputs.append(ctx.attr.vendored_crates[DefaultInfo].files)
+        vendor_dir = _vendor_dir(ctx.attr.vendored_crates.label, ctx.attr.vendored_crates_dir)
+        if vendor_dir:
+            cargo_args = ["--cargo-vendor-dir", vendor_dir]
+    if ctx.file.cargo_lock:
+        extra_inputs.append(depset([ctx.file.cargo_lock]))
+        cargo_args = cargo_args + ["--cargo-lock", ctx.file.cargo_lock.path]
+        if ctx.attr.cargo_workspace_root:
+            cargo_args = cargo_args + ["--cargo-workspace-root", ctx.attr.cargo_workspace_root]
     execution_requirements = {}
 
     # A hermetic C++ toolchain reaches its libc headers, crt objects and
@@ -471,7 +561,7 @@ def _pep517_native_whl(ctx):
         progress_message = "Native source compiling {} to a whl".format(archive.basename),
         executable = tool,
         toolchain = None,
-        arguments = ctx.attr.args + [patch_args] + memory_args(ctx) + config_setting_args(ctx) + cross_args + cc_deps_args + [io_args],
+        arguments = ctx.attr.args + [patch_args] + memory_args(ctx) + config_setting_args(ctx) + cross_args + cargo_args + cc_deps_args + [io_args],
         inputs = depset(
             [archive] + cc_deps_direct,
             transitive = [patch_inputs] + extra_inputs + cc_deps_transitive,
@@ -485,6 +575,78 @@ def _pep517_native_whl(ctx):
     )
 
     return wheel_providers(wheel_file, ctx.attr.console_scripts)
+
+PEP517_NATIVE_WHL_ATTRS = PEP517_WHL_ATTRS | {
+    "args": attr.string_list(),
+    "cc_deps": attr.label_list(
+        providers = [[CcInfo]],
+        doc = "C++ libraries whose headers and static archives are made " +
+              "available to the build backend. Each target's `CcInfo` " +
+              "compilation context (include paths and defines) and linking " +
+              "context (static archives and link flags) are flattened into a " +
+              "params file consumed by the backend; execroot-relative paths " +
+              "are anchored with an internal execroot marker so they survive " +
+              "the backend changing into the unpacked source tree. Link flags " +
+              "referencing files a dependency declares via " +
+              "`additional_linker_inputs` are anchored the same way; a " +
+              "relative path not declared there passes through verbatim and " +
+              "will not resolve after the backend changes directory. Composes " +
+              "additively with `env`. Only static (or PIC-static) archives " +
+              "are supported; shared/dynamic, alwayslink, and MSVC cl.exe " +
+              "builds fail at analysis time. Only the setuptools build " +
+              "backend is supported; an sdist declaring any other " +
+              "build-backend is rejected when the wheel is built.",
+    ),
+    "env": attr.string_dict(
+        doc = "Environment variables to set on the build action. Values may " +
+              "contain `$(VAR)` references to the configured C++ action tools " +
+              "or make-variables exposed by any target in the rule's " +
+              "`toolchains` attribute (via `TemplateVariableInfo`). Prefix an " +
+              "execroot-relative path with " +
+              "`$(EXECROOT)/` so it remains valid after the backend changes into " +
+              "the unpacked source tree. Omit CC/CXX/AR/LD/STRIP to use the " +
+              "configured C++ action tools; while CC and CXX are omitted, " +
+              "the toolchain's compile and link flags are passed too.",
+    ),
+    "cargo_lock": attr.label(
+        allow_single_file = True,
+        doc = "Cargo.lock placed at the sdist's Cargo workspace root before the build, replacing the sdist's own if any.",
+    ),
+    "cargo_workspace_root": attr.string(
+        default = "",
+        doc = "Worktree-relative Cargo workspace root directory resolved by the configure tool, where `cargo_lock` is placed.",
+    ),
+    "vendored_crates": attr.label(
+        allow_files = True,
+        doc = "A cargo vendor directory (one subdirectory per crate, each with its " +
+              "`.cargo-checksum.json`), as sdist_build materializes it from the sdist's " +
+              "Cargo.lock. The build runs cargo offline against it.",
+    ),
+    "vendored_crates_dir": attr.string(
+        default = "vendor",
+        doc = "Package-relative path of the cargo vendor directory exposed by `vendored_crates`.",
+    ),
+    "_platform_libc": attr.label(
+        default = "//uv/private/constraints/platform:platform_libc",
+        doc = "Read in cross mode to pick the rust target triple (gnu vs musl).",
+    ),
+} | CC_LAYER_ATTRS
+
+# The exec-group toolchain types a native build resolves. Shared verbatim by
+# make_rust_native_whl_rule() so its instances also resolve the Rust toolchain
+# inside this group: Bazel resolves each execution group independently, so a
+# Rust selection made outside it (target-configured label, or a `cfg = "exec"`
+# proxy against the default group) can supply cargo/rustc or the host std for
+# a different execution platform than the one running the wheel action.
+TARGET_EXEC_GROUP_TYPES = [
+    PY_TOOLCHAIN,
+    config_common.toolchain_type(EXEC_TOOLS_TOOLCHAIN, mandatory = False),
+    config_common.toolchain_type(NATIVE_BUILD_TOOLCHAIN, mandatory = False),
+    # Optional for the same reason: on a cross target no C++
+    # toolchain may resolve, and the rule's own error must win
+    # over a resolution failure.
+    config_common.toolchain_type(_CC_TOOLCHAIN_TYPE, mandatory = False),
+]
 
 pep517_native_whl = rule(
     implementation = _pep517_native_whl,
@@ -505,43 +667,7 @@ The build is guaranteed to occur on an execution platform matching the
 constraints of the target platform.
 
 """,
-    attrs = PEP517_WHL_ATTRS | {
-        "args": attr.string_list(),
-        "cc_deps": attr.label_list(
-            providers = [[CcInfo]],
-            doc = "C++ libraries whose headers and static archives are made " +
-                  "available to the build backend. Each target's `CcInfo` " +
-                  "compilation context (include paths and defines) and linking " +
-                  "context (static archives and link flags) are flattened into a " +
-                  "params file consumed by the backend; execroot-relative paths " +
-                  "are anchored with an internal execroot marker so they survive " +
-                  "the backend changing into the unpacked source tree. Link flags " +
-                  "referencing files a dependency declares via " +
-                  "`additional_linker_inputs` are anchored the same way; a " +
-                  "relative path not declared there passes through verbatim and " +
-                  "will not resolve after the backend changes directory. Composes " +
-                  "additively with `env`. Only static (or PIC-static) archives " +
-                  "are supported; shared/dynamic, alwayslink, and MSVC cl.exe " +
-                  "builds fail at analysis time. Only the setuptools build " +
-                  "backend is supported; an sdist declaring any other " +
-                  "build-backend is rejected when the wheel is built.",
-        ),
-        "env": attr.string_dict(
-            doc = "Environment variables to set on the build action. Values may " +
-                  "contain `$(VAR)` references to the configured C++ action tools " +
-                  "or make-variables exposed by any target in the rule's " +
-                  "`toolchains` attribute (via `TemplateVariableInfo`). Prefix an " +
-                  "execroot-relative path with " +
-                  "`$(EXECROOT)/` so it remains valid after the backend changes into " +
-                  "the unpacked source tree. Omit CC/CXX/AR/LD/STRIP to use the " +
-                  "configured C++ action tools; while CC and CXX are omitted, " +
-                  "the toolchain's compile and link flags are passed too.",
-        ),
-        "_platform_libc": attr.label(
-            default = "//uv/private/constraints/platform:platform_libc",
-            doc = "Read in cross mode to pick the rust target triple (gnu vs musl).",
-        ),
-    } | CC_LAYER_ATTRS,
+    attrs = PEP517_NATIVE_WHL_ATTRS,
     fragments = ["cpp"],
     toolchains = [
         # Target-configured interpreter, read only for its platform triple in
@@ -559,15 +685,11 @@ constraints of the target platform.
         # cross mode (cc_layer extraction + target-identity env) instead of
         # failing.
         TARGET_EXEC_GROUP: exec_group(
-            toolchains = [
-                PY_TOOLCHAIN,
-                config_common.toolchain_type(EXEC_TOOLS_TOOLCHAIN, mandatory = False),
-                config_common.toolchain_type(NATIVE_BUILD_TOOLCHAIN, mandatory = False),
-                # Optional for the same reason: on a cross target no C++
-                # toolchain may resolve, and the rule's own error must win
-                # over a resolution failure.
-                config_common.toolchain_type(_CC_TOOLCHAIN_TYPE, mandatory = False),
-            ],
+            toolchains = TARGET_EXEC_GROUP_TYPES,
         ),
     },
 )
+
+# Exported for make_rust_native_whl_rule(): instances of that factory run this
+# implementation with the Rust toolchain resolved inside TARGET_EXEC_GROUP.
+pep517_native_whl_impl = _pep517_native_whl
