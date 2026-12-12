@@ -29,6 +29,7 @@ def _hub_impl(repository_ctx):
     content = [
         """\
 load("@rules_py//uv/private/constraints/dep_group:unknown.bzl", "unknown_dep_group")
+load("@{dep_groups_repo}//:groups.bzl", "DEP_GROUPS")
 
 alias(
     name = "dep_group",
@@ -38,10 +39,16 @@ alias(
 
 unknown_dep_group(
     name = "_unknown_group",
+    hub_name = "{hub_name}",
     groups = {groups},
+    all_groups = DEP_GROUPS,
     visibility = ["//visibility:public"],
 )
-""".format(groups = repr(sorted(repository_ctx.attr.configurations))),
+""".format(
+            dep_groups_repo = DEP_GROUPS_REPO,
+            hub_name = repository_ctx.original_name,
+            groups = repr(sorted(repository_ctx.attr.configurations)),
+        ),
     ]
 
     # Lay down the dep_group config settings
@@ -317,5 +324,24 @@ uv_hub = repository_rule(
             """,
         ),
         "testonly_packages": attr.string(default = "{}"),
+    },
+)
+
+# One repo per extension holds every hub's dep_groups. The dep_group flag is
+# global, so a group is only a typo when no hub defines it. Keeping the union
+# out of the hub attrs means adding a group to one hub does not refetch every
+# other hub.
+DEP_GROUPS_REPO = "rules_py_dep_groups"
+
+def _dep_groups_impl(repository_ctx):
+    repository_ctx.file("BUILD.bazel", "")
+    repository_ctx.file("groups.bzl", "DEP_GROUPS = {}\n".format(repr(repository_ctx.attr.groups)))
+    return repository_ctx.repo_metadata(reproducible = True)
+
+uv_dep_groups = repository_rule(
+    doc = "Exposes the sorted union of every hub's dep_groups as `DEP_GROUPS` in `groups.bzl`.",
+    implementation = _dep_groups_impl,
+    attrs = {
+        "groups": attr.string_list(),
     },
 )

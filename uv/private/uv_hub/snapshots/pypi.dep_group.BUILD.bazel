@@ -1,4 +1,5 @@
 load("@rules_py//uv/private/constraints/dep_group:unknown.bzl", "unknown_dep_group")
+load("@rules_py_dep_groups//:groups.bzl", "DEP_GROUPS")
 
 alias(
     name = "dep_group",
@@ -8,7 +9,9 @@ alias(
 
 unknown_dep_group(
     name = "_unknown_group",
+    hub_name = "pypi",
     groups = ["rules_py"],
+    all_groups = DEP_GROUPS,
     visibility = ["//visibility:public"],
 )
 

@@ -62,7 +62,7 @@ load("//uv/private/sdist_build:attrs.bzl", "validate_build_attrs")
 load("//uv/private/sdist_build:repository.bzl", "sdist_build")
 load("//uv/private/sdist_configure:defs.bzl", "DEFAULT_CONFIGURE_SCRIPT")
 load("//uv/private/tomltool:toml.bzl", "toml")
-load("//uv/private/uv_hub:repository.bzl", "uv_hub")
+load("//uv/private/uv_hub:repository.bzl", "DEP_GROUPS_REPO", "uv_dep_groups", "uv_hub")
 load("//uv/private/uv_project:repository.bzl", "uv_project")
 load("//uv/private/whl_install:dist_repository.bzl", "whl_dist")
 load("//uv/private/whl_install:metadata.bzl", "parse_console_script")
@@ -978,6 +978,15 @@ def _uv_impl(module_ctx):
             scc_graph = json.encode(project_cfg.scc_graph),
             testonly_packages = json.encode(project_cfg.testonly_packages),
         )
+
+    uv_dep_groups(
+        name = DEP_GROUPS_REPO,
+        groups = sorted(set([
+            group
+            for hub_cfg in cfg.hub_cfgs.values()
+            for group in hub_cfg.configurations
+        ])),
+    )
 
     for hub_id, hub_cfg in cfg.hub_cfgs.items():
         uv_hub(
