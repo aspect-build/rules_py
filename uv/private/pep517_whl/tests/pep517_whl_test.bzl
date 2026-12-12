@@ -314,6 +314,11 @@ def _absolutize_flag_test_impl(ctx):
         # handles values the backend re-splices after the chdir).
         ("--sysroot=external/llvm/sysroot", "--sysroot=external/llvm/sysroot"),
         ("-O2", "-O2"),
+        # Bazel placeholders are substituted by the toolchain wrapper, not
+        # resolved against the execroot.
+        ("__BAZEL_XCODE_SDKROOT__", "__BAZEL_XCODE_SDKROOT__"),
+        ("__BAZEL_XCODE_SDKROOT__/usr/include", "__BAZEL_XCODE_SDKROOT__/usr/include"),
+        ("-I__BAZEL_XCODE_SDKROOT__/usr/include", "-I__BAZEL_XCODE_SDKROOT__/usr/include"),
         # Joined `-flag=<path>` values rooted in the execroot get the marker.
         ("-resource-dir=external/llvm/lib/clang/22", "-resource-dir=" + marker + "/external/llvm/lib/clang/22"),
         ("-fsanitize-ignorelist=external/llvm/ubsan_ignore.txt", "-fsanitize-ignorelist=" + marker + "/external/llvm/ubsan_ignore.txt"),
