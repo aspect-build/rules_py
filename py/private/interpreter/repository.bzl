@@ -415,6 +415,7 @@ py_runtime_toolchain(
     abi_flags = "{abi_flags}",
     files = [":files"] + select({{
         "@rules_py//py/private:precompile_pycache": [":stdlib_pyc"],
+        "@rules_py//py/private:precompile_sourceless": [":stdlib_pyc"],
         "//conditions:default": [],
     }}),
     interpreter = "{python_bin}",

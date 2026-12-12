@@ -65,8 +65,8 @@ py_stdlib_pyc = rule(
     doc = """The `__pycache__` bytecode of a provisioned interpreter's standard library.
 
 Declared by the interpreter repository and reached by its runtime only with
-`--@rules_py//py:precompile=pycache`, so a build without it never analyzes the
-rule.""",
+`--@rules_py//py:precompile=pycache` or `sourceless`, so a build without it
+never analyzes the rule.""",
     attrs = {
         "srcs": attr.label_list(
             doc = "The standard library's `.py` sources, in this package.",

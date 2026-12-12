@@ -44,6 +44,49 @@ class CompilerTest(unittest.TestCase):
         self.assertIn(expected, result.stderr)
         self.assertFalse(written)
 
+    def test_every_output_gets_the_same_bytecode(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "mod.py")
+            with open(src, "w") as f:
+                f.write("x = 1\n")
+            outs = [os.path.join(tmp, "__pycache__.pyc"), os.path.join(tmp, "mod.pyc")]
+            result = subprocess.run(
+                [sys.executable, COMPILER, "--invalidation-mode", "unchecked-hash",
+                 "--expect-version", "{}.{}".format(*sys.version_info[:2]), src, "mod.py", *outs],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            contents = []
+            for out in outs:
+                with open(out, "rb") as f:
+                    contents.append(f.read())
+            self.assertTrue(contents[0])
+            self.assertEqual(contents[0], contents[1])
+
+    def test_manifest_compiles_multiple_sources(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            a_src = os.path.join(tmp, "a.py")
+            b_src = os.path.join(tmp, "b.py")
+            a_out = os.path.join(tmp, "a.pyc")
+            b_out = os.path.join(tmp, "b.pyc")
+            manifest = os.path.join(tmp, "manifest.txt")
+            with open(a_src, "w") as f:
+                f.write("a = 1\n")
+            with open(b_src, "w") as f:
+                f.write("b = 2\n")
+            with open(manifest, "w") as f:
+                f.write("\n".join([a_src, "a.py", a_out, b_src, "b.py", b_out]) + "\n")
+            result = subprocess.run(
+                [sys.executable, COMPILER, "--invalidation-mode", "unchecked-hash",
+                 "--expect-version", "{}.{}".format(*sys.version_info[:2]), "--manifest", manifest],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(os.path.getsize(a_out) > 0)
+            self.assertTrue(os.path.getsize(b_out) > 0)
+
     def test_syntax_error(self) -> None:
         result, written = compile_source("def broken(:\n", "{}.{}".format(*sys.version_info[:2]))
         self.assertNotEqual(result.returncode, 0)

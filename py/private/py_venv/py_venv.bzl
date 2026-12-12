@@ -33,11 +33,11 @@ load("//py/private:lazy_graph.bzl", "HAS_DORMANT_DEPS", "LAZY_EXECUTABLE_ATTRS",
 load("//py/private:py_info_interop.bzl", "get_transitive_sources", "has_py_info")
 load("//py/private:py_library.bzl", _py_library = "py_library_utils")
 load("//py/private:py_semantics.bzl", _py_semantics = "semantics")
-load("//py/private:pyc.bzl", "PRECOMPILE_ATTRS", "PYC_ATTRS", "PYC_OUTPUT_GROUP", "PycInfo", "compile_pyc", "precompile_mode")
+load("//py/private:pyc.bzl", "PRECOMPILE_ATTRS", "PYC_ATTRS", "PYC_OUTPUT_GROUP", "PycInfo", "compile_pyc", "make_pyc_info", "precompile_mode")
 load("//py/private:transitions.bzl", "python_transition")
 load("//py/private/toolchain:types.bzl", "EXEC_TOOLS_TOOLCHAIN", "PY_TOOLCHAIN")
 load("//py/private/type_check:type_check.bzl", "TYPE_CHECK_EXEC_GROUPS", "type_check_action")
-load(":py_venv_exec.bzl", _py_venv_exec = "py_venv_exec")
+load(":py_venv_exec.bzl", _py_venv_exec = "py_venv_exec", _py_venv_exec_test = "py_venv_exec_test")
 load(":types.bzl", "VirtualenvInfo", "venv_root")
 load(":venv.bzl", "assemble_venv")
 
@@ -114,6 +114,7 @@ def _assemble_venv_target(ctx, executable, console_scripts):
         windows_long_paths_py = ctx.file._windows_long_paths,
         venv_name = ".{}".format(venv_stem),
         indexed_runfiles = indexed_runfiles,
+        sourceless = executable and precompile_mode(ctx) == "sourceless",
     )
     venv_only = assembled.console_scripts + ([assembled.activate] if assembled.activate != None else [])
 
@@ -121,20 +122,24 @@ def _assemble_venv_target(ctx, executable, console_scripts):
         ctx,
         extra_depsets = virtual_resolution.pyi_files,
     )
+    module_files = {f: None for f in assembled.modules + assembled.sourceless_modules}
     runtime_files = depset(
-        direct = assembled.declared_outputs,
+        direct = [f for f in assembled.declared_outputs if f not in module_files],
         transitive = [
             ctx.attr._runfiles_lib[DefaultInfo].default_runfiles.files,
         ],
     )
-    runfiles = _py_library.make_merged_runfiles(
-        ctx,
-        extra_depsets = [py_toolchain.files] + virtual_resolution.runfiles,
-        extra_runfiles = assembled.declared_outputs,
-        extra_runfiles_depsets = [
-            ctx.attr._runfiles_lib[DefaultInfo].default_runfiles,
-        ],
-    )
+    runfiles, sourceless_runfiles = [
+        _py_library.make_merged_runfiles(
+            ctx,
+            extra_depsets = [py_toolchain.files] + virtual_resolution.runfiles,
+            extra_runfiles = outputs,
+            extra_runfiles_depsets = [
+                ctx.attr._runfiles_lib[DefaultInfo].default_runfiles,
+            ],
+        )
+        for outputs in [assembled.declared_outputs, assembled.sourceless_outputs]
+    ]
 
     return VirtualenvInfo(
         bin_python = assembled.bin_python,
@@ -144,6 +149,9 @@ def _assemble_venv_target(ctx, executable, console_scripts):
             extra_depsets = virtual_resolution.pyi_imports,
         ),
         runtime_runfiles = runfiles,
+        sourceless_runtime_runfiles = sourceless_runfiles,
+        modules = depset(assembled.modules),
+        sourceless_modules = depset(assembled.sourceless_modules),
         transitive_pyi_files = pyi_depset,
         transitive_sources = srcs_depset,
         runtime_files = runtime_files,
@@ -163,13 +171,15 @@ def _venv_providers(ctx, venv, import_dirs_info, venv_only, executable = None, i
     """Providers emitted by both the executable and lib variants.
 
     `precompile` is the executable variant's mode; in `"pycache"` its own
-    runfiles carry the `pyc` output group. The lib variant passes None: the
-    launcher that consumes it decides.
+    runfiles carry the `pyc` output group, and in `"sourceless"` they carry
+    the sourceless set in place of the sources. The lib variant passes None:
+    the launcher that consumes it decides.
     """
     runfiles = venv.runtime_runfiles.merge(ctx.runfiles(files = venv_only))
     pyc = compile_pyc(ctx, ctx.files.srcs, ctx.attr.deps + lazy_deps_of(ctx) + _py_library.resolve_virtuals(ctx).targets)
     if include_sources:
-        runfiles = runfiles.merge(ctx.runfiles(transitive_files = venv.transitive_sources))
+        sources = pyc.sourceless if precompile == "sourceless" else venv.transitive_sources
+        runfiles = runfiles.merge(ctx.runfiles(transitive_files = sources))
     if precompile == "pycache":
         runfiles = runfiles.merge(ctx.runfiles(transitive_files = pyc.all))
 
@@ -184,10 +194,7 @@ def _venv_providers(ctx, venv, import_dirs_info, venv_only, executable = None, i
         ),
         # Deliberately no PyInfo: a venv is a terminal artifact, not a source of imports.
         venv,
-        # Pass this along so that the launcher can emit it alongside PyInfo.
         import_dirs_info,
-        # Bytecode of the venv's first-party sources and deps (`pyc`), plus the
-        # type-checking validation action (`_validation`).
         OutputGroupInfo(**{
             PYC_OUTPUT_GROUP: pyc.all,
             "_validation": type_check_action(
@@ -200,12 +207,9 @@ def _venv_providers(ctx, venv, import_dirs_info, venv_only, executable = None, i
                 srcs_on_path = not ctx.attr.isolated,
             ),
         }),
-        PycInfo(
-            transitive = pyc.all,
-            own = pyc.own,
+        make_pyc_info(
+            pyc,
             precompile = precompile,
-            runfiles_without_pyc = None,
-            tag = pyc.tag,
             runfiles_bytecode = pyc.all if precompile == "pycache" else None,
         ),
         # `bazel coverage` finds this by walking the consumer's `venv` attr.
@@ -373,6 +377,10 @@ _lib_attrs.update(**PYC_ATTRS)
 # Attrs only the executable variant reads — launcher template, REPL
 # flags, env vars forwarded via RunEnvironmentInfo.
 _attrs = _lib_attrs | PRECOMPILE_ATTRS | dict({
+    "sourceless_as_pycache": attr.bool(
+        default = False,
+        doc = "Internal: forwarded from `py_pytest_test`, so an exposed venv ships `pycache` where its launcher does.",
+    ),
     "interpreter_options": attr.string_list(
         doc = "Additional options to pass to the Python interpreter.",
         default = [],
@@ -479,7 +487,22 @@ def _wrap_with_debug(rule):
 
     return helper
 
+# The exposed venv of a test: `--@rules_py//py:precompile=sourceless` gives
+# tests `pycache`, and the venv beside one must decide the same way.
+_py_venv_test_sibling = rule(
+    doc = """Build a Python virtual environment and execute its interpreter.""",
+    implementation = _py_venv_rule_impl,
+    attrs = _attrs | {"_test_ships_sources": attr.bool(default = True)},
+    toolchains = _venv_toolchains,
+    exec_groups = TYPE_CHECK_EXEC_GROUPS,
+    executable = True,
+    cfg = python_transition,
+    provides = [DefaultInfo, ImportDirsInfo, VirtualenvInfo, PycInfo],
+)
+
 py_venv = _wrap_with_debug(_py_venv)
+
+_py_venv_for_test = _wrap_with_debug(_py_venv_test_sibling)
 
 # Attrs that the macro routes to the generated `py_venv`. Two flavors:
 # venv-only (popped from kwargs, the launcher never sees them) and
@@ -512,6 +535,7 @@ _SHARED_ATTRS = [
     # Forwarded so `bazel run :name.venv` ships the bytecode exactly when
     # `bazel run :name` does; unset, both follow --@rules_py//py:precompile.
     "precompile",
+    "sourceless_as_pycache",
 ]
 
 def _split_kwargs_for_venv(kwargs, expose_venv):
@@ -582,7 +606,7 @@ def py_binary_with_venv(py_rule, name, main, srcs = [], pyi_srcs = [], deps = []
         venv_label = "{}.venv".format(name)
         venv_visibility = visibility
         venv_tags = None
-        venv_rule = py_venv
+        venv_rule = _py_venv_for_test if py_rule == _py_venv_exec_test else py_venv
     else:
         venv_label = "_{}.venv".format(safe_name)
         venv_visibility = ["//visibility:private"]
@@ -659,6 +683,7 @@ def py_venv_link(name, venv, link_name = None, **kwargs):
     """
     link_script = str(Label("//py/private/py_venv:templates/link.py"))
     kwargs.setdefault("include_console_scripts", True)
+    kwargs.setdefault("precompile", "off")
     _py_venv_exec(
         name = name,
         main = link_script,
