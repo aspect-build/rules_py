@@ -4,6 +4,7 @@ load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
 load("//uv/private/extension:defs.bzl", "dedupe_shared_installs", "map_scc_installs", "parse_declared_console_script", "shared_bdist_exclusions", "shared_install_key")
 load("//uv/private/extension:graph_utils.bzl", "collect_build_deps")
 load("//uv/private/extension:lockfile.bzl", "DYNAMIC_VERSION", "build_marker_graph", "normalize_deps", "url_basename")
+load("//uv/private/markers:pep508_evaluate.bzl", "evaluate")
 
 def _url_basename_test_impl(ctx):
     env = unittest.begin(ctx)
@@ -263,6 +264,169 @@ def _map_scc_installs_conditional_union_test_impl(ctx):
 
 map_scc_installs_conditional_union_test = unittest.make(_map_scc_installs_conditional_union_test_impl)
 
+def _build_marker_graph_resolution_markers_test_impl(ctx):
+    """Per-package resolution-markers gate incoming edges and split multi-record outgoing edges."""
+    env = unittest.begin(ctx)
+    darwin = "sys_platform == 'darwin'"
+    linux = "sys_platform == 'linux'"
+    win32 = "sys_platform == 'win32'"
+    other = "sys_platform != 'darwin' and sys_platform != 'win32'"
+    darwin_py312 = "python_full_version >= '3.12' and sys_platform == 'darwin'"
+    darwin_py311 = "python_full_version < '3.12' and sys_platform == 'darwin'"
+
+    lock = {
+        "resolution-markers": [darwin, linux, win32],
+        "package": [
+            {
+                "name": "backend",
+                "version": "1.0.0",
+                "source": {"virtual": "."},
+                "dependencies": [
+                    {"name": "torch", "version": "2.9.1"},
+                    {"name": "torch", "version": "2.9.1+cu130"},
+                    {"name": "torchvision", "version": "0.24.1"},
+                ],
+            },
+            {
+                "name": "torch",
+                "version": "2.9.1",
+                "source": {"registry": "https://pypi.org/simple"},
+                "resolution-markers": [darwin_py312, darwin_py311],
+            },
+            {
+                "name": "torch",
+                "version": "2.9.1+cu130",
+                "source": {"registry": "https://download.pytorch.org/whl/cu130"},
+                "resolution-markers": [linux],
+                "dependencies": [
+                    {"name": "nvidia-cublas"},
+                ],
+            },
+            {
+                "name": "nvidia-cublas",
+                "version": "13.0.0.19",
+                "source": {"registry": "https://pypi.org/simple"},
+            },
+            {
+                "name": "torchvision",
+                "version": "0.24.1",
+                "source": {"registry": "https://download.pytorch.org/whl/cu130"},
+                "resolution-markers": [linux],
+                "dependencies": [
+                    {"name": "nvidia-helper"},
+                ],
+            },
+            {
+                "name": "torchvision",
+                "version": "0.24.1",
+                "source": {"registry": "https://pypi.org/simple"},
+                "resolution-markers": [darwin],
+                "dependencies": [
+                    {"name": "pillow"},
+                ],
+            },
+            {
+                "name": "nvidia-helper",
+                "version": "1.0.0",
+                "source": {"registry": "https://pypi.org/simple"},
+            },
+            {
+                "name": "pillow",
+                "version": "11.0.0",
+                "source": {"registry": "https://pypi.org/simple"},
+            },
+        ],
+    }
+
+    _, _, normalized = normalize_deps("lock", lock)
+    graph = build_marker_graph("lock", normalized)
+
+    backend = ("lock", "backend", "1.0.0", "__base__")
+    torch_darwin = ("lock", "torch", "2.9.1", "__base__")
+    torch_cuda = ("lock", "torch", "2.9.1+cu130", "__base__")
+    cublas = ("lock", "nvidia_cublas", "13.0.0.19", "__base__")
+    tv = ("lock", "torchvision", "0.24.1", "__base__")
+    helper = ("lock", "nvidia_helper", "1.0.0", "__base__")
+    pillow = ("lock", "pillow", "11.0.0", "__base__")
+
+    expected_darwin_or = "({}) or ({})".format(darwin_py312, darwin_py311)
+    asserts.equals(env, {expected_darwin_or: 1}, graph[backend][torch_darwin])
+    asserts.equals(env, {linux: 1}, graph[backend][torch_cuda])
+    asserts.equals(env, {"": 1}, graph[torch_cuda][cublas])
+    asserts.equals(env, {"({}) or ({})".format(linux, darwin): 1}, graph[backend][tv])
+    asserts.equals(env, {linux: 1}, graph[tv][helper])
+    asserts.equals(env, {darwin: 1}, graph[tv][pillow])
+
+    complete_lock = {
+        "resolution-markers": [win32, darwin, other],
+        "package": [
+            {
+                "name": "root",
+                "version": "0.0.0",
+                "source": {"virtual": "."},
+                "dependencies": [{"name": "markupsafe"}],
+            },
+            {
+                "name": "markupsafe",
+                "version": "3.0.3",
+                "source": {"registry": "https://pypi.org/simple"},
+                "resolution-markers": [win32],
+            },
+            {
+                "name": "markupsafe",
+                "version": "3.0.3",
+                "source": {"registry": "https://pypi.org/simple"},
+                "resolution-markers": [darwin],
+            },
+            {
+                "name": "markupsafe",
+                "version": "3.0.3",
+                "source": {"registry": "https://pypi.org/simple"},
+                "resolution-markers": [other],
+            },
+        ],
+    }
+    _, _, norm_complete = normalize_deps("lock2", complete_lock)
+    complete_graph = build_marker_graph("lock2", norm_complete)
+    asserts.equals(
+        env,
+        {"": 1},
+        complete_graph[("lock2", "root", "0.0.0", "__base__")][("lock2", "markupsafe", "3.0.3", "__base__")],
+    )
+
+    uv_torchvision_marker = (
+        "(python_full_version >= '3.15' and platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux') or " +
+        "(python_full_version >= '3.12' and platform_machine != 'aarch64' and sys_platform == 'linux') or " +
+        "(python_full_version >= '3.12' and platform_python_implementation != 'CPython' and sys_platform == 'linux')"
+    )
+    linux_x86_env = {
+        "python_full_version": "3.12.4",
+        "platform_machine": "x86_64",
+        "platform_python_implementation": "CPython",
+        "sys_platform": "linux",
+    }
+    linux_arm_env = {
+        "python_full_version": "3.12.4",
+        "platform_machine": "aarch64",
+        "platform_python_implementation": "CPython",
+        "sys_platform": "linux",
+    }
+    darwin_arm_env = {
+        "python_full_version": "3.12.4",
+        "platform_machine": "aarch64",
+        "platform_python_implementation": "CPython",
+        "sys_platform": "darwin",
+    }
+    asserts.true(env, evaluate(uv_torchvision_marker, env = linux_x86_env))
+    asserts.false(env, evaluate(uv_torchvision_marker, env = linux_arm_env))
+    asserts.false(env, evaluate(uv_torchvision_marker, env = darwin_arm_env))
+
+    return unittest.end(env)
+
+build_marker_graph_resolution_markers_test = unittest.make(
+    _build_marker_graph_resolution_markers_test_impl,
+)
+
 def defs_test_suite():
     unittest.suite(
         "url_basename_tests",
@@ -292,4 +456,8 @@ def defs_test_suite():
         "map_scc_installs_tests",
         map_scc_installs_transitive_cycle_test,
         map_scc_installs_conditional_union_test,
+    )
+    unittest.suite(
+        "build_marker_graph_resolution_markers_tests",
+        build_marker_graph_resolution_markers_test,
     )

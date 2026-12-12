@@ -1,0 +1,51 @@
+"""Regression fixtures for per-package resolution-markers across macOS and Linux."""
+
+uv = use_extension("@rules_py//uv:extensions.bzl", "uv")
+uv.declare_hub(hub_name = "pypi_resolution_markers")
+uv.project(
+    default_build_dependencies = [],
+    hub_name = "pypi_resolution_markers",
+    lock = "//uv-resolution-markers:uv.lock",
+    pyproject = "//uv-resolution-markers:pyproject.toml",
+)
+uv.project(
+    default_build_dependencies = [],
+    hub_name = "pypi_resolution_markers",
+    lock = "//uv-resolution-markers:uv_no_groups.lock",
+    pyproject = "//uv-resolution-markers:pyproject_no_groups.toml",
+)
+
+[
+    uv.override_package(
+        name = name,
+        lock = lock,
+        target = "//uv-resolution-markers:{}_install".format(target),
+        version = version,
+    )
+    for lock in (
+        "//uv-resolution-markers:uv.lock",
+        "//uv-resolution-markers:uv_no_groups.lock",
+    )
+    for name, version, target in (
+        ("torch", "2.9.1", "torch_macos"),
+        ("torch", "2.9.1+cu130", "torch_cuda"),
+        ("nvidia-cublas", "13.0.0.19", "nvidia_cublas"),
+        ("torchvision", "0.24.1", "torchvision"),
+        ("pillow", "11.0.0", "pillow"),
+        ("nvidia-helper", "1.0.0", "nvidia_helper"),
+    )
+]
+
+uv.override_package(
+    name = "torchvision",
+    lock = "//uv-resolution-markers:uv.lock",
+    target = "//uv-resolution-markers:torchvision_cuda_install",
+    version = "0.24.1+cu130",
+)
+uv.override_package(
+    name = "pytest",
+    lock = "//uv-resolution-markers:uv.lock",
+    target = "//uv-resolution-markers:pytest_install",
+    version = "8.3.0",
+)
+use_repo(uv, "pypi_resolution_markers")

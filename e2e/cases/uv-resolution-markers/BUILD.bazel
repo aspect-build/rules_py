@@ -1,0 +1,51 @@
+load("@rules_py//py:defs.bzl", "py_library")
+
+exports_files([
+    "pyproject.toml",
+    "pyproject_no_groups.toml",
+    "setup.MODULE.bazel",
+    "uv.lock",
+    "uv_no_groups.lock",
+])
+
+[
+    py_library(
+        name = name,
+        srcs = [],
+        visibility = ["//visibility:public"],
+    )
+    for name in [
+        "torch_macos_install",
+        "torch_cuda_install",
+        "nvidia_cublas_install",
+        "torchvision_install",
+        "torchvision_cuda_install",
+        "pillow_install",
+        "nvidia_helper_install",
+        "pytest_install",
+    ]
+]
+
+platform(
+    name = "darwin_arm64",
+    constraint_values = [
+        "@platforms//os:osx",
+        "@platforms//cpu:aarch64",
+    ],
+)
+
+platform(
+    name = "linux_x86_64",
+    constraint_values = [
+        "@platforms//os:linux",
+        "@platforms//cpu:x86_64",
+    ],
+)
+
+platform(
+    name = "linux_aarch64",
+    constraint_values = [
+        "@platforms//os:linux",
+        "@platforms//cpu:aarch64",
+    ],
+)

@@ -1,4 +1,5 @@
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
+load("//uv/private/extension:lockfile.bzl", "build_marker_graph", "normalize_deps")
 load("//uv/private/extension:projectfile.bzl", "collect_activated_extras", "extract_requirement_marker_pairs")
 
 def _extract_requirement_marker_pairs_multi_version_no_specifier_test_impl(ctx):
@@ -577,6 +578,441 @@ collect_activated_extras_clause_rendering_collision_test = unittest.make(
     _collect_activated_extras_clause_rendering_collision_test_impl,
 )
 
+def _collect_activated_extras_resolution_markers_project_deps_with_groups_test_impl(ctx):
+    """Project dependencies forked by resolution-markers fan out inside explicit dependency groups."""
+    env = unittest.begin(ctx)
+    darwin = "sys_platform != 'linux'"
+    linux = "sys_platform == 'linux'"
+    project_data = {
+        "project": {
+            "name": "backend",
+            "dependencies": [
+                "torch==2.9.1",
+                "torchvision",
+            ],
+        },
+        "dependency-groups": {
+            "dev": ["pytest"],
+        },
+    }
+    lock_data = {
+        "resolution-markers": [darwin, linux],
+        "package": [
+            {
+                "name": "backend",
+                "version": "1.0.0",
+                "source": {"virtual": "."},
+                "dependencies": [
+                    {"name": "torch", "version": "2.9.1", "marker": darwin},
+                    {"name": "torch", "version": "2.9.1+cu130", "marker": linux},
+                    {"name": "torchvision", "version": "0.24.1", "marker": darwin},
+                    {"name": "torchvision", "version": "0.24.1+cu130", "marker": linux},
+                ],
+                "dev-dependencies": {
+                    "dev": [{"name": "pytest"}],
+                },
+            },
+            {
+                "name": "torch",
+                "version": "2.9.1",
+                "resolution-markers": [darwin],
+            },
+            {
+                "name": "torch",
+                "version": "2.9.1+cu130",
+                "resolution-markers": [linux],
+                "dependencies": [{"name": "nvidia-cublas"}],
+            },
+            {
+                "name": "nvidia-cublas",
+                "version": "13.0.0.19",
+            },
+            {
+                "name": "torchvision",
+                "version": "0.24.1",
+                "resolution-markers": [darwin],
+                "dependencies": [{"name": "torch", "version": "2.9.1", "marker": darwin}],
+            },
+            {
+                "name": "torchvision",
+                "version": "0.24.1+cu130",
+                "resolution-markers": [linux],
+                "dependencies": [{"name": "torch", "version": "2.9.1+cu130", "marker": linux}],
+            },
+            {
+                "name": "pytest",
+                "version": "8.3.0",
+            },
+        ],
+    }
+    torch_darwin = ("lock", "torch", "2.9.1", "__base__")
+    torch_cuda = ("lock", "torch", "2.9.1+cu130", "__base__")
+    cublas = ("lock", "nvidia_cublas", "13.0.0.19", "__base__")
+    tv_darwin = ("lock", "torchvision", "0.24.1", "__base__")
+    tv_cuda = ("lock", "torchvision", "0.24.1+cu130", "__base__")
+    pytest_dep = ("lock", "pytest", "8.3.0", "__base__")
+    graph = {
+        torch_darwin: {},
+        torch_cuda: {cublas: {"": 1}},
+        cublas: {},
+        tv_darwin: {torch_darwin: {darwin: 1}},
+        tv_cuda: {torch_cuda: {linux: 1}},
+        pytest_dep: {},
+    }
+    default_versions = {
+        "nvidia_cublas": cublas,
+        "pytest": pytest_dep,
+    }
+    package_versions = {
+        "torch": {"2.9.1": 1, "2.9.1+cu130": 1},
+        "torchvision": {"0.24.1": 1, "0.24.1+cu130": 1},
+        "nvidia_cublas": {"13.0.0.19": 1},
+        "pytest": {"8.3.0": 1},
+    }
+
+    _cfgs, activated_extras = collect_activated_extras(
+        "//:pyproject.toml",
+        "lock",
+        project_data,
+        lock_data,
+        default_versions,
+        graph,
+        package_versions,
+    )
+
+    asserts.equals(env, {darwin: 1}, activated_extras.get(torch_darwin, {}).get("dev", {}).get(torch_darwin, {}))
+    asserts.equals(env, {linux: 1}, activated_extras.get(torch_cuda, {}).get("dev", {}).get(torch_cuda, {}))
+    asserts.equals(env, {darwin: 1}, activated_extras.get(tv_darwin, {}).get("dev", {}).get(tv_darwin, {}))
+    asserts.equals(env, {linux: 1}, activated_extras.get(tv_cuda, {}).get("dev", {}).get(tv_cuda, {}))
+    asserts.equals(env, {linux: 1}, activated_extras.get(cublas, {}).get("dev", {}).get(cublas, {}))
+    asserts.equals(env, {"": 1}, activated_extras.get(pytest_dep, {}).get("dev", {}).get(pytest_dep, {}))
+    return unittest.end(env)
+
+collect_activated_extras_resolution_markers_project_deps_with_groups_test = unittest.make(
+    _collect_activated_extras_resolution_markers_project_deps_with_groups_test_impl,
+)
+
+def _collect_activated_extras_resolution_markers_dev_group_fork_test_impl(ctx):
+    """A dependency group with platform-forked versions activates every locked fork with its marker."""
+    env = unittest.begin(ctx)
+    darwin = "sys_platform == 'darwin'"
+    linux = "sys_platform == 'linux'"
+    project_data = {
+        "project": {"name": "app"},
+        "dependency-groups": {
+            "ml": ["torch==2.5.1"],
+        },
+    }
+    lock_data = {
+        "resolution-markers": [darwin, linux],
+        "package": [
+            {
+                "name": "app",
+                "version": "1.0.0",
+                "source": {"virtual": "."},
+                "dev-dependencies": {
+                    "ml": [
+                        {"name": "torch", "version": "2.5.1", "marker": darwin},
+                        {"name": "torch", "version": "2.5.1+cpu", "marker": linux},
+                    ],
+                },
+            },
+            {
+                "name": "torch",
+                "version": "2.5.1",
+                "resolution-markers": [darwin],
+            },
+            {
+                "name": "torch",
+                "version": "2.5.1+cpu",
+                "resolution-markers": [linux],
+            },
+        ],
+    }
+    torch_darwin = ("lock", "torch", "2.5.1", "__base__")
+    torch_cpu = ("lock", "torch", "2.5.1+cpu", "__base__")
+    graph = {
+        torch_darwin: {},
+        torch_cpu: {},
+    }
+    package_versions = {
+        "torch": {"2.5.1": 1, "2.5.1+cpu": 1},
+    }
+
+    _cfgs, activated_extras = collect_activated_extras(
+        "//:pyproject.toml",
+        "lock",
+        project_data,
+        lock_data,
+        {},
+        graph,
+        package_versions,
+    )
+
+    asserts.equals(env, {darwin: 1}, activated_extras.get(torch_darwin, {}).get("ml", {}).get(torch_darwin, {}))
+    asserts.equals(env, {linux: 1}, activated_extras.get(torch_cpu, {}).get("ml", {}).get(torch_cpu, {}))
+    return unittest.end(env)
+
+collect_activated_extras_resolution_markers_dev_group_fork_test = unittest.make(
+    _collect_activated_extras_resolution_markers_dev_group_fork_test_impl,
+)
+
+def _collect_activated_extras_resolution_markers_without_edge_markers_test_impl(ctx):
+    """Per-package resolution-markers gate locked forks even when dependency edges omit markers."""
+    env = unittest.begin(ctx)
+    darwin = "sys_platform == 'darwin'"
+    linux = "sys_platform == 'linux'"
+    project_data = {
+        "project": {
+            "name": "backend",
+            "dependencies": ["torch==2.9.1"],
+        },
+        "dependency-groups": {
+            "dev": ["pytest"],
+        },
+    }
+    lock_data = {
+        "resolution-markers": [darwin, linux],
+        "package": [
+            {
+                "name": "backend",
+                "version": "1.0.0",
+                "source": {"virtual": "."},
+                "dependencies": [
+                    {"name": "torch", "version": "2.9.1"},
+                    {"name": "torch", "version": "2.9.1+cu130"},
+                ],
+                "dev-dependencies": {
+                    "dev": [{"name": "pytest"}],
+                },
+            },
+            {
+                "name": "torch",
+                "version": "2.9.1",
+                "resolution-markers": [darwin],
+            },
+            {
+                "name": "torch",
+                "version": "2.9.1+cu130",
+                "resolution-markers": [linux],
+                "dependencies": [{"name": "nvidia-cublas"}],
+            },
+            {
+                "name": "nvidia-cublas",
+                "version": "13.0.0.19",
+            },
+            {
+                "name": "pytest",
+                "version": "8.3.0",
+            },
+        ],
+    }
+    default_versions, package_versions, normalized_lock = normalize_deps("lock", lock_data)
+    graph = build_marker_graph("lock", normalized_lock)
+    torch_darwin = ("lock", "torch", "2.9.1", "__base__")
+    torch_cuda = ("lock", "torch", "2.9.1+cu130", "__base__")
+    cublas = ("lock", "nvidia_cublas", "13.0.0.19", "__base__")
+
+    _cfgs, activated_extras = collect_activated_extras(
+        "//:pyproject.toml",
+        "lock",
+        project_data,
+        normalized_lock,
+        default_versions,
+        graph,
+        package_versions,
+    )
+    asserts.equals(env, {darwin: 1}, activated_extras.get(torch_darwin, {}).get("dev", {}).get(torch_darwin, {}))
+    asserts.equals(env, {linux: 1}, activated_extras.get(torch_cuda, {}).get("dev", {}).get(torch_cuda, {}))
+    asserts.equals(env, {linux: 1}, activated_extras.get(cublas, {}).get("dev", {}).get(cublas, {}))
+
+    no_groups_project = {
+        "project": {
+            "name": "backend",
+            "dependencies": ["torch==2.9.1"],
+        },
+    }
+    _cfgs2, activated_no_groups = collect_activated_extras(
+        "//:pyproject.toml",
+        "lock",
+        no_groups_project,
+        normalized_lock,
+        default_versions,
+        graph,
+        package_versions,
+    )
+    asserts.equals(env, {darwin: 1}, activated_no_groups.get(torch_darwin, {}).get("backend", {}).get(torch_darwin, {}))
+    asserts.equals(env, {linux: 1}, activated_no_groups.get(torch_cuda, {}).get("backend", {}).get(torch_cuda, {}))
+    asserts.equals(env, {linux: 1}, activated_no_groups.get(cublas, {}).get("backend", {}).get(cublas, {}))
+    return unittest.end(env)
+
+collect_activated_extras_resolution_markers_without_edge_markers_test = unittest.make(
+    _collect_activated_extras_resolution_markers_without_edge_markers_test_impl,
+)
+
+def _collect_activated_extras_single_marker_gated_candidate_fallback_test_impl(ctx):
+    """A marker-gated direct dependency does not overwrite a transitive version for other platforms."""
+    env = unittest.begin(ctx)
+    linux = "sys_platform == 'linux'"
+    not_linux = "sys_platform != 'linux'"
+    project_data = {
+        "project": {"name": "test_project"},
+        "dependency-groups": {
+            "group_f": ["retrying", "six"],
+        },
+    }
+    lock_data = {
+        "package": [
+            {
+                "name": "test_project",
+                "version": "0.0.0",
+                "source": {"virtual": "."},
+                "dev-dependencies": {
+                    "group_f": [
+                        {"name": "retrying"},
+                        {"name": "six", "version": "1.16.0", "marker": linux},
+                    ],
+                },
+            },
+        ],
+    }
+    six_116 = ("lock", "six", "1.16.0", "__base__")
+    six_117 = ("lock", "six", "1.17.0", "__base__")
+    retrying = ("lock", "retrying", "1.3.4", "__base__")
+    graph = {
+        retrying: {six_117: {not_linux: 1}},
+        six_116: {},
+        six_117: {},
+    }
+    default_versions = {"retrying": retrying}
+    package_versions = {
+        "retrying": {"1.3.4": 1},
+        "six": {"1.16.0": 1, "1.17.0": 1},
+    }
+
+    _cfgs, activated_extras = collect_activated_extras(
+        "//:pyproject.toml",
+        "lock",
+        project_data,
+        lock_data,
+        default_versions,
+        graph,
+        package_versions,
+    )
+
+    asserts.equals(env, {linux: 1}, activated_extras.get(six_116, {}).get("group_f", {}).get(six_116, {}))
+    asserts.equals(env, {not_linux: 1}, activated_extras.get(six_117, {}).get("group_f", {}).get(six_117, {}))
+    return unittest.end(env)
+
+collect_activated_extras_single_marker_gated_candidate_fallback_test = unittest.make(
+    _collect_activated_extras_single_marker_gated_candidate_fallback_test_impl,
+)
+
+def _collect_activated_extras_unforked_quote_normalized_marker_test_impl(ctx):
+    """Unforked locks keep the exact requirement marker when uv normalizes quotes."""
+    env = unittest.begin(ctx)
+    req_marker = 'sys_platform != "win32"'
+    lock_marker = "sys_platform != 'win32'"
+    project_data = {
+        "project": {"name": "app"},
+        "dependency-groups": {
+            "dev": ["pytest; {}".format(req_marker), "six==1.16.0; {}".format(req_marker)],
+        },
+    }
+    lock_data = {
+        "package": [
+            {
+                "name": "app",
+                "version": "1.0.0",
+                "source": {"virtual": "."},
+                "dev-dependencies": {
+                    "dev": [
+                        {"name": "pytest", "marker": lock_marker},
+                        {"name": "six", "version": "1.16.0", "marker": lock_marker},
+                    ],
+                },
+            },
+            {"name": "pytest", "version": "8.3.0"},
+            {"name": "six", "version": "1.16.0"},
+            {"name": "six", "version": "1.17.0"},
+        ],
+    }
+    pytest_dep = ("lock", "pytest", "8.3.0", "__base__")
+    six_116 = ("lock", "six", "1.16.0", "__base__")
+    graph = {pytest_dep: {}, six_116: {}}
+    default_versions = {"pytest": pytest_dep}
+    package_versions = {"pytest": {"8.3.0": 1}, "six": {"1.16.0": 1, "1.17.0": 1}}
+
+    _cfgs, activated_extras = collect_activated_extras(
+        "//:pyproject.toml",
+        "lock",
+        project_data,
+        lock_data,
+        default_versions,
+        graph,
+        package_versions,
+    )
+
+    asserts.equals(env, {req_marker: 1}, activated_extras.get(pytest_dep, {}).get("dev", {}).get(pytest_dep, {}))
+    asserts.equals(env, {req_marker: 1}, activated_extras.get(six_116, {}).get("dev", {}).get(six_116, {}))
+    return unittest.end(env)
+
+collect_activated_extras_unforked_quote_normalized_marker_test = unittest.make(
+    _collect_activated_extras_unforked_quote_normalized_marker_test_impl,
+)
+
+def _collect_activated_extras_editable_sibling_ignored_test_impl(ctx):
+    """Editable sibling workspace members do not override the active project's group preferences."""
+    env = unittest.begin(ctx)
+    project_data = {
+        "project": {"name": "app"},
+        "dependency-groups": {
+            "dev": ["packaging"],
+        },
+    }
+    lock_data = {
+        "package": [
+            {
+                "name": "app",
+                "version": "1.0.0",
+                "source": {"virtual": "."},
+                "dev-dependencies": {
+                    "dev": [{"name": "packaging", "version": "24.0"}],
+                },
+            },
+            {
+                "name": "other_member",
+                "version": "1.0.0",
+                "source": {"editable": "other"},
+                "dev-dependencies": {
+                    "dev": [{"name": "packaging", "version": "21.3"}],
+                },
+            },
+        ],
+    }
+    pkg_21 = ("lock", "packaging", "21.3", "__base__")
+    pkg_24 = ("lock", "packaging", "24.0", "__base__")
+    graph = {pkg_21: {}, pkg_24: {}}
+    package_versions = {"packaging": {"21.3": 1, "24.0": 1}}
+
+    _cfgs, activated_extras = collect_activated_extras(
+        "//:pyproject.toml",
+        "lock",
+        project_data,
+        lock_data,
+        {},
+        graph,
+        package_versions,
+    )
+
+    asserts.equals(env, {"": 1}, activated_extras.get(pkg_24, {}).get("dev", {}).get(pkg_24, {}))
+    asserts.false(env, "dev" in activated_extras.get(pkg_21, {}))
+    return unittest.end(env)
+
+collect_activated_extras_editable_sibling_ignored_test = unittest.make(
+    _collect_activated_extras_editable_sibling_ignored_test_impl,
+)
+
 def projectfile_test_suite():
     unittest.suite(
         "extract_requirement_marker_pairs_tests",
@@ -596,4 +1032,10 @@ def projectfile_test_suite():
         collect_activated_extras_platform_split_transitive_markers_test,
         collect_activated_extras_conditional_cycle_test,
         collect_activated_extras_clause_rendering_collision_test,
+        collect_activated_extras_resolution_markers_project_deps_with_groups_test,
+        collect_activated_extras_resolution_markers_dev_group_fork_test,
+        collect_activated_extras_resolution_markers_without_edge_markers_test,
+        collect_activated_extras_single_marker_gated_candidate_fallback_test,
+        collect_activated_extras_unforked_quote_normalized_marker_test,
+        collect_activated_extras_editable_sibling_ignored_test,
     )
