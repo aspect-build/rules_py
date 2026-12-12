@@ -27,7 +27,7 @@ RBE) environments.
 
 ## Advantages Over `rules_python`
 
-| Feature                   | rules_python (2.5.0)                                                                                                                       | rules_py                                                                                                                               |
+| Feature                   | rules_python (2.5.2)                                                                                                                       | rules_py                                                                                                                               |
 |:--------------------------|:-------------------------------------------------------------------------------------------------------------------------------------------|:---------------------------------------------------------------------------------------------------------------------------------------|
 | Dependency resolution     | `pip.parse` via repository rules (`whl_library`)                                                                                           | Build-action wheel installs (`whl_install`)                                                                                            |
 | uv integration            | `pip.parse(uv_lock = ...)` and `uv` lock rule (`requirements.txt` or `uv.lock`)                                                            | Native `uv.lock` consumption via `uv.project`                                                                                          |
@@ -35,9 +35,9 @@ RBE) environments.
 | sdist / PEP 517 builds    | Host repository-rule builds via `pip`; build-action builds tracked in [#2410](https://github.com/bazel-contrib/rules_python/issues/2410)   | Sandboxed build actions (`pep517_whl`, `pep517_native_whl`)                                                                            |
 | Interpreter provisioning  | [python-build-standalone](https://github.com/astral-sh/python-build-standalone) via `python` extension                                     | Own [python-build-standalone](https://github.com/astral-sh/python-build-standalone) extension (no `rules_python` toolchain setup needed) |
 | Site-packages layout      | Symlinked `site-packages` venv (opt-in via `--venvs_site_packages=yes`)                                                                    | Symlinked `site-packages` venv by default (plus opt-in indexed imports)                                                                |
-| Cross-compilation         | Platform transitions for prebuilt wheels (`pip.parse.target_platforms`)                                                                    | Platform transitions for prebuilt wheels and C/Rust sdist builds                                                                       |
+| Cross-compilation         | Prebuilt wheel selection via `pip.parse.target_platforms` (experimental, selects platforms for evaluating requirements)                    | Platform transitions for prebuilt wheels and C/Rust sdist builds                                                                       |
 | Virtual dependencies      | Unified `@pypi` hub via `pip.dep` (routes across `pip.parse` hubs with `--venv`)                                                           | `virtual_deps` + `resolutions` (bind any target per binary, including first-party targets)                                             |
-| PEP 735 dependency groups | No group-selection flag in 2.5.0 (named hub package selections in progress in [#3413](https://github.com/bazel-contrib/rules_python/issues/3413)) | `--@pypi//dep_group=<group>` flag                                                                                                      |
+| PEP 735 dependency groups | Not supported (no group-selection flag)                                                                                                    | `--@pypi//dep_group=<group>` flag                                                                                                      |
 
 ### Native `uv.lock` Dependency Resolution
 
