@@ -363,6 +363,9 @@ load("@rules_python//python/cc:py_cc_toolchain.bzl", "py_cc_toolchain")
 
 package(default_visibility = ["//visibility:public"])
 
+# Callers name the interpreter by file label (see resolve_host_interpreter_label).
+exports_files(["{python_bin}"])
+
 # --- Optional interpreter features ---
 
 {feature_targets}

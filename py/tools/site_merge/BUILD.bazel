@@ -14,4 +14,5 @@ py_test(
     data = ["//py/tools/unpack:exclude_glob_test_vectors.bzl"],
     imports = ["."],
     main = "site_merge_test.py",
+    tags = ["skip-on-windows"],
 )

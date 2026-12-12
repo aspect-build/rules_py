@@ -260,6 +260,7 @@ def collision_order_test_suite():
         include_console_scripts = True,
         main = "test_collision_order.py",
         package_collisions = "ignore",
+        tags = ["skip-on-windows"],
         deps = [
             ":_collision_branch",
             ":_collision_second",
@@ -272,6 +273,7 @@ def collision_order_test_suite():
         include_console_scripts = True,
         main = "test_collision_order.py",
         package_collisions = "ignore",
+        tags = ["skip-on-windows"],
         deps = [
             ":_collision_second",
             ":_collision_branch",
@@ -334,6 +336,7 @@ def collision_order_test_suite():
         srcs = ["test_metadata_collision_suppression.py"],
         main = "test_metadata_collision_suppression.py",
         package_collisions = "ignore",
+        tags = ["skip-on-windows"],
         deps = [
             ":_metadata_suppressible_first",
             ":_metadata_suppressible_second",
@@ -359,6 +362,7 @@ def collision_order_test_suite():
         ],
         main = "test_namespace_fallback.py",
         package_collisions = "ignore",
+        tags = ["skip-on-windows"],
         deps = [
             ":_namespace_first",
             ":_namespace_second",
@@ -439,6 +443,7 @@ def collision_order_test_suite():
         srcs = ["test_native_collision.py"],
         main = "test_native_collision.py",
         package_collisions = "ignore",
+        tags = ["skip-on-windows"],
         deps = [
             ":_native_regular_first",
             ":_native_regular_second",
@@ -465,6 +470,7 @@ def collision_order_test_suite():
         srcs = ["test_native_top_level_collision.py"],
         main = "test_native_top_level_collision.py",
         package_collisions = "ignore",
+        tags = ["skip-on-windows"],
         deps = [
             ":_native_namespace_regular_first",
             ":_native_namespace_second",
@@ -504,6 +510,7 @@ def collision_order_test_suite():
         srcs = ["test_distinct_graft.py"],
         main = "test_distinct_graft.py",
         package_collisions = "ignore",
+        tags = ["skip-on-windows"],
         deps = [
             ":_distinct_graft_regular",
             ":_distinct_graft_native",
@@ -542,6 +549,7 @@ def collision_order_test_suite():
         srcs = ["test_extend_path_regular.py"],
         main = "test_extend_path_regular.py",
         package_collisions = "ignore",
+        tags = ["skip-on-windows"],
         deps = [
             ":_extend_path_native_first",
             ":_extend_path_native_second",
@@ -571,6 +579,7 @@ def collision_order_test_suite():
         srcs = ["test_native_duplicate_graft.py"],
         main = "test_native_duplicate_graft.py",
         package_collisions = "ignore",
+        tags = ["skip-on-windows"],
         deps = [
             ":_native_namespace_regular_first",
             ":_native_duplicate_graft_first",

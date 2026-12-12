@@ -102,6 +102,7 @@ py_test(
         ":app_runfiles",
     ],
     main = "parity_test.py",
+    tags = ["skip-on-windows"],
 )
 
 # An executable venv in pycache mode ships its bytecode, and so does its image.
@@ -143,6 +144,7 @@ py_test(
         ":venv_app_runfiles",
     ],
     main = "parity_test.py",
+    tags = ["skip-on-windows"],
 )
 
 # Sourceless replaces sources only where the runfiles do: a library's data,

@@ -55,6 +55,12 @@ _py_test_rule(
     main = "py_image_layer_validator_test.py",
 )
 
+config_setting(
+    name = "lazy_deps_enabled",
+    flag_values = {"//py:enable_lazy_deps": "true"},
+    visibility = ["//visibility:public"],
+)
+
 # Read by each provisioned interpreter's runtime, which adds the bytecode of its
 # standard library under --@rules_py//py:precompile=pycache or =sourceless.
 config_setting(
@@ -86,6 +92,7 @@ bzl_library(
         "//py/private/py_venv:types",
         "//py/private/toolchain:types",
         "@bazel_lib//lib:transitions",
+        "@bazel_skylib//rules:common_settings",
         "@tar.bzl//tar:mtree",
         "@tar.bzl//tar:tar",
     ],
@@ -115,6 +122,7 @@ bzl_library(
     srcs = ["py_library.bzl"],
     deps = [
         ":import_dirs_info",
+        ":lazy_graph",
         ":providers",
         ":pth",
         ":py_info",
@@ -248,13 +256,17 @@ bzl_library(
 )
 
 bzl_library(
-    name = "compression",
-    srcs = ["compression.bzl"],
+    name = "lazy_graph",
+    srcs = ["lazy_graph.bzl"],
+    deps = [
+        "//py/private/type_check:foreign_import_dirs",
+        "@bazel_skylib//rules:common_settings",
+    ],
 )
 
 bzl_library(
-    name = "lazy_graph",
-    srcs = ["lazy_graph.bzl"],
+    name = "compression",
+    srcs = ["compression.bzl"],
 )
 
 bzl_library(

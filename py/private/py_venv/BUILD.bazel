@@ -65,6 +65,7 @@ bzl_library(
     deps = [
         ":types",
         "//py/private:import_dirs_info",
+        "//py/private:lazy_graph",
         "//py/private:py_info",
         "//py/private:py_library",
         "//py/private:py_semantics",

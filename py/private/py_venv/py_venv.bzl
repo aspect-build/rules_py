@@ -29,7 +29,7 @@ load("@bazel_lib//lib:expand_make_vars.bzl", "expand_locations", "expand_variabl
 load("@bazel_lib//lib:paths.bzl", "BASH_RLOCATION_FUNCTION", "to_rlocation_path")
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("//py/private:import_dirs_info.bzl", "ImportDirsInfo")
-load("//py/private:lazy_graph.bzl", "declare_lazy_node")
+load("//py/private:lazy_graph.bzl", "HAS_DORMANT_DEPS", "LAZY_EXECUTABLE_ATTRS", "PyLazyClosureInfo", "check_lazy_closure", "declare_lazy_node", "lazy_closure_info", "lazy_deps_of", "lazy_executable_kwargs")
 load("//py/private:py_info_interop.bzl", "get_transitive_sources", "has_py_info")
 load("//py/private:py_library.bzl", _py_library = "py_library_utils")
 load("//py/private:py_semantics.bzl", _py_semantics = "semantics")
@@ -59,6 +59,7 @@ def _assemble_venv_target(ctx, executable, console_scripts):
     `bin/` entries kept out of `runtime_runfiles` — present for `bazel run` on
     the venv itself, opt-in for consuming launchers.
     """
+    check_lazy_closure(ctx, ctx.attr.deps + lazy_deps_of(ctx))
     py_toolchain = _py_semantics.resolve_toolchain(ctx)
     virtual_resolution = _py_library.resolve_virtuals(ctx)
     imports_depset = _py_library.make_imports_depset(
@@ -175,13 +176,17 @@ def _venv_providers(ctx, venv, import_dirs_info, venv_only, executable = None, i
     the launcher that consumes it decides.
     """
     runfiles = venv.runtime_runfiles.merge(ctx.runfiles(files = venv_only))
-    pyc = compile_pyc(ctx, ctx.files.srcs, ctx.attr.deps + _py_library.resolve_virtuals(ctx).targets)
+    pyc = compile_pyc(ctx, ctx.files.srcs, ctx.attr.deps + lazy_deps_of(ctx) + _py_library.resolve_virtuals(ctx).targets)
     if include_sources:
         sources = pyc.sourceless if precompile == "sourceless" else venv.transitive_sources
         runfiles = runfiles.merge(ctx.runfiles(transitive_files = sources))
     if precompile == "pycache":
         runfiles = runfiles.merge(ctx.runfiles(transitive_files = pyc.all))
-    return [
+
+    # A binary or test may be a dep of another target, whose closure check
+    # must see what this venv carries: its deps and what it materialized.
+    closure = [lazy_closure_info(ctx, [], ctx.attr.deps + lazy_deps_of(ctx))] if HAS_DORMANT_DEPS else []
+    return closure + [
         DefaultInfo(
             files = depset([executable]) if executable != None else None,
             executable = executable,
@@ -211,7 +216,7 @@ def _venv_providers(ctx, venv, import_dirs_info, venv_only, executable = None, i
         coverage_common.instrumented_files_info(
             ctx,
             source_attributes = ["srcs"],
-            dependency_attributes = ["deps"],
+            dependency_attributes = ["deps"] + (["_lazy"] if HAS_DORMANT_DEPS else []),
             extensions = ["py"],
         ),
     ]
@@ -366,6 +371,7 @@ physical, so IDEs can read it, and ignores this attribute.
 })
 
 _lib_attrs.update(**_py_library.attrs)
+_lib_attrs.update(**LAZY_EXECUTABLE_ATTRS)
 _lib_attrs.update(**PYC_ATTRS)
 
 # Attrs only the executable variant reads — launcher template, REPL
@@ -421,7 +427,7 @@ _py_venv = rule(
     exec_groups = TYPE_CHECK_EXEC_GROUPS,
     executable = True,
     cfg = python_transition,
-    provides = [DefaultInfo, ImportDirsInfo, VirtualenvInfo, PycInfo],
+    provides = [DefaultInfo, ImportDirsInfo, VirtualenvInfo, PycInfo] + ([PyLazyClosureInfo] if HAS_DORMANT_DEPS else []),
 )
 
 def _py_venv_lib_rule_impl(ctx):
@@ -454,7 +460,7 @@ _py_venv_lib = rule(
     toolchains = _venv_toolchains,
     exec_groups = TYPE_CHECK_EXEC_GROUPS,
     cfg = python_transition,
-    provides = [DefaultInfo, ImportDirsInfo, VirtualenvInfo, PycInfo],
+    provides = [DefaultInfo, ImportDirsInfo, VirtualenvInfo, PycInfo] + ([PyLazyClosureInfo] if HAS_DORMANT_DEPS else []),
 )
 
 def _wrap_with_debug(rule):
@@ -469,6 +475,14 @@ def _wrap_with_debug(rule):
             Label(":debug_venv_setting"): True,
             "//conditions:default": False,
         })
+        if "lazy_graph" not in kwargs and "lazy_untraced" not in kwargs:
+            kwargs.update(lazy_executable_kwargs(
+                kwargs["name"],
+                kwargs.get("deps"),
+                visibility = kwargs.get("visibility"),
+                testonly = kwargs.get("testonly"),
+                declare_node = True,
+            ))
         return rule(**kwargs)
 
     return helper
@@ -580,6 +594,7 @@ def py_binary_with_venv(py_rule, name, main, srcs = [], pyi_srcs = [], deps = []
     venv_kwargs["srcs"] = srcs
     venv_kwargs["pyi_srcs"] = pyi_srcs
     venv_kwargs["deps"] = deps
+    venv_kwargs.update(lazy_executable_kwargs(name, deps, testonly = testonly))
     venv_kwargs["imports"] = imports
     venv_kwargs["data"] = data
     venv_kwargs["isolated"] = isolated

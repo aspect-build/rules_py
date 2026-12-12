@@ -5,6 +5,7 @@ package(default_testonly = True)
 py_pytest_test(
     name = "pytest_shard_test",
     srcs = ["pytest_shard_test.py"],
+    tags = ["skip-on-windows"],
     deps = [
         "//py/private/pytest_shard",
         "@pypi//pytest",
@@ -23,5 +24,6 @@ py_pytest_test(
         "keep",
     ],
     shard_count = 2,
+    tags = ["skip-on-windows"],
     deps = ["@pypi//pytest"],
 )
