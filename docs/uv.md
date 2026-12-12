@@ -347,6 +347,9 @@ that dependency group or as part of an internal migration or for some other reas
 As a facility each hub's `@<hub>//:defs.bzl` provides a pair of helper macros
 for generating appropriate `target_compatible_with` logics. These helpers return
 case dicts which may either be manipulated or `select()`ed on.
+Under `compatible_with()`, a target is incompatible with a dep_group that only
+other hubs define, but analysis fails for a dep_group that no hub defines, so a
+typo is not silently skipped.
 
 ```
 load("@pypi//:defs.bzl", "compatible_with", "incompatible_with")
