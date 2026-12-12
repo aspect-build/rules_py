@@ -1,9 +1,11 @@
 import os
+import sys
+from pathlib import Path
 
-# `expose_venv = True` variant of the VIRTUAL_ENV assertion in
-# test_env_vars.py: here the sibling venv is the public, runnable
-# `:test_virtual_env_exposed.venv` target. The merged runtime env must
-# still point VIRTUAL_ENV at the venv root (rootpath form).
-_expected = "py/tests/py-test/.test_virtual_env_exposed.venv"
+_expected_suffix = "/py/tests/py-test/.test_virtual_env_exposed.venv"
 _actual = os.environ.get("VIRTUAL_ENV")
-assert _actual == _expected, f"Expected VIRTUAL_ENV '{_expected}', but got '{_actual}'"
+assert _actual is not None and os.path.isabs(_actual), f"Expected absolute VIRTUAL_ENV, got '{_actual}'"
+assert _actual == sys.prefix, f"Expected VIRTUAL_ENV '{sys.prefix}', but got '{_actual}'"
+assert Path(_actual).as_posix().endswith(_expected_suffix), (
+    f"Expected VIRTUAL_ENV ending with '{_expected_suffix}', got '{_actual}'"
+)

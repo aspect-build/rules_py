@@ -16,7 +16,30 @@ def munge_venv_name(target_package: str, virtualenv_name: str) -> str:
         acc += "+"
     acc += virtualenv_name.lstrip(".")
     return "." + acc
-    
+
+
+def resolve_virtualenv(
+    runfiles_dir: Path,
+    workspace: str,
+    virtual_env: str,
+) -> tuple[Path, Path]:
+    """Resolve `VIRTUAL_ENV` to `(virtualenv_relative, virtualenv_home)`."""
+    venv_path = Path(virtual_env)
+    if venv_path.is_absolute():
+        try:
+            relative = venv_path.relative_to(runfiles_dir)
+        except ValueError:
+            real_runfiles = Path(os.path.realpath(runfiles_dir))
+            real_venv = Path(os.path.realpath(venv_path.parent)) / venv_path.name
+            try:
+                relative = real_venv.relative_to(real_runfiles)
+            except ValueError:
+                return venv_path, venv_path
+        return relative, runfiles_dir / relative
+
+    relative = Path(workspace, venv_path)
+    return relative, runfiles_dir / relative
+
 
 if __name__ == "__main__":
     try:
@@ -30,11 +53,11 @@ if __name__ == "__main__":
             "py_venv_link RUNFILES_DIR is not a directory: {}".format(runfiles_dir)
         )
 
-    virtualenv_relative = Path(
+    virtualenv_relative, virtualenv_home = resolve_virtualenv(
+        runfiles_dir,
         os.environ["BAZEL_WORKSPACE"],
         os.environ["VIRTUAL_ENV"],
     )
-    virtualenv_home = runfiles_dir / virtualenv_relative
     if not virtualenv_home.is_dir():
         raise SystemExit(
             "py_venv_link virtualenv is not a directory: {}".format(virtualenv_home)
