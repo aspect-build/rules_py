@@ -11,6 +11,7 @@ bzl_library(
     deps = [
         "//py/private:import_dirs_info",
         "//py/private:py_info",
+        "//py/private:wheel_layout",
         "//uv/private:source_built_wheel",
     ],
 )
@@ -25,6 +26,7 @@ bzl_library(
     name = "metadata",
     srcs = ["metadata.bzl"],
     deps = [
+        "//py/private:wheel_layout",
         "//uv/private:normalize_name",
         "//uv/private:parse_whl_name",
     ],

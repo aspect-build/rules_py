@@ -1,5 +1,6 @@
 load("@bazel_lib//lib:write_source_files.bzl", "write_source_files")
 load("//py/private/py_venv:defs.bzl", "py_venv", "py_venv_exec")
+load(":wheel_layout_test.bzl", "wheel_layout_test_suite")
 
 package(default_testonly = True)
 
@@ -46,3 +47,5 @@ write_source_files(
         "snapshots/venv.launcher.sh": ":extract_venv_launcher",
     },
 )
+
+wheel_layout_test_suite()
