@@ -10,7 +10,7 @@
 > [!WARNING]
 > **This is the 2.x ALPHA branch.** APIs and behavior may change without notice. For stable documentation, see the [1.x branch](https://github.com/aspect-build/rules_py/tree/1.x).
 
-`rules_py` is a high-performance alternative to [rules_python](https://github.com/bazelbuild/rules_python), the
+`rules_py` is a high-performance alternative to [rules_python](https://github.com/bazel-contrib/rules_python), the
 reference Python ruleset for Bazel.
 
 It provides drop-in replacements for `py_binary`, `py_library`, and `py_test` that prioritize:
@@ -27,23 +27,17 @@ RBE) environments.
 
 ## Advantages Over `rules_python`
 
-| Feature                   | rules_python                                                                                            | rules_py                                                                                                                 |
-|:--------------------------|:--------------------------------------------------------------------------------------------------------|:-------------------------------------------------------------------------------------------------------------------------|
-| Dependency resolution     | `pip.parse` (repo rules, loading phase)                                                                 | Build-action wheel installs (`whl_install`)                                                                              |
-| uv integration            | `uv pip compile` → `requirements.txt` → `pip.parse`                                                     | Native `uv.lock` consumption                                                                                             |
-| Cross-platform lockfile   | `requirements.txt` (`uv.lock` via `uv pip compile`)                                                     | Native single `uv.lock` consumption                                                                                      |
-| sdist / PEP 517 builds    | Not supported ([#2410](https://github.com/bazel-contrib/rules_python/issues/2410), open since Nov 2024) | Build actions (`pep517_whl`, `pep517_native_whl`)                                                                        |
-| Interpreter provisioning  | Download via rules_python extension                                                                     | Own [python-build-standalone](https://github.com/astral-sh/python-build-standalone) extension — no rules_python required |
-| Site-packages layout      | Standard `site-packages` layout (flag-enabled)                                                          | Standard `site-packages` symlink tree                                                                                    |
-| Cross-compilation         | Limited                                                                                                 | Native platform transitions (e.g. arm64 image on amd64 host)                                                             |
-| Virtual dependencies      | No                                                                                                      | `virtual_deps` — swap implementations at binary level                                                                    |
-| PEP 735 dependency groups | No                                                                                                      | `--@pypi//dep_group=prod` flag                                                                                                |
-
-> [!NOTE]
-> **rules_python's uv support**: `rules_python`'s uv integration runs `uv pip compile` as a build action to
-> generate a `requirements.txt`—it is a faster `pip-compile` replacement. The result still feeds into `pip.parse()` →
-> `whl_library` repository rules at loading phase. There is no `uv.lock` consumption; the rules_python maintainer has
-> [suggested](https://github.com/bazel-contrib/rules_python/discussions/3391) this work belongs in a dedicated project.
+| Feature                   | rules_python (2.5.0)                                                                                                                       | rules_py                                                                                                                               |
+|:--------------------------|:-------------------------------------------------------------------------------------------------------------------------------------------|:---------------------------------------------------------------------------------------------------------------------------------------|
+| Dependency resolution     | `pip.parse` via repository rules (`whl_library`)                                                                                           | Build-action wheel installs (`whl_install`)                                                                                            |
+| uv integration            | `pip.parse(uv_lock = ...)` and `uv` lock rule (`requirements.txt` or `uv.lock`)                                                            | Native `uv.lock` consumption via `uv.project`                                                                                          |
+| Cross-platform lockfile   | Single `uv.lock` (per Python version in `pip.parse`) or per-platform `requirements.txt`                                                    | Single `uv.lock` across platforms and Python versions                                                                                  |
+| sdist / PEP 517 builds    | Host repository-rule builds via `pip`; build-action builds tracked in [#2410](https://github.com/bazel-contrib/rules_python/issues/2410)   | Sandboxed build actions (`pep517_whl`, `pep517_native_whl`)                                                                            |
+| Interpreter provisioning  | [python-build-standalone](https://github.com/astral-sh/python-build-standalone) via `python` extension                                     | Own [python-build-standalone](https://github.com/astral-sh/python-build-standalone) extension (no `rules_python` toolchain setup needed) |
+| Site-packages layout      | Symlinked `site-packages` venv (opt-in via `--venvs_site_packages=yes`)                                                                    | Symlinked `site-packages` venv by default (plus opt-in indexed imports)                                                                |
+| Cross-compilation         | Platform transitions for prebuilt wheels (`pip.parse.target_platforms`)                                                                    | Platform transitions for prebuilt wheels and C/Rust sdist builds                                                                       |
+| Virtual dependencies      | Unified `@pypi` hub via `pip.dep` (routes across `pip.parse` hubs with `--venv`)                                                           | `virtual_deps` + `resolutions` (bind any target per binary, including first-party targets)                                             |
+| PEP 735 dependency groups | No group-selection flag in 2.5.0 (named hub package selections in progress in [#3413](https://github.com/bazel-contrib/rules_python/issues/3413)) | `--@pypi//dep_group=<group>` flag                                                                                                      |
 
 ### Native `uv.lock` Dependency Resolution
 
@@ -56,8 +50,9 @@ a Rust-native Python package resolver.
   cross-platform builds (e.g. building Linux `aarch64` wheels on a macOS `x86_64` host)
 - **Native `uv.lock` parsing**: Consumes `uv.lock` directly; no `requirements.txt` generation step
 - **Universal lockfiles**: A single `uv.lock` works across all platforms
-- **sdist / PEP 517 builds**: Build source distributions as Bazel actions (rules_python has no equivalent;
-  [#2410](https://github.com/bazel-contrib/rules_python/issues/2410) open since November 2024)
+- **sdist / PEP 517 builds**: Build source distributions as sandboxed Bazel actions (`rules_python` currently builds
+  sdists in a host repository rule; build-action sdist builds are tracked in
+  [#2410](https://github.com/bazel-contrib/rules_python/issues/2410))
 - **PEP 735 dependency groups**: Define `prod`, `dev`, `test` dependency groups and switch between them with a flag
 - **Editable requirements**: Override locked packages with local `py_library` targets via `uv.override_package()`
 - **Lazy downloads**: Wheel installation happens during the build phase, not repository loading—fully compatible with private
