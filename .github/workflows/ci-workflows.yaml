@@ -98,6 +98,7 @@ jobs:
                 - { path: "e2e/rules-python-protobuf", slug: "e2e-rules-python-protobuf" }
                 - { path: "e2e/rules-lint-ty", slug: "e2e-rules-lint-ty" }
                 - { path: "e2e/lazy-deps", slug: "e2e-lazy-deps" }
+                - { path: "e2e/wheel-process", slug: "e2e-wheel-process" }
                 - { path: "examples/debugger", slug: "examples-debugger" }
                 - { path: "examples/dev_deps", slug: "examples-dev_deps" }
                 - { path: "examples/django", slug: "examples-django" }

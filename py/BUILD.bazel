@@ -204,6 +204,16 @@ bzl_library(
 )
 
 bzl_library(
+    name = "experimental",
+    srcs = ["experimental.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//py/private/experimental:manylinux",
+        "//py/private/experimental:wheel",
+    ],
+)
+
+bzl_library(
     name = "config",
     srcs = ["config.bzl"],
     visibility = ["//visibility:public"],
