@@ -1,0 +1,134 @@
+load("//py:defs.bzl", "py_binary", "py_library", "py_pex_binary", "py_test")
+load("//py/tests:analysis_failure_test.bzl", "analysis_failure_test")
+load("//py/tests/type-check:type_check_test.bzl", "checked_test")
+load(":custom_wheel.bzl", "custom_wheel")
+
+package(default_testonly = True)
+
+custom_wheel(
+    name = "custom_core",
+    data_subdir = "data",
+    role = "core",
+    site_packages_subdir = "site-packages",
+)
+
+custom_wheel(
+    name = "custom_ext",
+    data_subdir = "data",
+    role = "ext",
+    site_packages_subdir = "site-packages",
+    deps = [":custom_core"],
+)
+
+py_test(
+    name = "venv_layout_test",
+    srcs = ["venv_layout_test.py"],
+    include_console_scripts = True,
+    main = "venv_layout_test.py",
+    type_check = False,
+    deps = [":custom_ext"],
+)
+
+py_binary(
+    name = "pex_main_bin",
+    srcs = ["pex_main.py"],
+    main = "pex_main.py",
+    deps = [":custom_core"],
+)
+
+py_pex_binary(
+    name = "pex_main",
+    binary = ":pex_main_bin",
+    python_interpreter_constraints = [],
+)
+
+py_test(
+    name = "pex_layout_test",
+    srcs = ["pex_layout_test.py"],
+    data = [":pex_main"],
+    env = {"PEX_BIN": "$(rootpath :pex_main)"},
+    main = "pex_layout_test.py",
+)
+
+# Flat install tree where site-packages and data live directly at the root
+# (site_packages_subdir = "", data_subdir = "").
+custom_wheel(
+    name = "flat_core",
+    data_subdir = "",
+    role = "core",
+    site_packages_subdir = "",
+)
+
+custom_wheel(
+    name = "flat_ext",
+    data_subdir = "",
+    role = "ext",
+    site_packages_subdir = "",
+    deps = [":flat_core"],
+)
+
+py_test(
+    name = "flat_venv_layout_test",
+    srcs = ["venv_layout_test.py"],
+    include_console_scripts = True,
+    main = "venv_layout_test.py",
+    type_check = False,
+    deps = [":flat_ext"],
+)
+
+py_binary(
+    name = "flat_pex_main_bin",
+    srcs = ["pex_main.py"],
+    main = "pex_main.py",
+    deps = [":flat_core"],
+)
+
+py_pex_binary(
+    name = "flat_pex_main",
+    binary = ":flat_pex_main_bin",
+    python_interpreter_constraints = [],
+)
+
+py_test(
+    name = "flat_pex_layout_test",
+    srcs = ["pex_layout_test.py"],
+    data = [":flat_pex_main"],
+    env = {"PEX_BIN": "$(rootpath :flat_pex_main)"},
+    main = "pex_layout_test.py",
+)
+
+py_library(
+    name = "typed_consumer",
+    srcs = ["typed_consumer.py"],
+    deps = [":custom_core"],
+)
+
+checked_test(
+    name = "type_check_import_dirs_test",
+    argv_fragments = ["custom_core.install/site-packages"],
+    target_under_test = ":typed_consumer",
+)
+
+custom_wheel(
+    name = "bad_site_packages_subdir",
+    site_packages_subdir = "../escape",
+    tags = ["manual"],
+)
+
+analysis_failure_test(
+    name = "bad_site_packages_subdir_test",
+    expected_error = "declares invalid site_packages_subdir",
+    target_under_test = ":bad_site_packages_subdir",
+)
+
+custom_wheel(
+    name = "bad_data_subdir",
+    data_subdir = "/abs",
+    tags = ["manual"],
+)
+
+analysis_failure_test(
+    name = "bad_data_subdir_test",
+    expected_error = "declares invalid data_subdir",
+    target_under_test = ":bad_data_subdir",
+)
