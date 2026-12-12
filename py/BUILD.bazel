@@ -126,6 +126,15 @@ label_flag(
     visibility = ["//visibility:public"],
 )
 
+# Materializes the `lazy_deps` of py_library into the executables that reach
+# them. Needs --experimental_dormant_deps; without it, or with it alone,
+# `lazy_deps` join `deps` and no executable resolves a `.lazy` node.
+bool_flag(
+    name = "enable_lazy_deps",
+    build_setting_default = False,
+    visibility = ["//visibility:public"],
+)
+
 # The `.lazy` node for a dep that is not a py_library and has no lazy imports:
 # `alias(name = "<dep>.lazy", actual = "@rules_py//py:no_lazy_graph")` beside it.
 # An empty filegroup without --experimental_dormant_deps, so those aliases resolve.
