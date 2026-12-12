@@ -1,0 +1,21 @@
+load("@rules_py//py:defs.bzl", "py_test")
+
+py_test(
+    name = "older",
+    srcs = ["test_version.py"],
+    args = ["5.0"],
+    dep_group = "runtime",
+    main = "test_version.py",
+    python_version = "3.11",
+    deps = ["@pypi_name_collision_older//cowsay"],
+)
+
+py_test(
+    name = "newer",
+    srcs = ["test_version.py"],
+    args = ["6.1"],
+    dep_group = "runtime",
+    main = "test_version.py",
+    python_version = "3.11",
+    deps = ["@pypi_name_collision_newer//cowsay"],
+)

@@ -1,0 +1,16 @@
+"""Regression for #1093: two uv projects with the same name in different hubs."""
+
+uv = use_extension("@rules_py//uv:extensions.bzl", "uv")
+uv.declare_hub(hub_name = "pypi_name_collision_older")
+uv.declare_hub(hub_name = "pypi_name_collision_newer")
+uv.project(
+    hub_name = "pypi_name_collision_older",
+    lock = "//uv-project-name-collision-1093/older:uv.lock",
+    pyproject = "//uv-project-name-collision-1093/older:pyproject.toml",
+)
+uv.project(
+    hub_name = "pypi_name_collision_newer",
+    lock = "//uv-project-name-collision-1093/newer:uv.lock",
+    pyproject = "//uv-project-name-collision-1093/newer:pyproject.toml",
+)
+use_repo(uv, "pypi_name_collision_newer", "pypi_name_collision_older")
