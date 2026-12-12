@@ -103,8 +103,7 @@ string_flag(
 # `sourceless` ships unoptimized (`optimize=0`) colocated bytecode in place of
 # the sources it compiled (so `-O` and `PYTHONOPTIMIZE` have no effect on
 # sourceless modules), except in tests and `py_pex_binary` targets, which
-# resolve to `pycache`. It applies to target configurations; exec tools stay
-# `off`.
+# resolve to `pycache`, and in exec tools, which stay `off`.
 string_flag(
     name = "precompile",
     build_setting_default = "off",

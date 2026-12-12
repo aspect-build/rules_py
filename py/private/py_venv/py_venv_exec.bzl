@@ -32,6 +32,23 @@ def _single_venv(value):
         return value[0]
     return value
 
+def _colocated_entrypoint(main, venv_pyc):
+    """Return `main`'s colocated `.pyc`, searching `sourceless` when `colocated` misses.
+
+    `colocated` holds direct sources and direct deps' own sources; a `main`
+    compiled by a transitive dep is still present in `venv_pyc.sourceless`
+    at the same runfiles directory with `<stem>.pyc`. A `main` nothing
+    compiled falls back to `main`.
+    """
+    found = venv_pyc.colocated.get(main.short_path)
+    if found != None:
+        return found
+    expected = main.short_path[:-3] + ".pyc"
+    for candidate in venv_pyc.sourceless.to_list():
+        if candidate.short_path == expected:
+            return candidate
+    return main
+
 def _py_venv_exec_impl(ctx):
     # The launcher itself doesn't need a python toolchain — it just
     # exec's the sibling venv's `bin/python`, whose path was already
@@ -122,11 +139,7 @@ def _py_venv_exec_impl(ctx):
     entrypoint = main
     if precompile == "sourceless":
         venv_pyc = venv[PycInfo]
-
-        # A main nothing compiled (another package, a generated file of
-        # another target) ships as its source, like any other uncompiled
-        # source of the sourceless set.
-        entrypoint = venv_pyc.colocated.get(main.short_path, main)
+        entrypoint = _colocated_entrypoint(main, venv_pyc)
         import_sources = venv_pyc.sourceless
         venv_runfiles = vinfo.sourceless_runtime_runfiles
     embedded_args, transformed_args = launcher.append_runfile(

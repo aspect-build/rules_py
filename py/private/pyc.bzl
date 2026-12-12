@@ -103,17 +103,19 @@ def precompile_mode(ctx):
 
     Returns:
         `"off"`, `"pycache"` or `"sourceless"`: the `precompile` attribute,
-        else the flag, which applies to target configurations only, so exec
-        tools stay `"off"` unless their attribute says otherwise;
-        `"pycache"` in place of `"sourceless"` under `bazel coverage`, which
-        needs the sources, for a rule whose `sourceless_as_pycache` is set,
-        and for a test whose `"sourceless"` comes from the flag rather than
-        its own attribute.
+        else the flag, with `"sourceless"` applying to target configurations
+        only so exec tools stay `"off"` under `"sourceless"` (while `"pycache"`
+        reaches exec tools too); `"pycache"` in place of `"sourceless"` under
+        `bazel coverage`, which needs the sources, for a rule whose
+        `sourceless_as_pycache` is set, and for a test whose `"sourceless"`
+        comes from the flag rather than its own attribute.
     """
     mode = ctx.attr.precompile
     from_flag = not mode
     if from_flag:
-        mode = "off" if ctx.configuration.is_tool_configuration() else ctx.attr._precompile_flag[BuildSettingInfo].value
+        mode = ctx.attr._precompile_flag[BuildSettingInfo].value
+        if mode == "sourceless" and ctx.configuration.is_tool_configuration():
+            mode = "off"
     if mode != "sourceless":
         return mode
     if ctx.configuration.coverage_enabled or getattr(ctx.attr, "sourceless_as_pycache", False):
