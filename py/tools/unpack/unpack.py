@@ -277,7 +277,6 @@ def install_wheel(
     site_packages = into / "lib" / ("python" + python_version) / "site-packages"
     bin_dir = into / "bin"
     site_packages.mkdir(parents=True, exist_ok=True)
-    bin_dir.mkdir(parents=True, exist_ok=True)
     installed: dict[Path, tuple[str, str] | None] = {}
     seen_members: set[str] = set()
     original_import_roots: set[str] = set()

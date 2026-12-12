@@ -86,6 +86,7 @@ bzl_library(
         "//py/private/py_venv:types",
         "//py/private/toolchain:types",
         "@bazel_lib//lib:transitions",
+        "@bazel_skylib//rules:common_settings",
         "@tar.bzl//tar:mtree",
         "@tar.bzl//tar:tar",
     ],
