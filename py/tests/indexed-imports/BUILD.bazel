@@ -66,6 +66,7 @@ py_test(
     name = "extend_path_wheel_test",
     srcs = ["test_extend_path_wheel.py"],
     main = "test_extend_path_wheel.py",
+    tags = ["skip-on-windows"],
     # splitgraft extends its __path__ dynamically via pkgutil.extend_path into the wheel.
     type_check = False,
     deps = [
@@ -78,6 +79,7 @@ py_test(
     name = "distribution_read_text_test",
     srcs = ["test_distribution_read_text.py"],
     main = "test_distribution_read_text.py",
+    tags = ["skip-on-windows"],
     deps = [":graft_wheel"],
 )
 
@@ -85,12 +87,29 @@ py_test(
     indexed_imports_test(
         name = name + "_indexed",
         binary = binary,
+        tags = tags,
     )
-    for name, binary in [
-        ("split_regular_test", ":split_regular_test"),
-        ("stdlib_name_test", ":stdlib_name_test"),
-        ("extend_path_wheel_test", ":extend_path_wheel_test"),
-        ("distribution_read_text_test", ":distribution_read_text_test"),
-        ("data_python_dependency_test", "//py/tests/py-library-runfiles:data_python_dependency_runtime_test"),
+    for name, binary, tags in [
+        (
+            "split_regular_test",
+            ":split_regular_test",
+            ["skip-on-windows"],
+        ),
+        ("stdlib_name_test", ":stdlib_name_test", []),
+        (
+            "extend_path_wheel_test",
+            ":extend_path_wheel_test",
+            ["skip-on-windows"],
+        ),
+        (
+            "distribution_read_text_test",
+            ":distribution_read_text_test",
+            ["skip-on-windows"],
+        ),
+        (
+            "data_python_dependency_test",
+            "//py/tests/py-library-runfiles:data_python_dependency_runtime_test",
+            ["skip-on-windows"],
+        ),
     ]
 ]

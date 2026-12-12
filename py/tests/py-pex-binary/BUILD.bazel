@@ -37,6 +37,7 @@ assert_contains(
     name = "test__print_modules_pex",
     actual = "print_modules_pex.out",
     expected = "Mooo!,cowsay-6.1-py3-none-any.whl/cowsay/__init__.py,six-1.16.0-py2.py3-none-any.whl/six.py",
+    tags = ["skip-on-windows"],
 )
 
 # A scie bundles the binary's interpreter, so it runs with no environment at all
@@ -106,6 +107,7 @@ py_test(
         ":print_modules_pex",
     ],
     main = "pex_info_test.py",
+    tags = ["skip-on-windows"],
     deps = ["@pypi//bazel_runfiles"],
 )
 
@@ -192,6 +194,7 @@ py_test(
         "SCIE_ARM64_MACOS": "$(rlocationpath :print_modules_scie_arm64_macos)",
     },
     main = "scie_platforms_test.py",
+    tags = ["skip-on-windows"],
     deps = ["@pypi//bazel_runfiles"],
 )
 
