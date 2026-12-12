@@ -8,24 +8,24 @@ could never derive the `.lazy` node's deps.
 load(":lazy_graph.bzl", "HAS_DORMANT_DEPS", "LAZY_DEPS_ENABLED", "declare_lazy_node", "dep_labels", "is_select")
 load(":py_library.bzl", _py_library_rule = "py_library")
 
-def py_library(name, lazy_deps = [], **kwargs):
+def py_library(name, lazy_deps = [], type_deps = [], **kwargs):
     """A Python library: sources, their deps, and the imports they leave out of the build graph.
 
-    `deps` are imports run when a module loads; they must be acyclic.
-    `lazy_deps` name imports Python resolves later, inside function bodies,
-    which may form cycles.
+    `deps` are imports run when a module loads; they must be acyclic. Two more
+    attributes name imports Python resolves later, which may form cycles.
 
     With `--experimental_dormant_deps` and `--@rules_py//py:enable_lazy_deps`,
     they become dormant dependencies of a sibling `<name>.lazy` node (tagged
     `manual`), which records them without an edge and summarizes those
-    reachable through `deps`. Without both flags, `lazy_deps` join `deps`, so a
-    build behaves as if they had been listed there: an acyclic one works, a
-    cyclic one fails as it always has.
+    reachable through `deps`. Without both flags, `lazy_deps` join `deps` and
+    `type_deps` join `pyi_deps`, so a build behaves as if they had been listed
+    there: an acyclic one works, a cyclic one fails as it always has.
 
     A `py_binary`, `py_test` or `py_venv` that depends on the library
     materializes the `lazy_deps` its `deps` reach: they join its runfiles,
     `sys.path` and venv like any other dependency, so a deferred import
-    resolves hermetically. Since materialization follows one lazy edge, an
+    resolves hermetically. Their `type_deps` reach only its type-checking
+    fields, never its runfiles. Since materialization follows one lazy edge, an
     executable fails analysis when a library its lazy graph reaches lists a
     lazy dependency that nothing else in its closure brings, and names what to
     add. The graph reaches the deps of the executable's repository that are
@@ -45,12 +45,28 @@ def py_library(name, lazy_deps = [], **kwargs):
             cycles with this one. Until materialization can follow one lazy edge
             to the next, list the transitive closure: if `:b` lazily imports
             `:c`, a library that lazily imports `:b` lists both.
+        type_deps: Libraries imported only under `if TYPE_CHECKING:`, which may
+            form cycles with this one. The library itself cannot consume them:
+            consuming means depending, and a library that depended on a module
+            that imports it back would be the very cycle Bazel rejects, so
+            under `--experimental_dormant_deps` a library with `type_deps`
+            skips its own type check by default (an explicit `type_check = True`
+            overrides). They are consumed by a terminal target, one nothing
+            else depends on: a `py_binary` or `py_test` materializes them into
+            `PyInfo.transitive_pyi_files`, `PyInfo.pyi_imports`, and
+            `ImportDirsInfo.pyi_import_dirs` — feeding `--@rules_py//py:type_check`
+            on the executable the same way `pyi_deps` do — and a `py_venv`
+            carries them in the same fields of `VirtualenvInfo` and
+            `ImportDirsInfo`; they never reach runfiles. The same one-edge
+            limit as `lazy_deps` applies, but nothing checks it: a missing
+            entry only hides types from the checker.
         **kwargs: Attributes of the `py_library` rule: `srcs`, `deps`,
             `pyi_deps`, `pyi_srcs`, `data`, `imports`, `resolutions`,
             `type_check`, `virtual_deps` and the common attributes.
     """
     if not HAS_DORMANT_DEPS:
         kwargs["deps"] = _plus(kwargs.get("deps"), lazy_deps)
+        kwargs["pyi_deps"] = _plus(kwargs.get("pyi_deps"), type_deps)
         _py_library_rule(name = name, **kwargs)
         return
 
@@ -62,9 +78,19 @@ def py_library(name, lazy_deps = [], **kwargs):
             LAZY_DEPS_ENABLED: [],
             "//conditions:default": lazy_deps,
         }))
-
-        # A library's dormant lazy_deps are not in its dependency graph until an
-        # executable materializes them, so its imports of them can't be checked here.
+    type_deps = type_deps or []
+    pyi_deps = kwargs.pop("pyi_deps", None)
+    if type_deps:
+        pyi_deps = _plus(pyi_deps, select({
+            LAZY_DEPS_ENABLED: [],
+            "//conditions:default": type_deps,
+        }))
+    if pyi_deps != None:
+        kwargs["pyi_deps"] = pyi_deps
+    if lazy_deps or type_deps:
+        # A library's dormant lazy_deps and type_deps are not in its dependency
+        # graph until an executable materializes them, so its imports of them
+        # can't be checked here.
         kwargs.setdefault("type_check", False)
     _py_library_rule(
         name = name,
@@ -78,6 +104,7 @@ def py_library(name, lazy_deps = [], **kwargs):
         name,
         eager_deps,
         lazy_deps = lazy_deps,
+        type_deps = type_deps,
         visibility = kwargs.get("visibility"),
         testonly = kwargs.get("testonly"),
     )

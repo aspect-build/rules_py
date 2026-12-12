@@ -1,0 +1,90 @@
+load("@rules_py//py:defs.bzl", "py_library", "py_test")
+load("//runtime:type_check_test.bzl", "checked_test", "unchecked_test")
+load(":types_test.bzl", "type_deps_test")
+
+py_library(
+    name = "init",
+    srcs = ["__init__.py"],
+    imports = [".."],
+)
+
+# A type-only library with its own import root so PyTypeCheck's search paths
+# prove pyi_import_dirs flowed through _lazy_types.
+py_library(
+    name = "y_stub",
+    srcs = ["stub_root/y_stub.py"],
+    imports = ["stub_root"],
+)
+
+# x and y import each other only under `if TYPE_CHECKING:`.
+py_library(
+    name = "x",
+    srcs = ["x.py"],
+    type_deps = [
+        ":y",
+        ":y_stub",
+    ],
+    deps = [":init"],
+)
+
+py_library(
+    name = "y",
+    srcs = ["y.py"],
+    type_deps = [":x"],
+    deps = [":init"],
+)
+
+# Depends on x alone: y and y_stub reach it only through the type_deps of x.
+py_test(
+    name = "runtime_test",
+    srcs = ["runtime_test.py"],
+    deps = [":x"],
+)
+
+# Manual negative target built by test.sh under --@rules_py//py:type_check:
+# passes int where X.pair expects Y | None.
+py_test(
+    name = "ill_typed_test",
+    srcs = ["ill_typed_test.py"],
+    tags = ["manual"],
+    deps = [":x"],
+)
+
+type_deps_test(
+    name = "type_deps_test",
+    target_under_test = ":runtime_test",
+    type_only = [
+        "typeonly/stub_root/y_stub.py",
+        "typeonly/y.py",
+    ],
+)
+
+# Under --experimental_dormant_deps, a py_library with type_deps skips type
+# checking by default, while an explicit type_check = True opts back in.
+unchecked_test(
+    name = "type_deps_library_unchecked_by_default_test",
+    target_under_test = ":x",
+)
+
+py_library(
+    name = "z_checked_type_deps",
+    srcs = ["z.py"],
+    type_check = True,
+    type_deps = [":y"],
+    deps = [":init"],
+)
+
+checked_test(
+    name = "type_deps_library_explicit_type_check_test",
+    argv_fragments = ["typeonly/z.py"],
+    target_under_test = ":z_checked_type_deps",
+)
+
+checked_test(
+    name = "type_deps_validation_search_path_test",
+    argv_fragments = [
+        "--extra-search-path=typeonly/stub_root",
+        "typeonly/runtime_test.py",
+    ],
+    target_under_test = ":_runtime_test.venv",
+)
