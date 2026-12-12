@@ -244,7 +244,7 @@ def collect_activated_extras(
     for group_name in dep_groups:
         resolved_specs = default_specs + resolve_dependency_group_specs(dep_groups, group_name)
 
-        group_preferences = dict(lockfile_group_versions.get(group_name, {}))
+        group_preferences = dict(lockfile_group_versions.get(normalize_name(group_name), {}))
 
         direct_versions = {}
         for spec in resolved_specs:
