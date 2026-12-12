@@ -1,4 +1,4 @@
-load("//py:defs.bzl", "py_binary", "py_library", "py_pex_binary", "py_pytest_test", "py_test", "py_unittest_test", "py_venv")
+load("//py:defs.bzl", "py_binary", "py_image_layer", "py_library", "py_pex_binary", "py_pytest_test", "py_test", "py_unittest_test", "py_venv")
 load("//py/tests:analysis_failure_test.bzl", "analysis_failure_test")
 load(":compile_actions_test.bzl", "one_compile_per_source_test")
 load(":defs.bzl", "precompile_under_coverage", "precompile_under_sourceless_flag")
@@ -155,6 +155,34 @@ py_test(
     imports = ["."],
     main = "//py/tests/pyc/sourceless/entry:entry.py",
     precompile = "sourceless",
+)
+
+py_library(
+    name = "deep_main_wrapper",
+    deps = ["//py/tests/pyc/sourceless/entry:deep_entry_lib"],
+)
+
+py_binary(
+    name = "deep_main_app",
+    main = "//py/tests/pyc/sourceless/entry:deep_entry.py",
+    precompile = "sourceless",
+    tags = ["manual"],
+    deps = [":deep_main_wrapper"],
+)
+
+py_image_layer(
+    name = "deep_main_layers",
+    binary = ":deep_main_app",
+    tags = ["manual"],
+)
+
+py_test(
+    name = "deep_main_test",
+    data = [":deep_main_layers"],
+    env = {"LAYERS": "$(rootpaths :deep_main_layers)"},
+    main = "//py/tests/pyc/sourceless/entry:deep_entry.py",
+    precompile = "sourceless",
+    deps = [":deep_main_wrapper"],
 )
 
 py_unittest_test(
