@@ -3,5 +3,5 @@ module(name = "default_tools_dependency")
 bazel_dep(name = "rules_py")
 
 tools = use_extension("@rules_py//py:extensions.bzl", "py_tools")
-tools.rules_py_tools()
+tools.rules_py_tools(ty_version = "0.0.0-not-a-ty-version")
 use_repo(tools, "rules_py_tools")
