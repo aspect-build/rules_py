@@ -261,6 +261,177 @@ collect_activated_extras_transitive_remap_test = unittest.make(
     _collect_activated_extras_transitive_remap_test_impl,
 )
 
+def _collect_activated_extras_keeps_project_dependencies_in_groups_test_impl(ctx):
+    """Dependency groups don't replace project dependencies through their existence."""
+    env = unittest.begin(ctx)
+    project_data = {
+        "project": {
+            "name": "test_project",
+            "dependencies": ["base"],
+        },
+        "dependency-groups": {
+            "prod": ["runtime"],
+            "dev": [
+                {"include-group": "prod"},
+                "devtool",
+            ],
+        },
+    }
+    default_versions = {
+        name: ("lock", name, "1.0.0", "__base__")
+        for name in ["base", "runtime", "devtool"]
+    }
+    graph = {
+        ("lock", name, "1.0.0", "__base__"): {}
+        for name in ["base", "runtime", "devtool"]
+    }
+
+    configuration_names, activated_extras = collect_activated_extras(
+        "//:pyproject.toml",
+        "lock",
+        project_data,
+        {"package": []},
+        default_versions,
+        graph,
+    )
+
+    base = ("lock", "base", "1.0.0", "__base__")
+    runtime = ("lock", "runtime", "1.0.0", "__base__")
+    devtool = ("lock", "devtool", "1.0.0", "__base__")
+
+    asserts.equals(env, {"prod": 1, "dev": 1}, configuration_names)
+    asserts.true(env, "prod" in activated_extras[base])
+    asserts.true(env, "dev" in activated_extras[base])
+    asserts.true(env, "prod" in activated_extras[runtime])
+    asserts.true(env, "dev" in activated_extras[runtime])
+    asserts.false(env, "prod" in activated_extras[devtool])
+    asserts.true(env, "dev" in activated_extras[devtool])
+
+    _configuration_names, group_only_extras = collect_activated_extras(
+        "//:pyproject.toml",
+        "lock",
+        project_data,
+        {"package": []},
+        default_versions,
+        graph,
+        include_project_dependencies = False,
+    )
+
+    asserts.false(env, base in group_only_extras)
+    asserts.true(env, "prod" in group_only_extras[runtime])
+    asserts.true(env, "dev" in group_only_extras[runtime])
+    asserts.false(env, "prod" in group_only_extras[devtool])
+    asserts.true(env, "dev" in group_only_extras[devtool])
+
+    return unittest.end(env)
+
+collect_activated_extras_keeps_project_dependencies_in_groups_test = unittest.make(
+    _collect_activated_extras_keeps_project_dependencies_in_groups_test_impl,
+)
+
+def _collect_activated_extras_project_dependencies_hyphenated_conflict_group_test_impl(ctx):
+    """A hyphenated conflicting group resolves its locked version against a base range."""
+    env = unittest.begin(ctx)
+    project_data = {
+        "project": {
+            "name": "test_project",
+            "dependencies": ["packaging>=21.0"],
+        },
+        "dependency-groups": {
+            "old-group": ["packaging==21.3"],
+            "new-group": ["packaging==24.0"],
+        },
+    }
+    lock_data = {
+        "package": [
+            {
+                "name": "test_project",
+                "version": "0.0.0",
+                "source": {"virtual": "."},
+                "dev-dependencies": {
+                    "old-group": [{"name": "packaging", "version": "21.3"}],
+                    "new-group": [{"name": "packaging", "version": "24.0"}],
+                },
+            },
+        ],
+    }
+    pkg_21 = ("lock", "packaging", "21.3", "__base__")
+    pkg_24 = ("lock", "packaging", "24.0", "__base__")
+    graph = {
+        pkg_21: {},
+        pkg_24: {},
+    }
+    package_versions = {
+        "packaging": {"21.3": 1, "24.0": 1},
+    }
+
+    _cfgs, activated_extras = collect_activated_extras(
+        "//:pyproject.toml",
+        "lock",
+        project_data,
+        lock_data,
+        {},
+        graph,
+        package_versions,
+    )
+
+    asserts.true(env, "old-group" in activated_extras[pkg_21])
+    asserts.false(env, "old-group" in activated_extras.get(pkg_24, {}))
+    asserts.true(env, "new-group" in activated_extras[pkg_24])
+    asserts.false(env, "new-group" in activated_extras.get(pkg_21, {}))
+
+    return unittest.end(env)
+
+collect_activated_extras_project_dependencies_hyphenated_conflict_group_test = unittest.make(
+    _collect_activated_extras_project_dependencies_hyphenated_conflict_group_test_impl,
+)
+
+def _collect_activated_extras_project_dependencies_preserve_markers_test_impl(ctx):
+    """Markers on project.dependencies propagate transitively inside explicit groups."""
+    env = unittest.begin(ctx)
+    linux = "sys_platform == 'linux'"
+    project_data = {
+        "project": {
+            "name": "test_project",
+            "dependencies": ["base; " + linux],
+        },
+        "dependency-groups": {
+            "dev": ["devtool"],
+        },
+    }
+    base = ("lock", "base", "1.0.0", "__base__")
+    leaf = ("lock", "leaf", "1.0.0", "__base__")
+    devtool = ("lock", "devtool", "1.0.0", "__base__")
+    default_versions = {
+        "base": base,
+        "leaf": leaf,
+        "devtool": devtool,
+    }
+    graph = {
+        base: {leaf: {"": 1}},
+        leaf: {},
+        devtool: {},
+    }
+
+    _cfgs, activated_extras = collect_activated_extras(
+        "//:pyproject.toml",
+        "lock",
+        project_data,
+        {"package": []},
+        default_versions,
+        graph,
+    )
+
+    asserts.equals(env, {linux: 1}, activated_extras[base]["dev"][base])
+    asserts.equals(env, {linux: 1}, activated_extras[leaf]["dev"][leaf])
+    asserts.equals(env, {"": 1}, activated_extras[devtool]["dev"][devtool])
+
+    return unittest.end(env)
+
+collect_activated_extras_project_dependencies_preserve_markers_test = unittest.make(
+    _collect_activated_extras_project_dependencies_preserve_markers_test_impl,
+)
+
 def _collect_activated_extras_platform_split_transitive_markers_test_impl(ctx):
     env = unittest.begin(ctx)
     darwin = 'sys_platform == "darwin"'
@@ -700,6 +871,9 @@ def projectfile_test_suite():
         extract_requirement_marker_pairs_unsatisfied_preferred_matches_lock_test,
         extract_requirement_marker_pairs_unsatisfied_single_version_falls_back_test,
         collect_activated_extras_transitive_remap_test,
+        collect_activated_extras_keeps_project_dependencies_in_groups_test,
+        collect_activated_extras_project_dependencies_hyphenated_conflict_group_test,
+        collect_activated_extras_project_dependencies_preserve_markers_test,
         collect_activated_extras_platform_split_transitive_markers_test,
         collect_activated_extras_conditional_cycle_test,
         collect_activated_extras_clause_rendering_collision_test,

@@ -1,5 +1,5 @@
 load("//py:defs.bzl", "py_binary", "py_pex_binary", "py_test")
-load(":inputs_test.bzl", "pex_inputs_test")
+load(":inputs_test.bzl", "pex_flag_inputs_test", "pex_inputs_test")
 
 package(default_testonly = True)
 
@@ -32,6 +32,14 @@ package(default_testonly = True)
     ]
 ]
 
+py_pex_binary(
+    name = "pex_scie",
+    binary = ":bin_pycache",
+    python_interpreter_constraints = [],
+    scie = "eager",
+    tags = ["manual"],
+)
+
 # `bin_pycache` carries its bytecode in runfiles; its PEX must not.
 py_test(
     name = "pex_test",
@@ -47,4 +55,18 @@ py_test(
 pex_inputs_test(
     name = "pex_inputs_test",
     target_under_test = ":pex_pycache",
+)
+
+pex_flag_inputs_test(
+    name = "pex_flag_inputs_test",
+    target_under_test = ":pex_pycache",
+)
+
+pex_flag_inputs_test(
+    name = "pex_scie_flag_inputs_test",
+    target_compatible_with = select({
+        "@rules_py_scie_tools//:supported": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    target_under_test = ":pex_scie",
 )

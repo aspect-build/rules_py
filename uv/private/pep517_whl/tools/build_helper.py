@@ -74,7 +74,12 @@ def _absolutize_path(value: str) -> str:
     Toolchain execroot-relative paths break once the PEP 517 backend chdirs into the
     unpacked sdist. Centralizing the policy keeps the two paths in lockstep
     and gives future toolchains (FC, RUSTC, ...) a single primitive to call.
+
+    `__BAZEL_*__` placeholders such as `__BAZEL_XCODE_SDKROOT__` are not paths:
+    Xcode's wrapped_clang substitutes them itself, so they are left alone.
     """
+    if value.startswith("__BAZEL_"):
+        return value
     return path.abspath(value) if value and not path.isabs(value) else value
 
 
@@ -458,15 +463,22 @@ def _macosx_deployment_target(sysconfigdata_path: str) -> str | None:
 def _darwin_kernel_release(macos_deployment_target: str | None) -> str:
     """Fake os.uname() release consistent with the macOS deployment target.
 
-    Darwin kernel majors track macOS marketing versions as 11→20 … 15→24;
-    from the year-based scheme (26 = Darwin 25) it's major−1. Only consumers
-    parsing a plausible kernel version matter here (ctypes' import does),
-    so unknown/missing values fall back to the macOS 11 baseline.
+    Darwin kernel majors track macOS marketing versions as 10.2→6 …
+    10.16→20 (minor+4; 10.16 is Big Sur's compatibility alias), then
+    11→20 … 15→24; from the year-based scheme (26 = Darwin 25) it's major−1
+    (https://en.wikipedia.org/wiki/Darwin_(operating_system)#Release_history;
+    for 10.16, https://en.wikipedia.org/wiki/MacOS_Big_Sur).
+    Only consumers parsing a plausible kernel version matter here (ctypes'
+    import does), so unknown/missing values fall back to the macOS 11
+    baseline.
     """
+    parts = (macos_deployment_target or "").split(".")
     try:
-        major = int((macos_deployment_target or "").split(".")[0])
+        major = int(parts[0])
     except ValueError:
         major = 0
+    if major == 10 and len(parts) > 1 and parts[1].isdigit() and 2 <= int(parts[1]) <= 16:
+        return "{}.0.0".format(int(parts[1]) + 4)
     if 11 <= major <= 15:
         return "{}.0.0".format(major + 9)
     if major >= 26:
@@ -528,6 +540,18 @@ platform.libc_ver = lambda *a, **k: ("", "")
 # packaging.tags derives its arch from sysconfig.get_platform() (already
 # faked via $_PYTHON_HOST_PLATFORM); only the manylinux gate needs the
 # top-level _manylinux hook packaging itself looks for.
+
+# For macOS, packaging.tags takes both the version and the arch from
+# platform.mac_ver(), which off macOS is ("", ("", "", ""), "") and crashes
+# int(""):
+# https://github.com/pypa/packaging/blob/25.0/src/packaging/tags.py#L408-L430
+# Empty means "not darwin".
+_macos_version = {macos_version!r}
+if _macos_version:
+    def _mac_ver(release="", versioninfo=("", "", ""), machine=""):
+        return (_macos_version, ("", "", ""), _machine)
+
+    platform.mac_ver = _mac_ver
 """
 
 _MANYLINUX_HOOK = """\
@@ -543,6 +567,21 @@ manylinux2010_compatible = False
 manylinux2014_compatible = False
 """
 
+# urllib.request imports _scproxy at module scope when sys.platform is darwin
+# (https://github.com/python/cpython/blob/v3.13.15/Lib/urllib/request.py#L2667-L2668).
+# The build runs on the host interpreter, which off macOS has no such
+# extension, so importing urllib.request fails. A non-macOS host has no
+# System Configuration proxy settings to report. urllib reads
+# exclude_simple and exceptions from the settings.
+_SCPROXY_STUB = """\
+def _get_proxy_settings():
+    return {"exclude_simple": False, "exceptions": ()}
+
+
+def _get_proxies():
+    return {}
+"""
+
 
 def _generate_cross_site(
     tmpdir: str,
@@ -550,7 +589,8 @@ def _generate_cross_site(
     target_cpu: str,
     macos_deployment_target: str | None = None,
 ) -> str:
-    """sitecustomize + _manylinux hook faking the target's runtime identity.
+    """sitecustomize, a _manylinux hook and, for a darwin target off macOS,
+    an _scproxy stub, faking the target's runtime identity.
 
     sysconfig is already faked via env vars CPython itself reads
     (_PYTHON_HOST_PLATFORM, _PYTHON_SYSCONFIGDATA_NAME), but setup.py
@@ -570,6 +610,14 @@ def _generate_cross_site(
     # setup.py scripts branch on platform.machine() == "arm64", and the
     # faked identity must agree with the wheel tag derived elsewhere.
     machine = "arm64" if target_os == "darwin" and target_cpu == "aarch64" else target_cpu
+    # packaging.tags wants a major.minor, and a deployment target may be a
+    # bare major. The kernel-release fallback is macOS 11, so the version
+    # string matches that baseline.
+    macos_version = ""
+    if target_os == "darwin":
+        macos_version = macos_deployment_target or "11.0"
+        if "." not in macos_version:
+            macos_version += ".0"
     _write_generated_file(
         path.join(site_dir, "sitecustomize.py"),
         _SITECUSTOMIZE_TEMPLATE.format(
@@ -577,8 +625,12 @@ def _generate_cross_site(
             sysname=_TITLECASE_OS.get(target_os, target_os),
             release=release,
             sys_platform=_SYS_PLATFORM.get(target_os, target_os),
+            macos_version=macos_version,
         ),
     )
+    # A macOS host has the real _scproxy; the stub would hide its proxies.
+    if target_os == "darwin" and sys.platform != "darwin":
+        _write_generated_file(path.join(site_dir, "_scproxy.py"), _SCPROXY_STUB)
     _write_generated_file(path.join(site_dir, "_manylinux.py"), _MANYLINUX_HOOK)
     return site_dir
 
@@ -663,6 +715,10 @@ def _compiler_env(
             env.pop(key, None)
         env["DISTUTILS_USE_SDK"] = "1"
         env["MSSdk"] = "1"
+        # rustc otherwise links with an installed Visual Studio's link.exe, which
+        # a hermetic cl.exe build must not depend on. A package's own env wins.
+        for arch in ("X86_64", "AARCH64"):
+            env.setdefault("CARGO_TARGET_{}_PC_WINDOWS_MSVC_LINKER".format(arch), "rust-lld")
         _add_cargo_and_ant(env, tmpdir)
         return env
 
@@ -1052,10 +1108,20 @@ def _configure_cargo_cross_env(build_env: dict[str, str], tmpdir: str, target_os
 
 def _remap_rust_paths(env: dict[str, str], tmpdir: str, execroot: str) -> None:
     """Map the per-action execroot out of the paths rustc embeds."""
+    flag = "--remap-path-prefix=" + execroot + "=."
+    if os.name == "nt":
+        # Windows can't run the script wrapper. A rustflags variable the build
+        # sets has already replaced the package's own rustflags, so extend it.
+        rustflags = env.get("CARGO_ENCODED_RUSTFLAGS")
+        if rustflags is None and "RUSTFLAGS" in env:
+            rustflags = "\x1f".join(env["RUSTFLAGS"].split())
+        if rustflags is not None:
+            env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(f for f in (rustflags, flag) if f)
+        return
     # A wrapper rather than a rustflags variable, which would replace the
-    # package's own rustflags. Windows can't run the script wrapper.
-    if env.get("RUSTC") and os.name != "nt":
-        _wrap_rustc(env, path.join(tmpdir, ".rules_py_rustc_remap"), ["--remap-path-prefix=" + execroot + "=."])
+    # package's own rustflags.
+    if env.get("RUSTC"):
+        _wrap_rustc(env, path.join(tmpdir, ".rules_py_rustc_remap"), [flag])
 
 
 def _sbom_source_url(source_root: str) -> str:
@@ -1541,6 +1607,11 @@ PARSER.add_argument("--target-os", default="", help="Target platform OS the whee
 PARSER.add_argument("--target-libc", default="", help="Target platform C library the wheel must link against (glibc, musl, libsystem)")
 PARSER.add_argument("--target-cpu", default="", help="Target platform CPU the wheel must be tagged for (x86_64, aarch64, ...)")
 
+def _open_build_log() -> io.TextIOWrapper:
+    """A scratch file for the backend's output that survives bytes which are not valid text."""
+    return TemporaryFile(mode="w+", encoding="utf-8", errors="replace")
+
+
 def main() -> None:
     opts, _ = PARSER.parse_known_args()
 
@@ -1679,7 +1750,7 @@ def main() -> None:
     # After the cross setup, which finds the toolchain sysroot from RUSTC.
     _remap_rust_paths(build_env, tmp_root, os.getcwd())
 
-    with TemporaryFile(mode="w+") as build_log:
+    with _open_build_log() as build_log:
         try:
             if opts.monitor_memory:
                 # Generated build tools include this dependency only when the

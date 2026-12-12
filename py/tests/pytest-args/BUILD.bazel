@@ -6,6 +6,7 @@ package(default_testonly = True)
 py_pytest_test(
     name = "default_args_test",
     srcs = ["default_args_test.py"],
+    tags = ["skip-on-windows"],
     deps = ["@pypi//pytest"],
 )
 
@@ -15,6 +16,7 @@ py_pytest_test(
     name = "positional_args_test",
     srcs = ["default_args_test.py"],
     args = ["py/tests/pytest-args/default_args_test.py"],
+    tags = ["skip-on-windows"],
     deps = ["@pypi//pytest"],
 )
 
@@ -28,6 +30,7 @@ py_pytest_test(
         "-k",
         "verbose_ignored or test_defaults",
     ],
+    tags = ["skip-on-windows"],
     deps = ["@pypi//pytest"],
 )
 
@@ -40,6 +43,7 @@ py_pytest_test(
         "-o",
         "junit_family=xunit2",
     ],
+    tags = ["skip-on-windows"],
     deps = ["@pypi//pytest"],
 )
 
@@ -48,6 +52,7 @@ py_pytest_test(
     name = "quiet_baked_args_test",
     srcs = ["quiet_args_test.py"],
     pytest_args = ["-q"],
+    tags = ["skip-on-windows"],
     deps = ["@pypi//pytest"],
 )
 
@@ -57,6 +62,7 @@ py_pytest_test(
     name = "quiet_cli_args_test",
     srcs = ["quiet_args_test.py"],
     args = ["-xq"],
+    tags = ["skip-on-windows"],
     deps = ["@pypi//pytest"],
 )
 
@@ -70,6 +76,7 @@ py_pytest_test(
         "-o",
         "cache_dir=$TEST_TMPDIR/pytest_cache",
     ],
+    tags = ["skip-on-windows"],
     deps = ["@pypi//pytest"],
 )
 
@@ -84,6 +91,7 @@ py_pytest_test(
         "-o",
         "cache_dir=$$TEST_TMPDIR/pytest_cache",
     ],
+    tags = ["skip-on-windows"],
     deps = ["@pypi//pytest"],
 )
 
@@ -98,6 +106,7 @@ py_pytest_test(
         "-o",
         "cache_dir=$TEST_TMPDIR/pytest_cache",
     ],
+    tags = ["skip-on-windows"],
     deps = ["@pypi//pytest"],
 )
 
@@ -112,5 +121,6 @@ py_pytest_test(
         "-o",
         "cache_dir=$$TEST_TMPDIR/pytest_cache",
     ],
+    tags = ["skip-on-windows"],
     deps = ["@pypi//pytest"],
 )

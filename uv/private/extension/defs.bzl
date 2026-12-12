@@ -62,7 +62,7 @@ load("//uv/private/sdist_build:attrs.bzl", "validate_build_attrs")
 load("//uv/private/sdist_build:repository.bzl", "sdist_build")
 load("//uv/private/sdist_configure:defs.bzl", "DEFAULT_CONFIGURE_SCRIPT")
 load("//uv/private/tomltool:toml.bzl", "toml")
-load("//uv/private/uv_hub:repository.bzl", "uv_hub")
+load("//uv/private/uv_hub:repository.bzl", "DEP_GROUPS_REPO", "uv_dep_groups", "uv_hub")
 load("//uv/private/uv_project:repository.bzl", "uv_project")
 load("//uv/private/whl_install:dist_repository.bzl", "whl_dist")
 load("//uv/private/whl_install:metadata.bzl", "parse_console_script")
@@ -228,6 +228,8 @@ def _parse_hubs(module_ctx):
 
     for mod in module_ctx.modules:
         for hub in mod.tags.declare_hub:
+            if hub.hub_name == DEP_GROUPS_REPO:
+                fail("uv.declare_hub(hub_name = \"{}\"): that name is reserved for the repo that lists every hub's dep_groups. Pick another hub name.".format(hub.hub_name))
             hub_specs.add(hub.hub_name)
 
     return hub_specs
@@ -449,7 +451,16 @@ def _parse_projects(module_ctx, hub_specs):
 
             whl_configurations.update(collect_configurations(lock_data))
 
-            configuration_names, activated_extras = collect_activated_extras(project.lock, project_id, project_data, lock_data, default_versions, marker_graph, package_versions)
+            configuration_names, activated_extras = collect_activated_extras(
+                project.lock,
+                project_id,
+                project_data,
+                lock_data,
+                default_versions,
+                marker_graph,
+                package_versions,
+                include_project_dependencies = project.include_project_dependencies,
+            )
             version_activations = collate_versions_by_name(activated_extras)
 
             # SCC graph shapes:
@@ -981,6 +992,15 @@ def _uv_impl(module_ctx):
             testonly_packages = json.encode(project_cfg.testonly_packages),
         )
 
+    uv_dep_groups(
+        name = DEP_GROUPS_REPO,
+        groups = sorted(set([
+            group
+            for hub_cfg in cfg.hub_cfgs.values()
+            for group in hub_cfg.configurations
+        ])),
+    )
+
     for hub_id, hub_cfg in cfg.hub_cfgs.items():
         uv_hub(
             name = hub_id,
@@ -1028,6 +1048,12 @@ _project_tag = tag_class(
             doc = "Requirement names resolved from the lock and injected as build tools " +
                   "for sdists that build a wheel. Only demanded when an sbuild is " +
                   "guaranteed to be selected (forced builds or sdist-only packages).",
+        ),
+        "include_project_dependencies": attr.bool(
+            default = True,
+            doc = "Whether `project.dependencies` remain available in every explicit " +
+                  "dependency group. Set to false to make selected groups expose only " +
+                  "their own requirements.",
         ),
     },
     doc = """Register a `pyproject.toml` + `uv.lock` pair into a hub, resolving the project's locked dependency graph.""",

@@ -11,7 +11,7 @@ def compatible_with(venvs, extra_constraints = []):
         Label("//dep_group:" + it): extra_constraints
         for it in venvs
     } | {
-        "//conditions:default": ["@platforms//:incompatible"],
+        "//conditions:default": [Label("//dep_group:_unknown_group")],
     }
 
 def incompatible_with(venvs, extra_constraints = []):

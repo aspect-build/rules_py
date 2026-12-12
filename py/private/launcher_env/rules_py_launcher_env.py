@@ -7,11 +7,14 @@ resolves the environment they set up, so the two drivers cannot drift apart.
 
 import atexit
 import hashlib
+import importlib
+import json
 import os
+import re
 import stat
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from coverage import Coverage
@@ -20,6 +23,15 @@ if TYPE_CHECKING:
 # symlinks (coveragepy#963) and writes paths under its start directory
 # relative to it, while Bazel wants the manifest spelling in the LCOV.
 _absfile_mapping: dict[str, str] = {}
+
+_DEFAULT_DATA_FILE = ".coverage"
+
+_PROCESS_CONFIG_ENV = "COVERAGE_PROCESS_CONFIG"
+_PROCESS_START_ENV = "COVERAGE_PROCESS_START"
+_PROCESS_CONFIG_FILE = "rules_py_coverage_process_config.%d.toml"
+
+# Coverage looks a section up by splitting its name on dots.
+_TOML_TABLE_NAME = re.compile(r"[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*")
 
 
 def _alias_dir() -> str | None:
@@ -130,6 +142,93 @@ def advertise_sharding() -> None:
         Path(status).touch()
 
 
+def _max_env_string_size() -> int:
+    """Size of the longest `NAME=value` string a process can be started with.
+
+    Past it, starting any child fails while the variable is set: execve
+    returns E2BIG on Linux, and Windows rejects the variable.
+    """
+    if sys.platform == "win32":
+        return 32767
+    try:
+        page_size = os.sysconf("SC_PAGE_SIZE")
+    except (AttributeError, OSError, ValueError):
+        page_size = 4096
+    # Linux's MAX_ARG_STRLEN, which counts the terminating NUL.
+    return 32 * page_size
+
+
+def _toml_value(value: object, substituted: bool) -> str:
+    """`value` as TOML. Raises TypeError or ValueError if it has no TOML form.
+
+    `substituted` says coverage expands `$NAME` in the strings it reads back.
+    """
+    if isinstance(value, str):
+        if substituted:
+            value = value.replace("$", "$$")
+        # A JSON string is a TOML basic string, but for DEL, which TOML wants escaped.
+        return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
+    if isinstance(value, (bool, int, float)):
+        return json.dumps(value, allow_nan=False)
+    if isinstance(value, list):
+        return "[%s]" % ", ".join(_toml_value(item, substituted) for item in value)
+    raise TypeError("no TOML form for a %s" % type(value).__name__)
+
+
+def _toml_table(name: str, options: dict[str, object], substituted: bool = True) -> str:
+    if not _TOML_TABLE_NAME.fullmatch(name):
+        raise ValueError("no TOML table name for %r" % name)
+    lines = ["[tool.coverage.%s]" % name]
+    lines += ["%s = %s" % (_toml_value(option, False), _toml_value(value, substituted)) for option, value in options.items()]
+    return "\n".join(lines) + "\n"
+
+
+def _process_config_toml(config: Any) -> str:
+    """A coverage config file that gives a new process the settings in `config`.
+
+    Raises TypeError or ValueError for a setting that cannot be written.
+    """
+    tables: dict[str, dict[str, object]] = {}
+    # (attribute, "section:option", ...) for each setting a config file can hold.
+    for attr, where, *_ in config.CONFIG_FILE_OPTIONS:
+        value = getattr(config, attr, None)
+        # Unset settings keep their defaults; leading-underscore ones are coverage's own.
+        if value is None or attr.startswith("_"):
+            continue
+        section, option = where.split(":")
+        tables.setdefault(section, {})[option] = value
+    if config.paths:
+        tables["paths"] = config.paths
+    toml = "".join(_toml_table(section, options) for section, options in tables.items())
+    # Coverage hands a plugin its section as written, without expanding variables.
+    for plugin, options in config.plugin_options.items():
+        toml += _toml_table(plugin, options, substituted=False)
+    return toml
+
+
+def _write_process_config_file(config: Any, serialized: str) -> str | None:
+    """Write `config` where Python subprocesses can read it, and return the path.
+
+    `serialized` is `config.serialize()`. Returns None if the file cannot be
+    written, or this interpreter's coverage has no parser that takes it.
+    """
+    if "TEST_TMPDIR" not in os.environ:
+        return None
+    # One per process: a test that starts another test launcher shares TEST_TMPDIR with it.
+    path = os.path.join(os.path.abspath(os.environ["TEST_TMPDIR"]), _PROCESS_CONFIG_FILE % os.getpid())
+    try:
+        # What coverage parses TOML with; before Python 3.11, only if installed.
+        toml_parser = importlib.import_module("tomllib" if sys.version_info >= (3, 11) else "tomli")
+        # Deserialized, the config has the absolute paths a subprocess needs.
+        toml = _process_config_toml(config.deserialize(serialized))
+        toml_parser.loads(toml)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(toml)
+    except (AttributeError, ImportError, OSError, TypeError, ValueError):
+        return None
+    return path
+
+
 def start_coverage(runfiles_root: str = os.curdir) -> "Coverage | None":
     """Start a coverage session over the files Bazel asked to instrument.
 
@@ -170,8 +269,10 @@ def start_coverage(runfiles_root: str = os.curdir) -> "Coverage | None":
     # against the CWD, so a test with `chdir` set would match nothing.
     # Empty source options keep user config from overriding `include`.
     rcfile = os.environ.get("COVERAGE_RCFILE")
+    # One data file per process, for write_lcov to combine.
     cov = coverage.Coverage(
         config_file=os.path.join(runfiles_root, rcfile) if rcfile else True,
+        data_suffix=True,
         include=list(_absfile_mapping.keys()),
         source=[],
         source_pkgs=[],
@@ -180,7 +281,39 @@ def start_coverage(runfiles_root: str = os.curdir) -> "Coverage | None":
         cov.set_option("run:source_dirs", [])
     except coverage.exceptions.ConfigError:
         pass  # coverage < 7.8 has no source_dirs
+    # The CWD is the runfiles tree, which unsandboxed shards and reruns share:
+    # combining there would take in data files that are not this run's.
+    if cov.get_option("run:data_file") == _DEFAULT_DATA_FILE and "TEST_TMPDIR" in os.environ:
+        cov.set_option("run:data_file", os.path.join(os.path.abspath(os.environ["TEST_TMPDIR"]), _DEFAULT_DATA_FILE))
     cov.start()
+    # The .pth file that coverage >= 7.13 installs starts coverage in every
+    # Python subprocess that inherits this (xdist workers, subprocess.run).
+    serialize = getattr(cov.config, "serialize", None)  # coverage >= 7.10.3
+    if serialize is not None:
+        process_config = serialize()
+        # The config holds every `include` path, so it grows with the manifest.
+        # Past the size an environment variable can hold, hand it over in a file.
+        if len(_PROCESS_CONFIG_ENV) + len(process_config) + 2 <= _max_env_string_size():
+            os.environ[_PROCESS_CONFIG_ENV] = process_config
+        else:
+            process_config_file = _write_process_config_file(cov.config, process_config)
+            if process_config_file is not None:
+                os.environ[_PROCESS_START_ENV] = process_config_file
+                # Coverage prefers this one, which an earlier call may have left.
+                os.environ.pop(_PROCESS_CONFIG_ENV, None)
+                # Over a config file, coverage applies COVERAGE_FILE again, and a
+                # subprocess in another CWD would resolve a relative one elsewhere:
+                # make it the absolute path of the data file in use here.
+                if os.environ.get("COVERAGE_FILE"):
+                    os.environ["COVERAGE_FILE"] = os.path.abspath(str(cov.get_option("run:data_file")))
+            else:
+                print(
+                    "WARNING: not measuring coverage of Python subprocesses: the coverage "
+                    "config for %d instrumented files is too large for an environment variable, "
+                    "and could not be handed over in a file."
+                    % len(manifest_entries),
+                    file=sys.stderr,
+                )
     return cov
 
 
@@ -193,6 +326,8 @@ def write_lcov(cov: "Coverage") -> None:
     import coverage.files
 
     cov.stop()
+    cov.save()
+    cov.combine()
     if os.getenv("LCOV_MERGER") and os.getenv("COVERAGE_DIR"):
         # Under `bazel coverage`, Bazel's LCOV merger combines the *.dat files
         # in COVERAGE_DIR into COVERAGE_OUTPUT_FILE after the test, so this
@@ -210,7 +345,6 @@ def write_lcov(cov: "Coverage") -> None:
         print("WARNING: no python coverage data collected:", e, file=sys.stderr)
         open(output_file, "w").close()
         return
-    cov.save()
 
     with open(unfixed, "r") as src, open(output_file, "w") as dst:
         for line in src:

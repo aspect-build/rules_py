@@ -9,6 +9,7 @@ guard — before it, importing the module ran the build.
 import base64
 import hashlib
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -38,6 +39,12 @@ class AbsolutizePathTest(unittest.TestCase):
 
     def test_absolute_untouched(self) -> None:
         self.assertEqual(build_helper._absolutize_path("/usr/bin/cc"), "/usr/bin/cc")
+
+    def test_bazel_placeholder_untouched(self) -> None:
+        self.assertEqual(
+            build_helper._absolutize_path("__BAZEL_XCODE_SDKROOT__"),
+            "__BAZEL_XCODE_SDKROOT__",
+        )
 
     def test_relative_resolves_against_cwd(self) -> None:
         self.assertEqual(
@@ -569,10 +576,10 @@ class WrapperFlagExtractionTest(unittest.TestCase):
 
 
 class GenerateCrossSiteTest(unittest.TestCase):
-    def _site(self, target_os: str, target_cpu: str) -> str:
+    def _site(self, target_os: str, target_cpu: str, macos_deployment_target: str | None = None) -> str:
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        site_dir = build_helper._generate_cross_site(self.tmp.name, target_os, target_cpu)
+        site_dir = build_helper._generate_cross_site(self.tmp.name, target_os, target_cpu, macos_deployment_target)
         with open(path.join(site_dir, "sitecustomize.py")) as f:
             return f.read()
 
@@ -588,6 +595,31 @@ class GenerateCrossSiteTest(unittest.TestCase):
         self.assertNotIn("'aarch64'", content)
         self.assertIn("sys.platform = 'darwin'", content)
 
+    def _run_in_site(self, code: str) -> str:
+        env = {k: v for k, v in os.environ.items() if not k.lower().endswith("_proxy")}
+        env["PYTHONPATH"] = path.join(self.tmp.name, ".cross_site")
+        result = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True)
+        self.assertEqual(0, result.returncode, result.stderr)
+        return result.stdout.strip()
+
+    def test_darwin_site_runs_off_macos(self) -> None:
+        # urllib.request imports _scproxy under sys.platform == "darwin" and
+        # consults it for a dotless host; packaging.tags reads the macOS
+        # version and arch from platform.mac_ver(), whose arguments are only
+        # fallbacks for when the version can't be read.
+        for target_cpu, deployment_target, expected in (
+            ("aarch64", None, "11.0 arm64"),
+            ("x86_64", "10.15", "10.15 x86_64"),
+            ("aarch64", "11", "11.0 arm64"),
+        ):
+            with self.subTest(target_cpu=target_cpu, deployment_target=deployment_target):
+                self._site("darwin", target_cpu, deployment_target)
+                out = self._run_in_site(
+                    "import platform, urllib.request; urllib.request.proxy_bypass('localhost'); "
+                    "v = platform.mac_ver('9.9', ('', '', ''), machine='ppc'); print(v[0], v[2])"
+                )
+                self.assertEqual(expected, out)
+
     def test_manylinux_hook_refuses_compatibility(self) -> None:
         self._site("linux", "x86_64")
         with open(path.join(self.tmp.name, ".cross_site", "_manylinux.py")) as f:
@@ -597,13 +629,21 @@ class GenerateCrossSiteTest(unittest.TestCase):
 
 class DarwinKernelReleaseTest(unittest.TestCase):
     def test_known_versions(self) -> None:
-        for deployment, expected_major in (("11.0", 20), ("12.5", 21), ("15.0", 24), ("26.0", 25)):
+        for deployment, expected_major in (
+            ("10.2", 6),
+            ("10.15", 19),
+            ("11.0", 20),
+            ("12.5", 21),
+            ("15.0", 24),
+            ("26.0", 25),
+        ):
             release = build_helper._darwin_kernel_release(deployment)
             self.assertEqual(expected_major, int(release.split(".")[0]))
 
     def test_unknown_falls_back(self) -> None:
         self.assertEqual("20.0.0", build_helper._darwin_kernel_release(None))
         self.assertEqual("20.0.0", build_helper._darwin_kernel_release("bogus"))
+        self.assertEqual("20.0.0", build_helper._darwin_kernel_release("10"))
 
 
 class MacosDeploymentTargetTest(unittest.TestCase):
@@ -828,6 +868,18 @@ class MsvcCompilerEnvTest(unittest.TestCase):
         self.assertEqual("1", env["MSSdk"])
         self.assertEqual(os.getcwd() + "/sdk/include", env["INCLUDE"])
 
+    def test_cargo_links_msvc_targets_with_rust_lld(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            env = build_helper._compiler_env(tmp, msvc=True)
+        self.assertEqual("rust-lld", env["CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER"])
+        self.assertEqual("rust-lld", env["CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_LINKER"])
+
+    def test_cargo_linker_set_by_the_environment_is_kept(self) -> None:
+        ambient = {"CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER": "C:/llvm/lld-link.exe"}
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, ambient):
+            env = build_helper._compiler_env(tmp, msvc=True)
+        self.assertEqual("C:/llvm/lld-link.exe", env["CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER"])
+
     def test_cargo_still_reaches_path(self) -> None:
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"CARGO": "/rust/bin/cargo"}):
             env = build_helper._compiler_env(tmp, msvc=True)
@@ -877,6 +929,39 @@ class RemapRustPathsTest(unittest.TestCase):
             env = {}
             build_helper._remap_rust_paths(env, tmp, "/sandbox/execroot")
         self.assertEqual({}, env)
+
+
+class RemapRustPathsWindowsTest(unittest.TestCase):
+    def _remap(self, env: dict[str, str]) -> dict[str, str]:
+        with mock.patch.object(os, "name", "nt"):
+            build_helper._remap_rust_paths(env, "unused", "C:/sandbox/execroot")
+        return env
+
+    def test_remap_extends_the_rustflags_the_build_set(self) -> None:
+        env = self._remap({"RUSTFLAGS": "-C target-feature=+crt-static"})
+        self.assertEqual(
+            "-C\x1ftarget-feature=+crt-static\x1f--remap-path-prefix=C:/sandbox/execroot=.",
+            env["CARGO_ENCODED_RUSTFLAGS"],
+        )
+
+    def test_remap_extends_encoded_rustflags(self) -> None:
+        env = self._remap({"CARGO_ENCODED_RUSTFLAGS": "-g"})
+        self.assertEqual("-g\x1f--remap-path-prefix=C:/sandbox/execroot=.", env["CARGO_ENCODED_RUSTFLAGS"])
+
+    def test_without_rustflags_the_package_keeps_its_own(self) -> None:
+        self.assertEqual({"RUSTC": "rustc.exe"}, self._remap({"RUSTC": "rustc.exe"}))
+
+
+class OpenBuildLogTest(unittest.TestCase):
+    def test_backend_output_that_is_not_utf8_is_read_back(self) -> None:
+        with build_helper._open_build_log() as log:
+            subprocess.run(
+                [sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'before \\xff after')"],
+                stdout=log,
+                check=True,
+            )
+            log.seek(0)
+            self.assertEqual("before \ufffd after", log.read())
 
 
 class StabilizeSbomsTest(unittest.TestCase):

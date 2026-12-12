@@ -1,3 +1,4 @@
+load("@bazel_lib//:bzl_library.bzl", "bzl_library")
 load("@bazel_skylib//rules:common_settings.bzl", "string_flag")
 
 string_flag(
@@ -19,4 +20,11 @@ string_flag(
     build_setting_default = "<unset>",
     scope = "universal",
     visibility = ["//py:__subpackages__"],
+)
+
+bzl_library(
+    name = "unknown",
+    srcs = ["unknown.bzl"],
+    visibility = ["//uv:__subpackages__"],
+    deps = ["@bazel_skylib//rules:common_settings"],
 )

@@ -185,7 +185,15 @@ def _add_minimal_clause(clauses, candidate):
     clauses[candidate] = 1
     return True
 
-def collect_activated_extras(projectfile, lock_id, project_data, lock_data, default_versions, graph, package_versions = {}):
+def collect_activated_extras(
+        projectfile,
+        lock_id,
+        project_data,
+        lock_data,
+        default_versions,
+        graph,
+        package_versions = {},
+        include_project_dependencies = True):
     """Collects the set of transitively activated extras for each configuration.
 
     This function determines the full set of extras that are activated for each
@@ -198,6 +206,10 @@ def collect_activated_extras(projectfile, lock_id, project_data, lock_data, defa
         default_versions: A dictionary mapping package names to their default
             version dependency tuples.
         graph: The dependency graph, as returned by `build_marker_graph`.
+        include_project_dependencies: Whether requirements from
+            `project.dependencies` are included in every explicit dependency
+            group. Set to false to make named groups expose only their own
+            resolved requirements.
 
     Returns:
         A tuple containing:
@@ -208,7 +220,11 @@ def collect_activated_extras(projectfile, lock_id, project_data, lock_data, defa
           `{dep: {cfg: {extra_dep: {marker: 1}}}}`.
     """
 
-    # If no dependency-groups are specified, use the lock members manifest, or just the self-list
+    # If no dependency-groups are specified, use the lock members manifest, or just the self-list.
+    # Otherwise, project dependencies are the common base of every explicit group
+    # unless the project explicitly opts out.
+    # PEP 735 groups add requirements to a project; they do not replace
+    # `project.dependencies`.
     if "dependency-groups" in project_data:
         dep_groups = project_data["dependency-groups"]
     else:
@@ -217,6 +233,9 @@ def collect_activated_extras(projectfile, lock_id, project_data, lock_data, defa
                 project_data["project"]["name"],
             ]),
         }
+    default_specs = project_data.get("project", {}).get("dependencies", []) if (
+        include_project_dependencies and "dependency-groups" in project_data
+    ) else []
 
     # {configuration: {dep: {clause: 1}}}, each an antichain of minimal
     # conjunction clauses under which dep is reachable.
@@ -230,7 +249,7 @@ def collect_activated_extras(projectfile, lock_id, project_data, lock_data, defa
     conflict_extras = conflict_group_extras(project_data, lock_data, dep_groups)
 
     for group_name in dep_groups:
-        resolved_specs = resolve_dependency_group_specs(dep_groups, group_name)
+        resolved_specs = default_specs + resolve_dependency_group_specs(dep_groups, group_name)
 
         # The lockfile's group names are normalized; look the group up the same way.
         group_preferences = dict(lockfile_group_versions.get(normalize_name(group_name), {}))

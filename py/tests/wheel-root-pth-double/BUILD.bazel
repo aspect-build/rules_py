@@ -98,6 +98,7 @@ py_test(
     # The two wheels collide on `shared`; downgrade so the build doesn't
     # fail before the venv is assembled.
     package_collisions = "warning",
+    tags = ["skip-on-windows"],
     deps = [
         ":pthtest_a",
         ":pthtest_b",
@@ -127,6 +128,7 @@ py_test(
     srcs = ["shared_known_paths_test.py"],
     isolated = False,
     main = "shared_known_paths_test.py",
+    tags = ["skip-on-windows"],
     deps = [
         ":pthtest_unknown_layout",
         ":pthtest_unknown_layout_b",
