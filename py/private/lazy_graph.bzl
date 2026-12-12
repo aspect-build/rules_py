@@ -214,7 +214,7 @@ LAZY_EXECUTABLE_ATTRS = dict(LAZY_LIBRARY_ATTRS, **{
         materializer = _materialize_lazy,
     ),
     # Read from the same `lazy_graph` as `_lazy`, not from what `_lazy`
-    # materialized: chained materializers crash Bazel 9.3.2.
+    # materialized: Bazel does not support chained materializers.
     "_lazy_types": attr.label_list(
         aspects = [foreign_import_dirs_aspect],
         materializer = _materialize_types,
