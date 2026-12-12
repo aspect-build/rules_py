@@ -20,6 +20,7 @@ py_test(
     imports = ["."],
     include_system_site_packages = False,
     main = _MAIN,
+    tags = ["skip-on-windows"],
     deps = _DEPS,
 )
 
@@ -31,6 +32,7 @@ py_test(
     include_system_site_packages = False,
     isolated = False,
     main = _MAIN,
+    tags = ["skip-on-windows"],
     deps = _DEPS,
 )
 

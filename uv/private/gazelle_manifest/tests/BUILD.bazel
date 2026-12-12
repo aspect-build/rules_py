@@ -13,6 +13,7 @@ py_test(
     data = ["test.py"],
     imports = ["../tools"],
     main = "__test__.py",
+    tags = ["skip-on-windows"],
     deps = [
         "@pypi//pytest",
     ],

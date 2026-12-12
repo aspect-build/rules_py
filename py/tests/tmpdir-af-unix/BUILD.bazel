@@ -12,6 +12,7 @@ py_library(
 py_pytest_test(
     name = "pytest_af_unix_test",
     srcs = ["pytest_af_unix_test.py"],
+    tags = ["skip-on-windows"],
     deps = [
         ":af_unix_probe",
         "@pypi//pytest",

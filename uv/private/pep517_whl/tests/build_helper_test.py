@@ -40,6 +40,12 @@ class AbsolutizePathTest(unittest.TestCase):
     def test_absolute_untouched(self) -> None:
         self.assertEqual(build_helper._absolutize_path("/usr/bin/cc"), "/usr/bin/cc")
 
+    def test_bazel_placeholder_untouched(self) -> None:
+        self.assertEqual(
+            build_helper._absolutize_path("__BAZEL_XCODE_SDKROOT__"),
+            "__BAZEL_XCODE_SDKROOT__",
+        )
+
     def test_relative_resolves_against_cwd(self) -> None:
         self.assertEqual(
             build_helper._absolutize_path("bin/cc"),
@@ -623,13 +629,21 @@ class GenerateCrossSiteTest(unittest.TestCase):
 
 class DarwinKernelReleaseTest(unittest.TestCase):
     def test_known_versions(self) -> None:
-        for deployment, expected_major in (("11.0", 20), ("12.5", 21), ("15.0", 24), ("26.0", 25)):
+        for deployment, expected_major in (
+            ("10.2", 6),
+            ("10.15", 19),
+            ("11.0", 20),
+            ("12.5", 21),
+            ("15.0", 24),
+            ("26.0", 25),
+        ):
             release = build_helper._darwin_kernel_release(deployment)
             self.assertEqual(expected_major, int(release.split(".")[0]))
 
     def test_unknown_falls_back(self) -> None:
         self.assertEqual("20.0.0", build_helper._darwin_kernel_release(None))
         self.assertEqual("20.0.0", build_helper._darwin_kernel_release("bogus"))
+        self.assertEqual("20.0.0", build_helper._darwin_kernel_release("10"))
 
 
 class MacosDeploymentTargetTest(unittest.TestCase):

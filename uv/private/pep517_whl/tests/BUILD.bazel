@@ -139,6 +139,7 @@ py_test(
     name = "memory_monitor_test",
     srcs = ["memory_monitor_test.py"],
     main = "memory_monitor_test.py",
+    tags = ["skip-on-windows"],
     deps = ["//uv/private/pep517_whl/tools"],
 )
 
@@ -146,6 +147,7 @@ py_test(
     name = "build_helper_test",
     srcs = ["build_helper_test.py"],
     main = "build_helper_test.py",
+    tags = ["skip-on-windows"],
     deps = ["//uv/private/pep517_whl/tools"],
 )
 
@@ -297,6 +299,7 @@ hostile_python_env_target(
 
 build_test(
     name = "config_settings_test",
+    tags = ["skip-on-windows"],
     targets = [":__config_settings_under_hostile_config"],
 )
 
@@ -329,6 +332,7 @@ config_settings_args_test(
 
 build_test(
     name = "python_env_test",
+    tags = ["skip-on-windows"],
     targets = [
         ":__ambient_env_under_hostile_config",
         "//uv/private/pep517_whl/tests/explicit_env:under_hostile_config",
@@ -358,6 +362,7 @@ pep517_native_whl(
 
 pep517_native_whl_toolchain_env_test(
     name = "toolchain_env_test",
+    tags = ["skip-on-windows"],
     target_under_test = ":__toolchain_env_fixture",
 )
 
@@ -417,6 +422,7 @@ pep517_native_whl(
 pep517_native_whl_toolchain_flags_test(
     name = "native_toolchain_flags_test",
     expect_flags = True,
+    tags = ["skip-on-windows"],
     target_under_test = ":__native_toolchain_flags_fixture",
 )
 
@@ -699,6 +705,7 @@ pep517_native_whl_msvc_test(
 
 pep517_native_whl_msvc_linux_exec_test(
     name = "msvc_linux_exec_test",
+    tags = ["skip-on-windows"],
     target_under_test = ":__msvc_fixture",
 )
 

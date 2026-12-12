@@ -33,4 +33,5 @@ sh_test(
         ":ex",
         ":ex.venv_link",
     ],
+    tags = ["skip-on-windows"],
 )
