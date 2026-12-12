@@ -5,6 +5,7 @@ Machinery specific to interacting with a pyproject.toml
 load("//uv/private:normalize_name.bzl", "normalize_name")
 load("//uv/private/versions:versions.bzl", "find_matching_version", "version_satisfies")
 load(":dep_groups.bzl", "resolve_dependency_group_specs")
+load(":marker_simplify.bzl", "conflict_group_extras", "simplify_conflict_markers")
 
 def extract_requirement_marker_pairs(projectfile, lock_id, req_string, version_map, package_versions = {}, preferred_versions = {}, fail_if_missing = True):
     """Parses a requirement string into a list of dependency-marker pairs.
@@ -224,12 +225,15 @@ def collect_activated_extras(
     # unless the project explicitly opts out.
     # PEP 735 groups add requirements to a project; they do not replace
     # `project.dependencies`.
-    dep_groups = project_data.get("dependency-groups", {
-        project_data["project"]["name"]: lock_data.get("manifest", {}).get("members", [
-            project_data["project"]["name"],
-        ]),
-    })
-    default_specs = project_data["project"].get("dependencies", []) if (
+    if "dependency-groups" in project_data:
+        dep_groups = project_data["dependency-groups"]
+    else:
+        dep_groups = {
+            project_data["project"]["name"]: lock_data.get("manifest", {}).get("members", [
+                project_data["project"]["name"],
+            ]),
+        }
+    default_specs = project_data.get("project", {}).get("dependencies", []) if (
         include_project_dependencies and "dependency-groups" in project_data
     ) else []
 
@@ -241,9 +245,13 @@ def collect_activated_extras(
 
     lockfile_group_versions = _extract_lockfile_group_versions(lock_id, lock_data)
 
+    # uv's conflict-routing label for each configuration, when the lock has conflicts.
+    conflict_extras = conflict_group_extras(project_data, lock_data, dep_groups)
+
     for group_name in dep_groups:
         resolved_specs = default_specs + resolve_dependency_group_specs(dep_groups, group_name)
 
+        # The lockfile's group names are normalized; look the group up the same way.
         group_preferences = dict(lockfile_group_versions.get(normalize_name(group_name), {}))
 
         direct_versions = {}
@@ -273,6 +281,7 @@ def collect_activated_extras(
             for clause in clauses
         ]
         group_prefs = all_group_preferences.get(group_name, {})
+        conflict = conflict_extras.get(group_name)
 
         # Every minimal clause has a simple-path witness, so one round per
         # node plus one to drain reaches the fixed point.
@@ -286,6 +295,12 @@ def collect_activated_extras(
                     continue
 
                 for next_dep, edge_markers in graph.get(parent_dep, {}).items():
+                    # Decide uv's conflict-routing terms for this group; an
+                    # edge uv never takes while the group is active is gone.
+                    edge_markers = simplify_conflict_markers(edge_markers, conflict)
+                    if not edge_markers:
+                        continue
+
                     pkg_name = next_dep[1]
                     pref = group_prefs.get(pkg_name)
                     target_dep = next_dep
