@@ -166,6 +166,7 @@ bzl_library(
         "//py/private:py_unittest_test",
         "//py/private:py_unpacked_wheel",
         "//py/private:py_wheel",
+        "//py/private:wheel_layout",
         "//py/private/interpreter:current_py_toolchain",
         "//py/private/interpreter:runtime",
         "//py/private/py_venv:defs",
@@ -211,6 +212,13 @@ bzl_library(
         "//py/private/experimental:manylinux",
         "//py/private/experimental:wheel",
     ],
+)
+
+bzl_library(
+    name = "wheel_layout",
+    srcs = ["wheel_layout.bzl"],
+    visibility = ["//visibility:public"],
+    deps = ["//py/private:wheel_layout"],
 )
 
 bzl_library(
