@@ -1,0 +1,25 @@
+load("//py:defs.bzl", "py_pytest_test")
+
+package(default_testonly = True)
+
+# Regression: py_pytest_main must pass --rootdir so pytest is rooted in the
+# runfiles tree rather than whatever ancestor it infers. The pytest.ini beside
+# the test makes the inferred rootdir differ from the runfiles root.
+py_pytest_test(
+    name = "pytest_rootdir_test",
+    srcs = ["pytest_rootdir_test.py"],
+    data = ["pytest.ini"],
+    tags = ["skip-on-windows"],
+    deps = ["@pypi//pytest"],
+)
+
+# Passing verbosity flags drops --verbose (#469), but must keep --rootdir so
+# pytest stays rooted in the runfiles tree (#1711).
+py_pytest_test(
+    name = "pytest_rootdir_with_args_test",
+    srcs = ["pytest_rootdir_test.py"],
+    data = ["pytest.ini"],
+    pytest_args = ["-q"],
+    tags = ["skip-on-windows"],
+    deps = ["@pypi//pytest"],
+)

@@ -6,6 +6,11 @@ on:
     pull_request:
         branches: [main]
     workflow_dispatch:
+        inputs:
+            windows:
+                description: "Run the Windows test job"
+                type: boolean
+                default: false
 
 permissions:
     id-token: write
@@ -13,25 +18,6 @@ permissions:
 concurrency:
     group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
     cancel-in-progress: true
-
-# Points the Aspect CLI at the committed .aspect/config.json, which is what tells
-# it cache.aspect.build and bes.aspect.build belong to Aspect Cloud. The CI login
-# records a credential but no endpoints, and a workspace config.json is read only
-# when this variable names its workspace. Pinned to the checkout root because the
-# test matrix builds from e2e/* and examples/*; it selects only the deployment
-# list, never which .aspect/config.axl a task loads.
-#
-# Both flags below are empty on a fork PR, which gets no org secrets: the
-# setup-aspect login never runs there, so either one would reach Aspect Cloud
-# with no credential.
-env:
-    ASPECT_WORKSPACE: ${{ github.workspace }}
-    REMOTE_FLAG: ${{ secrets.ASPECT_CLOUD_API_TOKEN != '' && '--remote' || '' }}
-    # The vanilla-`bazel` half of the same wiring. The attribution comes with it:
-    # the aspect-bes group this chains points --workspace_status_command at
-    # `aspect setup workspace-data`, which stamps the same keys an `aspect <task>`
-    # sends as --build_metadata.
-    BAZEL_ASPECT_FLAGS: ${{ secrets.ASPECT_CLOUD_API_TOKEN != '' && '--config=aspect-cloud' || '' }}
 
 jobs:
     buildifier:
@@ -41,9 +27,8 @@ jobs:
             - uses: aspect-build/setup-aspect@ebca96eb49ef58c00d4226de8bd3a0813507dd87 # v2026.38.3
               with:
                 aspect-api-token: ${{ secrets.ASPECT_CLOUD_API_TOKEN }}
-                bazelrc-generate: false
             - name: Buildifier
-              run: aspect buildifier $REMOTE_FLAG --task:name=buildifier
+              run: aspect buildifier --task:name=buildifier
     gazelle:
         runs-on: ubuntu-latest
         steps:
@@ -51,26 +36,30 @@ jobs:
             - uses: aspect-build/setup-aspect@ebca96eb49ef58c00d4226de8bd3a0813507dd87 # v2026.38.3
               with:
                 aspect-api-token: ${{ secrets.ASPECT_CLOUD_API_TOKEN }}
-                bazelrc-generate: false
             - name: Gazelle
-              run: aspect gazelle $REMOTE_FLAG --task:name=gazelle
+              run: aspect gazelle --task:name=gazelle
     typecheck:
         runs-on: ubuntu-latest
+        env:
+            # Pin the dev-group interpreter instead of taking the runner's: on an image
+            # whose Python is outside requires-python, uv picks one the locked pillow
+            # 10.3.0 has no wheel for, and its sdist fails to build.
+            UV_PYTHON: "3.12"
         steps:
             - uses: actions/checkout@v6
             - uses: aspect-build/setup-aspect@ebca96eb49ef58c00d4226de8bd3a0813507dd87 # v2026.38.3
               with:
                 aspect-api-token: ${{ secrets.ASPECT_CLOUD_API_TOKEN }}
-                bazelrc-generate: false
             - name: Ruff annotations
-              run: bazel run $BAZEL_ASPECT_FLAGS @uv -- run --locked --group dev -- ruff check .
+              run: bazel run @uv -- run --locked --group dev -- ruff check .
             - name: Typecheck maintained Python
               run: |
                 runtime310=(
-                  py/private/launcher_env/aspect_rules_py_launcher_env.py
+                  py/private/launcher_env/rules_py_launcher_env.py
                   py/private/py_image_layer_validator.py
                   py/private/py_venv/templates/link.py
                   py/private/py_venv/templates/windows_long_paths.py
+                  py/private/pyc_compile.py
                   py/private/pytest_main.py
                   py/private/pytest_shard/pytest_shard.py
                   py/private/unittest_main.py
@@ -85,10 +74,10 @@ jobs:
                 runtime311=(
                   uv/private/sdist_configure/detect_native.py
                 )
-                bazel run $BAZEL_ASPECT_FLAGS @uv -- run --locked --group dev -- pyright --pythonversion 3.10 --warnings "${runtime310[@]}"
-                bazel run $BAZEL_ASPECT_FLAGS @uv -- run --locked --group dev -- pyright --pythonversion 3.11 --warnings "${runtime311[@]}"
-                bazel run $BAZEL_ASPECT_FLAGS @uv -- run --locked --group dev -- ty check --python-version 3.10 --error-on-warning --output-format github "${runtime310[@]}"
-                bazel run $BAZEL_ASPECT_FLAGS @uv -- run --locked --group dev -- ty check --python-version 3.11 --error-on-warning --output-format github "${runtime311[@]}"
+                bazel run @uv -- run --locked --group dev -- pyright --pythonversion 3.10 --warnings "${runtime310[@]}"
+                bazel run @uv -- run --locked --group dev -- pyright --pythonversion 3.11 --warnings "${runtime311[@]}"
+                bazel run @uv -- run --locked --group dev -- ty check --python-version 3.10 --error-on-warning --output-format github "${runtime310[@]}"
+                bazel run @uv -- run --locked --group dev -- ty check --python-version 3.11 --error-on-warning --output-format github "${runtime311[@]}"
     test:
         name: test (${{ matrix.workspace.path }}, ${{ matrix.bazel.id }})
         runs-on: ubuntu-latest
@@ -108,6 +97,7 @@ jobs:
                 - { path: "e2e/rules-python-provider-compat", slug: "e2e-rules-python-provider-compat" }
                 - { path: "e2e/rules-python-protobuf", slug: "e2e-rules-python-protobuf" }
                 - { path: "e2e/rules-lint-ty", slug: "e2e-rules-lint-ty" }
+                - { path: "e2e/lazy-deps", slug: "e2e-lazy-deps" }
                 - { path: "examples/debugger", slug: "examples-debugger" }
                 - { path: "examples/dev_deps", slug: "examples-dev_deps" }
                 - { path: "examples/django", slug: "examples-django" }
@@ -131,33 +121,41 @@ jobs:
             - uses: aspect-build/setup-aspect@ebca96eb49ef58c00d4226de8bd3a0813507dd87 # v2026.38.3
               with:
                 aspect-api-token: ${{ secrets.ASPECT_CLOUD_API_TOKEN }}
-                bazelrc-generate: false
-            # Plain `bazel` in the test.sh scripts gets none of the flags `aspect test`
-            # injects, so point it at the same remote cache from the machine rc. The
-            # flags are spelled out because --config=aspect-cloud is defined only at the
-            # repo root, and only when the credential helper works: setup-aspect's
-            # login failing is a warning, and a helper that cannot authenticate fails
-            # every build that reads this rc.
-            - name: Remote cache for plain bazel
-              if: env.REMOTE_FLAG != ''
-              run: |
-                if echo '{"uri":"https://cache.aspect.build/"}' | aspect get >/dev/null 2>&1; then
-                  {
-                    echo "common --remote_cache=grpcs://cache.aspect.build"
-                    echo "common --credential_helper=cache.aspect.build=aspect"
-                    echo "common --jobs=64"
-                  } >> ~/.bazelrc
-                else
-                  echo "::warning::Aspect credential helper failed; plain bazel runs without the remote cache"
-                fi
             # Run `test //...`, then the workspace's test.sh if it has one
             - name: Test
               working-directory: ${{ matrix.workspace.path }}
               run: |
-                aspect test $REMOTE_FLAG --task:name=test-${{ matrix.workspace.slug }}-${{ matrix.bazel.id }} ${{ matrix.bazel.flags }} -- //...
+                aspect test --task:name=test-${{ matrix.workspace.slug }}-${{ matrix.bazel.id }} ${{ matrix.bazel.flags }} -- //...
                 if [ -f test.sh ]; then
                     bash test.sh
                 fi
+
+    test-indexed-imports:
+        name: test indexed imports (${{ matrix.workspace.path }})
+        runs-on: ubuntu-latest
+        timeout-minutes: 90
+        strategy:
+            fail-fast: false
+            matrix:
+                workspace:
+                - { path: ".", slug: "root" }
+                - { path: "e2e/cases", slug: "e2e" }
+        env:
+            USE_BAZEL_VERSION: 9.x
+        steps:
+            - uses: actions/checkout@v6
+            - uses: aspect-build/setup-aspect@ebca96eb49ef58c00d4226de8bd3a0813507dd87 # v2026.38.3
+              with:
+                aspect-api-token: ${{ secrets.ASPECT_CLOUD_API_TOKEN }}
+            # Only `test //...`: each test.sh invokes bazel without the flag.
+            - name: Test
+              working-directory: ${{ matrix.workspace.path }}
+              run: >-
+                aspect test --task:name=test-indexed-imports-${{ matrix.workspace.slug }}
+                --bazel-flag=--@rules_py//py:experimental_indexed_imports=true
+                --bazel-flag=--test_tag_filters=-skip-on-bazel9,-skip-on-indexed-imports
+                --bazel-flag=--lockfile_mode=update
+                -- //...
 
     test-darwin:
         name: test (., ${{ matrix.runner }})
@@ -180,9 +178,48 @@ jobs:
             - uses: aspect-build/setup-aspect@ebca96eb49ef58c00d4226de8bd3a0813507dd87 # v2026.38.3
               with:
                 aspect-api-token: ${{ secrets.ASPECT_CLOUD_API_TOKEN }}
-                bazelrc-generate: false
             - name: Test
-              run: bazel test $BAZEL_ASPECT_FLAGS --test_tag_filters=-skip-on-bazel8 --lockfile_mode=error -- //...
+              run: bazel test --test_tag_filters=-skip-on-bazel8 --lockfile_mode=error -- //...
+
+    # On-demand Windows check: skipped on main and regular PRs to keep runner
+    # costs down. Opt in via workflow_dispatch (inputs.windows=true) or by
+    # including "windows" in the branch name.
+    test-windows:
+        name: test (., windows-latest)
+        if: >-
+            ${{ (github.event_name == 'workflow_dispatch' && inputs.windows)
+                || contains(github.head_ref || github.ref_name, 'windows') }}
+        runs-on: windows-latest
+        timeout-minutes: 45
+        steps:
+            - uses: actions/checkout@v6
+            - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
+              with:
+                  bazelisk-cache: true
+                  disk-cache: test-windows
+                  repository-cache: true
+            - name: Test
+              shell: bash
+              env:
+                  MSYS_NO_PATHCONV: "1"
+                  MSYS2_ARG_CONV_EXCL: "*"
+              run: |
+                  # Startup flags: short output paths under C:/b (overrides
+                  # setup-bazel's default output_base) and real NTFS symlinks
+                  # so pyvenv.cfg with empty `home =` resolves stdlib.
+                  # Build flags: enable runfiles on Windows, disable path
+                  # mapping (unsupported without sandboxing), disable ty
+                  # type_check (empty_python lacks Lib/site-packages), and
+                  # prefer local MSVC over dev @llvm mingw clang.
+                  bazel --output_user_root=C:/b --output_base=C:/b/o --windows_enable_symlinks test \
+                    --build_tests_only \
+                    --enable_runfiles \
+                    --experimental_output_paths=off \
+                    --@rules_py//py:type_check=false \
+                    --extra_toolchains=@@rules_cc++cc_configure_extension+local_config_cc_toolchains//:cc-toolchain-x64_windows \
+                    --test_tag_filters=-skip-on-bazel8,-skip-on-windows \
+                    --lockfile_mode=error \
+                    -- //...
 
     # Cross-build validation: build wheels for the opposite architecture on
     # each Linux runner, then install and run the case's standalone test on a
@@ -207,7 +244,6 @@ jobs:
             - uses: aspect-build/setup-aspect@ebca96eb49ef58c00d4226de8bd3a0813507dd87 # v2026.38.3
               with:
                 aspect-api-token: ${{ secrets.ASPECT_CLOUD_API_TOKEN }}
-                bazelrc-generate: false
             - name: Cross-build linux wheels from macOS
               working-directory: e2e/crossbuild
               shell: bash
@@ -218,7 +254,7 @@ jobs:
                 # toplevel: --config=ci's build-without-the-bytes must still materialize
                 # the tarballs this job exists to upload (a warm disk cache otherwise
                 # leaves them undownloaded).
-                bazel build $BAZEL_ASPECT_FLAGS --config=ci --remote_download_outputs=toplevel ${targets}
+                bazel build --config=ci --remote_download_outputs=toplevel ${targets}
                 for target in ${targets}; do
                     pkg="${target#//}"
                     pkg="${pkg%:*}"
@@ -274,7 +310,6 @@ jobs:
             - uses: aspect-build/setup-aspect@ebca96eb49ef58c00d4226de8bd3a0813507dd87 # v2026.38.3
               with:
                 aspect-api-token: ${{ secrets.ASPECT_CLOUD_API_TOKEN }}
-                bazelrc-generate: false
             - name: Cross-build arm64 wheels
               working-directory: e2e/crossbuild
               run: |
@@ -284,7 +319,7 @@ jobs:
                 # toplevel: --config=ci's build-without-the-bytes must still materialize
                 # the tarballs this job exists to upload (a warm disk cache otherwise
                 # leaves them undownloaded).
-                bazel build $BAZEL_ASPECT_FLAGS --config=ci --remote_download_outputs=toplevel ${targets}
+                bazel build --config=ci --remote_download_outputs=toplevel ${targets}
                 for target in ${targets}; do
                     pkg="${target#//}"
                     pkg="${pkg%:*}"
@@ -334,7 +369,6 @@ jobs:
             - uses: aspect-build/setup-aspect@ebca96eb49ef58c00d4226de8bd3a0813507dd87 # v2026.38.3
               with:
                 aspect-api-token: ${{ secrets.ASPECT_CLOUD_API_TOKEN }}
-                bazelrc-generate: false
             - name: Cross-build amd64 wheels
               working-directory: e2e/crossbuild
               run: |
@@ -344,7 +378,7 @@ jobs:
                 # toplevel: --config=ci's build-without-the-bytes must still materialize
                 # the tarballs this job exists to upload (a warm disk cache otherwise
                 # leaves them undownloaded).
-                bazel build $BAZEL_ASPECT_FLAGS --config=ci --remote_download_outputs=toplevel ${targets}
+                bazel build --config=ci --remote_download_outputs=toplevel ${targets}
                 for target in ${targets}; do
                     pkg="${target#//}"
                     pkg="${pkg%:*}"
@@ -389,17 +423,18 @@ jobs:
     test-all:
         name: test-all
         runs-on: ubuntu-latest
-        needs: [test, typecheck, crossbuild-run-amd64-built, crossbuild-run-arm64-built, crossbuild-run-darwin-built, test-darwin]
+        needs: [test, typecheck, crossbuild-run-amd64-built, crossbuild-run-arm64-built, crossbuild-run-darwin-built, test-darwin, test-windows]
         if: always()
         steps:
             - name: All required jobs succeeded
               env:
                   NEEDS: ${{ toJSON(needs) }}
-                  # Same expression as the darwin jobs' `if`: where the
-                  # darwin pipeline is gated on, a skipped run job means its
-                  # upstream build failed or was cancelled, and must fail here.
+                  # Same expression as the darwin/windows jobs' `if`: where a
+                  # pipeline is gated on, a skipped job means its upstream
+                  # build failed or was cancelled, and must fail here.
                   # Off the gated branches, skipped is the only expected result.
                   DARWIN_GATED: ${{ github.ref_name == 'main' || contains(github.head_ref || github.ref_name, 'macos') }}
+                  WINDOWS_GATED: ${{ (github.event_name == 'workflow_dispatch' && inputs.windows) || contains(github.head_ref || github.ref_name, 'windows') }}
               run: |
                 set -euo pipefail
                 names=$(jq -r 'keys[]' <<<"${NEEDS}")
@@ -412,6 +447,12 @@ jobs:
                         crossbuild-run-darwin-built:skipped|test-darwin:skipped)
                             if [ "${DARWIN_GATED}" = "true" ]; then
                                 echo "${name} was skipped although the darwin pipeline is gated on: its upstream build did not succeed"
+                                status=1
+                            fi
+                            ;;
+                        test-windows:skipped)
+                            if [ "${WINDOWS_GATED}" = "true" ]; then
+                                echo "${name} was skipped although the windows pipeline is gated on"
                                 status=1
                             fi
                             ;;

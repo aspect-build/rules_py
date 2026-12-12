@@ -17,7 +17,7 @@ The following example shows how to use the `uv` module extension in a `MODULE.ba
 file:
 
 ```starlark
-uv = use_extension("@aspect_rules_py//uv:extensions.bzl", "uv")
+uv = use_extension("@rules_py//uv:extensions.bzl", "uv")
 uv.declare_hub(hub_name = "uv")
 uv.project(
     hub_name = "uv",
@@ -121,6 +121,34 @@ def dedupe_shared_installs(install_cfgs):
     for dropped in id_remap:
         install_cfgs.pop(dropped)
     return id_remap
+
+def shared_bdist_exclusions(install_cfgs):
+    """Group each consumed wheel's exclude_glob across its consumers.
+
+    Derive filtered layouts once when every consumer agrees on its exclusions.
+    Shared wheels with conflicting exclusions retain their RECORD paths so each
+    install can derive its own layout. Exclusions are compared as sets, since
+    glob order and duplicates do not change which files are removed.
+
+    Returns:
+      A struct with `exclusions`, `{bdist_name: sorted exclude_glob}` for
+      wheels whose consumers agree, and `conflicting`, the set (as
+      `{bdist_name: True}`) of wheels whose consumers disagree.
+    """
+    exclusions = {}
+    conflicting = {}
+    for install_cfg in install_cfgs.values():
+        globs = sorted({pattern: None for pattern in install_cfg.exclude_glob}.keys())
+        for whl_label in install_cfg.whls.values():
+            if not whl_label:
+                continue
+            bdist_name = whl_label.split("//", 1)[0].lstrip("@")
+            if bdist_name in conflicting:
+                continue
+            if exclusions.setdefault(bdist_name, globs) != globs:
+                exclusions.pop(bdist_name)
+                conflicting[bdist_name] = True
+    return struct(exclusions = exclusions, conflicting = conflicting)
 
 def map_scc_installs(scc_graph, install_table):
     """Map SCC members to install labels, merging markers for shared targets.
@@ -276,13 +304,14 @@ def _parse_projects(module_ctx, hub_specs):
                 override.toolchains or
                 override.env or
                 override.config_settings or
+                override.cc_deps or
                 override.monitor_memory or
                 override.resource_set != "default"
             )
             if has_target and has_modifications:
                 fail("uv.override_package() for '{}': `target` is mutually exclusive with modification attributes. Use `target` for full replacement OR build, patch, and data attributes for modifications, not both.".format(override.name))
             if not has_target and not has_modifications:
-                fail("uv.override_package() for '{}': must specify either `target` for full replacement or at least one modification attribute (testonly, console_scripts, pre_build_patches, post_install_patches, exclude_glob, extra_deps, extra_data, toolchains, env, monitor_memory, resource_set).".format(override.name))
+                fail("uv.override_package() for '{}': must specify either `target` for full replacement or at least one modification attribute (testonly, console_scripts, pre_build_patches, post_install_patches, exclude_glob, extra_deps, extra_data, toolchains, env, config_settings, cc_deps, monitor_memory, resource_set).".format(override.name))
 
         unscoped_matches = {i: 0 for i, override in enumerate(mod.tags.override_package) if override.lock == None}
 
@@ -557,6 +586,7 @@ def _parse_projects(module_ctx, hub_specs):
                         pre_build_patch_strip = pkg_override.pre_build_patch_strip,
                         supported = [],
                         toolchains = pkg_override.toolchains,
+                        cc_deps = pkg_override.cc_deps,
                     )
                 if sdist:
                     project_has_sbuilds = True
@@ -599,17 +629,20 @@ def _parse_projects(module_ctx, hub_specs):
                         pre_build_patches = [str(p) for p in pkg_override.pre_build_patches]
                         pre_build_patch_strip = pkg_override.pre_build_patch_strip
 
-                    # `toolchains` / `env` on `uv.override_package` augment
-                    # the defaults baked into sdist_build's BUILD template —
-                    # they don't replace them. Empty == no augmentation.
+                    # `toolchains` / `env` / `cc_deps` on `uv.override_package`
+                    # augment the defaults baked into sdist_build's BUILD
+                    # template; they don't replace them. Empty == no
+                    # augmentation.
                     extra_toolchains = []
                     extra_env = {}
+                    extra_cc_deps = []
                     config_settings = {}
                     monitor_memory = False
                     resource_set = "default"
                     if pkg_override:
                         extra_toolchains = [str(t) for t in pkg_override.toolchains]
                         extra_env = pkg_override.env
+                        extra_cc_deps = [str(d) for d in pkg_override.cc_deps]
                         config_settings = pkg_override.config_settings
                         monitor_memory = pkg_override.monitor_memory
                         resource_set = pkg_override.resource_set
@@ -625,6 +658,7 @@ def _parse_projects(module_ctx, hub_specs):
                         package_install = install_target,
                         extra_toolchains = extra_toolchains,
                         extra_env = extra_env,
+                        extra_cc_deps = extra_cc_deps,
                         config_settings = config_settings,
                         monitor_memory = monitor_memory,
                         resource_set = resource_set,
@@ -830,7 +864,7 @@ def _uv_impl(module_ctx):
     cfg = _parse_projects(module_ctx, hub_specs)
 
     configurations_hub(
-        name = "aspect_rules_py_pip_configurations",
+        name = "rules_py_pip_configurations",
         configurations = cfg.whl_cfgs,
     )
 
@@ -856,15 +890,7 @@ def _uv_impl(module_ctx):
         else:
             fail("Unsupported archive! {}".format(repr(sdist_cfg)))
 
-    # Wheel repos whose consuming package applies exclude_glob must carry their
-    # RECORD paths so whl_install can re-derive the layout after exclusion. All
-    # other wheels stay lean. Labels look like `@whl__pkg__hash//:whl`.
-    bdists_with_exclusions = {}
-    for install_cfg in cfg.install_cfgs.values():
-        if install_cfg.exclude_glob:
-            for whl_label in install_cfg.whls.values():
-                if whl_label:
-                    bdists_with_exclusions[whl_label.split("//", 1)[0].lstrip("@")] = True
+    bdist_exclusions = shared_bdist_exclusions(cfg.install_cfgs)
 
     for bdist_name, bdist_cfg in cfg.bdist_cfgs.items():
         # A per-wheel repo that downloads the wheel AND peeks its RECORD for the
@@ -874,7 +900,8 @@ def _uv_impl(module_ctx):
             url = bdist_cfg["url"],
             sha256 = _dist_sha256(bdist_cfg) or "",
             downloaded_file_path = url_basename(bdist_cfg["url"]),
-            carry_record_paths = bdist_name in bdists_with_exclusions,
+            exclude_glob = bdist_exclusions.exclusions.get(bdist_name, []),
+            carry_record_paths = bdist_name in bdist_exclusions.conflicting,
         )
 
     # Resolve the sdist configure tool. The default is our bundled
@@ -909,6 +936,8 @@ def _uv_impl(module_ctx):
             sbuild_kwargs["extra_toolchains"] = sbuild_cfg.extra_toolchains
         if sbuild_cfg.extra_env:
             sbuild_kwargs["extra_env"] = sbuild_cfg.extra_env
+        if sbuild_cfg.extra_cc_deps:
+            sbuild_kwargs["extra_cc_deps"] = sbuild_cfg.extra_cc_deps
         if sbuild_cfg.config_settings:
             sbuild_kwargs["config_settings"] = sbuild_cfg.config_settings
         if sbuild_cfg.monitor_memory:
@@ -1055,11 +1084,15 @@ _override_package_tag = tag_class(
         ),
         "env": attr.string_dict(
             default = {},
-            doc = "Extra environment variables merged into the build action's `env` dict. Values may reference $(VAR) make-variables sourced from extra `toolchains` listed above. Prefix an execroot-relative path with `$(EXECROOT)/` so it remains valid after the backend changes into the unpacked source tree. Omit CC/CXX/AR/LD/STRIP to use the configured C++ action tools.",
+            doc = "Extra environment variables merged into the build action's `env` dict. Values may reference $(VAR) make-variables sourced from extra `toolchains` listed above. Prefix an execroot-relative path with `$(EXECROOT)/` so it remains valid after the backend changes into the unpacked source tree. Omit CC/CXX/AR/LD/STRIP to use the configured C++ action tools; while CC and CXX are omitted, the toolchain's compile and link flags are passed too.",
         ),
         "config_settings": attr.string_list_dict(
             default = {},
             doc = "PEP 517 `config_settings` for this package's build backend. Each key maps to a list of values: a single value reaches the backend as a string, several as a list. Keys and their meaning are defined by the backend, e.g. `{\"setup-args\": [\"-Dblas=none\"]}` for meson-python or `{\"cmake.define.FOO\": [\"1\"]}` for scikit-build-core. Applies to pure and native source builds.",
+        ),
+        "cc_deps": attr.label_list(
+            default = [],
+            doc = "CcInfo targets whose transitive headers, defines, include paths, and static archives are wired into the native sdist build (compile via CPPFLAGS, archives into the link post-object). Setuptools-backend sdists on non-MSVC toolchains only. Each label is referenced from the generated external build repository, so the target must be visible to it (e.g. `//visibility:public`).",
         ),
         "pre_build_patches": attr.label_list(
             default = [],

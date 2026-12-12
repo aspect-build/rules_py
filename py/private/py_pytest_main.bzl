@@ -15,7 +15,7 @@
 """py_test entrypoint generation.
 """
 
-load(":py_library.bzl", default_py_library = "py_library")
+load(":py_library_macro.bzl", default_py_library = "py_library")
 
 def _pytest_paths_impl(ctx):
     """Write the test source files pytest should collect (runfiles-relative).
@@ -142,4 +142,6 @@ def py_pytest_main(name, py_library = default_py_library, deps = [], data = [], 
             Label("//py/private/pytest_shard"),
         ],
         data = data,
+        # This code was generated from our own template and does not need to be type checked.
+        type_check = False,
     )

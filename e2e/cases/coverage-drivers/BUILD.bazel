@@ -1,4 +1,5 @@
-load("@aspect_rules_py//py:defs.bzl", "py_library", "py_pytest_test", "py_unittest_test")
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
+load("@rules_py//py:defs.bzl", "py_library", "py_pytest_test", "py_test", "py_unittest_test")
 
 # `bazel coverage` end-to-end regression for both test drivers. Each test
 # exercises the shared library so the emitted LCOV has a real SF:/DA: record for
@@ -116,3 +117,78 @@ py_pytest_test(
         "source_pkgs",
     ]
 ]
+
+# A Python subprocess of the test must be measured too: foo.absolute() runs only
+# in one. Needs the .pth file that coverage >= 7.13 installs.
+py_pytest_test(
+    name = "coverage_pytest_subprocess_test",
+    srcs = ["cov_subprocess_test.py"],
+    dep_group = "coverage-drivers",
+    imports = ["."],
+    deps = [
+        ":lib",
+        "@pypi_coverage_drivers//coverage",
+        "@pypi_coverage_drivers//pytest",
+    ],
+)
+
+py_unittest_test(
+    name = "coverage_unittest_subprocess_test",
+    srcs = ["cov_subprocess_unittest_test.py"],
+    dep_group = "coverage-drivers",
+    imports = ["."],
+    deps = [
+        ":lib",
+        "@pypi_coverage_drivers//coverage",
+    ],
+)
+
+# A coverage config too large for an environment variable must still reach the
+# subprocess. A test gets one from a few hundred instrumented files; `omit`
+# patterns stand in for them here, enough to pass the largest limit there is
+# (2 MiB, on Linux with 64 KiB pages).
+write_file(
+    name = "oversized_coveragerc",
+    out = "rcfiles/oversized.coveragerc",
+    content = [
+        "[run]",
+        "branch = True",
+        "omit =",
+    ] + [
+        "    */omitted-%s-%d/*" % (
+            "x" * 1000,
+            i,
+        )
+        for i in range(2000)
+    ],
+)
+
+py_pytest_test(
+    name = "coverage_pytest_subprocess_oversized_config_test",
+    srcs = [
+        "cov_oversized_config_test.py",
+        "cov_subprocess_test.py",
+    ],
+    data = [":oversized_coveragerc"],
+    dep_group = "coverage-drivers",
+    env = {"COVERAGE_RCFILE": "coverage-drivers/rcfiles/oversized.coveragerc"},
+    imports = ["."],
+    deps = [
+        ":lib",
+        "@pypi_coverage_drivers//coverage",
+        "@pypi_coverage_drivers//pytest",
+    ],
+)
+
+# The SF: fixup must also map a source under the chdir, which coveragepy
+# reports relative to the CWD when runfiles are real files (remote execution).
+py_test(
+    name = "lcov_chdir_paths_test",
+    srcs = ["lcov_chdir_paths_test.py"],
+    dep_group = "coverage-drivers",
+    main = "lcov_chdir_paths_test.py",
+    deps = [
+        "@pypi_coverage_drivers//coverage",
+        "@rules_py//py/private/launcher_env",
+    ],
+)

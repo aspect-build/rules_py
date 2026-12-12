@@ -369,15 +369,22 @@ def _resolve_directory_collision(
         tl,
         distinct_claimants,
         state,
+        complain,
         duplicate_metadata_loser_sps):
     """Resolve a collision where all claimants are directories.
 
     Without native roots, a physical merge (``PySiteMerge`` action)
     overlays every wheel's subtree — the layout a flat ``pip install``
-    produces.  With native roots, the last regular claimant wins as a
-    direct projection; losers stay on ``.pth`` unless their metadata is
-    duplicated (unsuppressible from another sys.path entry).
+    produces — and reports under ``package_collisions`` each path the
+    wheels ship differently (contents, executable bit, or file versus
+    directory).  Wheels that agree on every file they both ship, such as
+    two copies of one ``pkgutil`` namespace stub, do not collide.  With
+    native roots, the last regular claimant wins as a direct projection
+    and the shared name is reported here; losers stay on ``.pth`` unless
+    their metadata is duplicated (unsuppressible from another sys.path
+    entry).
     """
+    sps = [c.site_packages for c in distinct_claimants]
     all_covered = True
     for c in distinct_claimants:
         if c.is_native:
@@ -385,6 +392,7 @@ def _resolve_directory_collision(
             break
 
     if not all_covered:
+        _complain_chain(complain, "top-level", tl, sps)
         winner = [c for c in distinct_claimants if not c.is_ns][-1]
         state.top_level_to_site_pkgs[tl] = winner.site_packages
         for c in distinct_claimants:
@@ -392,9 +400,14 @@ def _resolve_directory_collision(
                 c.site_packages not in duplicate_metadata_loser_sps):
                 _skip(state, c.site_packages, tl)
     else:
+        # A claimant not known to be a directory may be a file, which the
+        # merge skips, so only a merge of known directories leaves the
+        # report to the merge action.
+        if not all([c.is_dir for c in distinct_claimants]):
+            _complain_chain(complain, "top-level", tl, sps)
         state.merge_groups.append(struct(
             root = tl,
-            site_packages_list = [c.site_packages for c in distinct_claimants],
+            site_packages_list = sps,
         ))
 
 def _resolve_top_level(
@@ -440,7 +453,6 @@ def _resolve_top_level(
         return
 
     any_namespace = any([c.is_ns for c in claimants])
-    _complain_chain(complain, "top-level", tl, distinct_sp.keys())
     distinct_claimants = distinct_sp.values()
     all_directories = any_namespace or all([c.is_dir for c in distinct_claimants])
 
@@ -449,9 +461,12 @@ def _resolve_top_level(
             tl,
             distinct_claimants,
             state,
+            complain,
             duplicate_metadata_loser_sps,
         )
         return
+
+    _complain_chain(complain, "top-level", tl, distinct_sp.keys())
 
     # A loser stays on the `.pth` fallback even though the winner's entry is
     # projected ahead of it: if the winner is a package whose `__init__.py`
@@ -695,11 +710,25 @@ def resolve_wheel_collisions(ctx, wheels, console_scripts):
 
     Policy-agnostic: collisions are recorded, not reported.  The caller
     must call ``enforce_collision_policy`` to apply error/warning/ignore.
-    ``console_scripts``: False skips console-script resolution, empty map, no collisions.
+
+    Args:
+      ctx: rule context, for labels in failure messages.
+      wheels: list of ``PyWheelsInfo.wheels`` records, in claim order.
+      console_scripts: False skips console-script resolution, leaving an
+        empty map and recording no console-script collisions.
 
     Returns:
-      (top_level_to_site_pkgs, fully_covered, console_scripts_map,
-       merge_groups, data_file_to_site_pkgs, collisions)
+      struct with:
+        top_level_to_site_pkgs: dict — projected entry → owning site-packages.
+        fully_covered: set — site-packages whose every top-level is projected
+            or merged, so they leave the ``.pth`` fallback.
+        known_layout_site_pkgs: set — site-packages left on the ``.pth``
+            fallback whose layout is known (they projected some entries).
+        wheel_by_sp: dict — site_packages_rfpath → wheel.
+        console_scripts_map: dict — console script name → claim.
+        merge_groups: list — ``PySiteMerge`` overlay groups.
+        data_file_to_site_pkgs: dict — PEP 427 data path → owning site-packages.
+        collisions: list — recorded collisions, for ``enforce_collision_policy``.
     """
     collisions = []
     complain = _make_collision_recorder(ctx, collisions)
@@ -749,15 +778,22 @@ def resolve_wheel_collisions(ctx, wheels, console_scripts):
     console_scripts_map = _resolve_console_scripts(cs_claimants, complain)
     data_file_to_site_pkgs = _resolve_data_files(wheels, complain)
     fully_covered = _compute_fully_covered(wheels, state)
+    known_layout_site_pkgs = set([
+        site_packages
+        for site_packages in state.skipped_per_wheel
+        if site_packages not in fully_covered
+    ])
     _resolve_metadata_collisions(metadata_claimants, metadata_duplicates, state, fully_covered, complain, ctx)
 
-    return (
-        state.top_level_to_site_pkgs,
-        fully_covered,
-        console_scripts_map,
-        state.merge_groups,
-        data_file_to_site_pkgs,
-        collisions,
+    return struct(
+        top_level_to_site_pkgs = state.top_level_to_site_pkgs,
+        fully_covered = fully_covered,
+        known_layout_site_pkgs = known_layout_site_pkgs,
+        wheel_by_sp = wheel_by_sp,
+        console_scripts_map = console_scripts_map,
+        merge_groups = state.merge_groups,
+        data_file_to_site_pkgs = data_file_to_site_pkgs,
+        collisions = collisions,
     )
 
 def enforce_collision_policy(collisions, package_collisions):

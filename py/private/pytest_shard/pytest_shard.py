@@ -1,9 +1,17 @@
+import hashlib
+
 from typing import Protocol, TypeVar
 from collections.abc import Sequence
 
-from _pytest import nodes  # for type checking only
+import pytest
 
-_Item = TypeVar("_Item")
+
+class _HasNodeId(Protocol):
+    @property
+    def nodeid(self) -> str: ...
+
+
+_Item = TypeVar("_Item", bound=_HasNodeId)
 
 
 class _OptionGroup(Protocol):
@@ -16,6 +24,11 @@ class _Parser(Protocol):
 
 class _Options(Protocol):
     verbose: int
+
+
+class _Node(Protocol):
+    @property
+    def nodeid(self) -> str: ...
 
 
 class _Config(Protocol):
@@ -36,13 +49,13 @@ def filter_items_by_shard(
     items: Sequence[_Item], shard_id: int, num_shards: int
 ) -> list[_Item]:
     """Computes `items` that should be tested in `shard_id` out of `num_shards` total shards."""
-    shards = [i % num_shards for i in range(len(items))]
-
-    new_items = []
-    for shard, item in zip(shards, items):
-        if shard == shard_id:
-            new_items.append(item)
-    return new_items
+    # Rank by a stable key before round-robin assignment so independent pytest
+    # processes agree on membership without creating uneven shard sizes.
+    ranked_items = sorted(
+        items, key=lambda item: hashlib.sha256(item.nodeid.encode()).digest()
+    )
+    shard_by_nodeid = {item.nodeid: i % num_shards for i, item in enumerate(ranked_items)}
+    return [item for item in items if shard_by_nodeid[item.nodeid] == shard_id]
 
 
 class ShardPlugin:
@@ -66,15 +79,17 @@ class ShardPlugin:
         )
 
     @staticmethod
-    def pytest_report_collectionfinish(config: _Config, items: Sequence[nodes.Node]) -> str:
+    def pytest_report_collectionfinish(config: _Config, items: Sequence[_Node]) -> str:
         """Log how many and, if verbose, which items are tested in this shard."""
         msg = f"Running {len(items)} items in this shard"
         if config.option.verbose > 0 and config.getoption("num_shards") > 1:
             msg += ": " + ", ".join([item.nodeid for item in items])
         return msg
 
+    # trylast: split only the tests left after pytest's -k / -m / --deselect filtering.
     @staticmethod
-    def pytest_collection_modifyitems(config: _Config, items: list[nodes.Node]) -> None:
+    @pytest.hookimpl(trylast=True)
+    def pytest_collection_modifyitems(config: _Config, items: list[_Item]) -> None:
         """Mutate the collection to consist of just items to be tested in this shard."""
         shard_id = config.getoption("shard_id")
         shard_total = config.getoption("num_shards")

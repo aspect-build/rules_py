@@ -45,6 +45,7 @@ py_test(
     name = "test_console_scripts",
     srcs = ["test_console_scripts.py"],
     include_console_scripts = True,
+    tags = ["skip-on-windows"],
     deps = [
         ":dotted_entry",
         # cowsay declares a `cowsay` console-script entry point in its wheel.
@@ -55,6 +56,7 @@ py_test(
 py_test(
     name = "test_internal_venv_has_no_console_scripts",
     srcs = ["test_internal_venv_has_no_console_scripts.py"],
+    tags = ["skip-on-windows"],
     deps = [
         ":dotted_entry",
         "@pypi//cowsay",

@@ -1,11 +1,39 @@
 """Repository rules for Python interpreter toolchains."""
 
+load("@rules_python//python:features.bzl", rules_python_features = "features")
 load(":exclude_feature.bzl", "INTERPRETER_FEATURES")
 
-_PYTHON_VERSION_FLAG = "@aspect_rules_py//py/private/interpreter:python_version"
+_PYTHON_VERSION_FLAG = "@rules_py//py/private/interpreter:python_version"
 _RPY_VERSION_FLAG = "@rules_python//python/config_settings:python_version"
-_FREETHREADING_FLAG = "@aspect_rules_py//py/private/interpreter:freethreaded"
-_EXCLUDE_FEATURE_FLAG = "@aspect_rules_py//py/private/interpreter:exclude_feature"
+_FREETHREADING_FLAG = "@rules_py//py/private/interpreter:freethreaded"
+_EXCLUDE_FEATURE_FLAG = "@rules_py//py/private/interpreter:exclude_feature"
+
+def _leading_int(text):
+    digits = ""
+    for char in text.elems():
+        if not char.isdigit():
+            break
+        digits += char
+    return int(digits) if digits else None
+
+def _has_py_cc_platform_attrs(version):
+    """Whether rules_python `version` lets py_cc_toolchain take sys_platform, platform_machine and libc.
+
+    They arrived in rules_python 2.3.0, and no `features` flag announces them.
+    An unreleased rules_python reports an empty version and is taken as current;
+    a version that does not start with a number is taken as too old, so the
+    generated BUILD file still loads.
+    """
+    if not version:
+        return True
+    parts = version.split("-")[0].split("+")[0].split(".")
+    major = _leading_int(parts[0])
+    if major == None:
+        return False
+    minor = _leading_int(parts[1]) if len(parts) > 1 else 0
+    return (major, minor or 0) >= (2, 3)
+
+_PY_CC_PLATFORM_ATTRS = _has_py_cc_platform_attrs(rules_python_features.version)
 
 def _python_interpreter_impl(rctx):
     """Downloads and extracts a Python interpreter from PBS."""
@@ -39,12 +67,19 @@ def _python_interpreter_impl(rctx):
             releaselevel = level
             break
 
+    sys_platform, platform_machine, libc = _platform_markers(platform)
+
     # Delete terminfo symlink loops on newer PBS releases (linux only)
     if "linux" in platform:
         rctx.delete("share/terminfo")
 
     rctx.file("BUILD.bazel", content = _build_file_content(
         abi_flags = rctx.attr.abi_flags,
+        symlinks = {} if is_windows else _find_symlinks(rctx.path(".")),
+        sys_platform = sys_platform,
+        platform_machine = platform_machine,
+        libc = libc,
+        platform_attrs = _PY_CC_PLATFORM_ATTRS,
         major = major,
         minor = minor,
         micro = micro,
@@ -53,9 +88,82 @@ def _python_interpreter_impl(rctx):
         is_windows = is_windows,
         releaselevel = releaselevel,
         serial = serial,
+        archive = rctx.attr.archive,
     ))
 
     return rctx.repo_metadata(reproducible = True)
+
+def _platform_markers(platform):
+    """py_cc_toolchain's (sys_platform, platform_machine, libc) for a PBS target triple.
+
+    The values use rules_python's vocabulary (`aarch64` on darwin, `x86_32`).
+    py_cc_toolchain derives the extension soabi tag from these, so 32-bit x86
+    must not fall through to x86_64: on Windows that would give `win_amd64`
+    instead of `win32`. Linux always names its libc: an empty one would leave
+    the tag to `--@rules_python//python/config_settings:py_linux_libc`.
+    """
+    if "windows" in platform:
+        sys_platform = "win32"
+    elif "apple-darwin" in platform:
+        sys_platform = "darwin"
+    else:
+        sys_platform = "linux"
+    arch = platform.split("-")[0]
+    if arch in ("aarch64", "arm64"):
+        machine = "aarch64"
+    elif arch in ("i386", "i586", "i686"):
+        machine = "x86_32"
+    else:
+        # x86_64, ppc64le, s390x, riscv64 already match rules_python's names.
+        machine = arch
+    if sys_platform != "linux":
+        libc = ""
+    elif "musl" in platform:
+        libc = "musl"
+    else:
+        libc = "glibc"
+    return sys_platform, machine, libc
+
+def _relative_link(from_dir, to):
+    """Relative path from directory `from_dir` to `to`, both "/"-separated."""
+    from_parts = [p for p in from_dir.split("/") if p]
+    to_parts = [p for p in to.split("/") if p]
+    common = 0
+    for a, b in zip(from_parts, to_parts):
+        if a != b:
+            break
+        common += 1
+    return "/".join([".."] * (len(from_parts) - common) + to_parts[common:])
+
+def _find_symlinks(root):
+    """Symlinks under `root` that resolve inside it, repo-relative path → target.
+
+    Bazel resolves symlinks in source files before they reach an action's
+    input tree, so remote execution sees `bin/python` as a copy of
+    `bin/python3.11`. Recording the links here lets image layers keep them
+    wherever the action runs. Targets are written relative to the link's
+    directory. Links that dangle or leave the repo, and anything below a
+    linked directory, are left out.
+    """
+    root_real = str(root.realpath)
+    links = {}
+    pending = [(root, "")]
+    for _ in range(1000000):
+        if not pending:
+            break
+        directory, rel_dir = pending.pop()
+        for entry in directory.readdir():
+            rel = rel_dir + entry.basename
+            if not entry.exists:
+                continue
+            real = str(entry.realpath)
+            if real != root_real + "/" + rel:
+                if real.startswith(root_real + "/"):
+                    links[rel] = _relative_link(rel_dir, real[len(root_real) + 1:])
+                continue
+            if entry.is_dir:
+                pending.append((entry, rel + "/"))
+    return links
 
 def _feature_filegroups(stdlib, is_windows):
     """Generate per-feature filegroup targets and config_settings.
@@ -63,16 +171,14 @@ def _feature_filegroups(stdlib, is_windows):
     Returns a tuple of (feature_targets_str, all_feature_exclude_patterns).
     The exclude patterns are used to carve out feature files from the core filegroup.
     """
-    if is_windows:
-        return "", []
-
     lines = []
     all_excludes = []
+    layout_include = "include_windows" if is_windows else "include_posix"
 
     for feature_name, feature_info in INTERPRETER_FEATURES.items():
         patterns = [
             p.format(stdlib = stdlib)
-            for p in feature_info["include"]
+            for p in feature_info["include"] + feature_info.get(layout_include, [])
         ]
         all_excludes.extend(patterns)
 
@@ -92,12 +198,27 @@ filegroup(
 
     return "\n".join(lines), all_excludes
 
-def _build_file_content(major, minor, micro, python_bin, is_macos, is_windows, abi_flags, releaselevel, serial):
+def _build_file_content(major, minor, micro, python_bin, is_macos, is_windows, abi_flags, releaselevel, serial, symlinks = {}, archive = "", sys_platform = "linux", platform_machine = "x86_64", libc = "", platform_attrs = True):
     """Generate the full BUILD.bazel content for an interpreter repo."""
 
-    # A free-threaded build's standard library is lib/python3.14t, not
-    # lib/python3.14.
-    stdlib = "lib/python{}.{}{}".format(major, minor, "t" if "t" in abi_flags else "")
+    # Its own target, resolved through its own toolchain type only by
+    # py_pex_binary(scie = ...), so that no other build fetches the archive repo.
+    pbs_archive_target = ""
+    if archive:
+        pbs_archive_target = """
+py_pbs_archive_toolchain(
+    name = "pbs_archive",
+    archive = "{archive}",
+    runtime = ":runtime",
+)
+""".format(archive = archive)
+
+    if is_windows:
+        stdlib = "Lib"
+    else:
+        # A free-threaded build's standard library is lib/python3.14t, not
+        # lib/python3.14.
+        stdlib = "lib/python{}.{}{}".format(major, minor, "t" if "t" in abi_flags else "")
     feature_targets, feature_excludes = _feature_filegroups(stdlib, is_windows)
 
     include_dirs = ["include"]
@@ -107,8 +228,14 @@ def _build_file_content(major, minor, micro, python_bin, is_macos, is_windows, a
     library_targets = ""
     header_interface_deps = []
     abi3_header_target = ""
+    header_defines_attr = ""
     headers_abi3_attr = ""
     libs_attr = ""
+    platform_attrs_content = ""
+    if platform_attrs:
+        platform_attrs_content = "    platform_machine = \"{}\",\n    sys_platform = \"{}\",\n".format(platform_machine, sys_platform)
+        if libc:
+            platform_attrs_content += "    libc = \"{}\",\n".format(libc)
 
     # Unlike POSIX, Windows extensions must link a Python import library:
     # https://docs.python.org/3/extending/windows.html#differences-between-unix-and-windows
@@ -133,6 +260,11 @@ cc_import(
         )
         libs_attr = "    libs = \":interface\",\n"
         header_interface_deps = [":interface"]
+
+        # 3.14's shared pyconfig.h links python3XXt.lib only if extensions define this:
+        # https://docs.python.org/3/howto/free-threading-extensions.html#identifying-the-free-threaded-build-in-c
+        if "t" in abi_flags:
+            header_defines_attr = "    defines = [\"Py_GIL_DISABLED\"],\n"
         if abi_flags == "":
             library_targets += """
 cc_import(
@@ -189,8 +321,8 @@ filegroup(
 
 """
         venv_dlls_attr = "    venv_dlls = [\":venv_dlls\"],\n"
-        core_include = '["**/*.py", "**/*.pyd", "**/*.dll", "**/*.exe", "include/**", "Lib/**"]'
-        core_exclude = '["Lib/**/test/**", "Lib/**/tests/**", "**/__pycache__/*.pyc*"]'
+        core_include = repr(["**/*.py", "**/*.pyd", "**/*.dll", "**/*.exe", "include/**", stdlib + "/**", "libs/**"])
+        core_exclude = repr([stdlib + "/**/test/**", stdlib + "/**/tests/**", "**/__pycache__/*.pyc*"] + feature_excludes)
     else:
         core_include = '["bin/**", "lib/**"]'
         core_exclude = repr(
@@ -203,11 +335,19 @@ filegroup(
             feature_excludes,
         )
 
+    # Only `runtime` carries the bytecode: the exec-tools toolchain compiles
+    # it, so `exec_runtime` must not depend on it, or the exec configuration,
+    # where //py:precompile is the same, would close a cycle.
+    stdlib_pyc_exclude = repr([
+        stdlib + "/**/test/**",
+        stdlib + "/**/tests/**",
+        stdlib + "/**/site-packages/**",
+    ] + feature_excludes)
+
     # Build the select() expressions for optional features
     feature_selects = ""
-    if not is_windows:
-        for feature_name in INTERPRETER_FEATURES.keys():
-            feature_selects += """\
+    for feature_name in INTERPRETER_FEATURES.keys():
+        feature_selects += """\
     + select({{
         ":_exclude_{feature}": [],
         "//conditions:default": [":_feature_{feature}"],
@@ -217,10 +357,14 @@ filegroup(
     return """\
 load("@rules_cc//cc:cc_import.bzl", "cc_import")
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
-load("@aspect_rules_py//py/private/interpreter:runtime.bzl", "py_runtime_toolchain")
+load("@rules_py//py/private/interpreter:runtime.bzl", "py_pbs_archive_toolchain", "py_runtime_toolchain")
+load("@rules_py//py/private/interpreter:stdlib_pyc.bzl", "py_stdlib_pyc")
 load("@rules_python//python/cc:py_cc_toolchain.bzl", "py_cc_toolchain")
 
 package(default_visibility = ["//visibility:public"])
+
+# Callers name the interpreter by file label (see resolve_host_interpreter_label).
+exports_files(["{python_bin}"])
 
 # --- Optional interpreter features ---
 
@@ -253,38 +397,56 @@ filegroup(
 {abi3_header_target}cc_library(
     name = "python_headers",
     hdrs = [":includes"],
-    includes = {include_dirs},
+{header_defines_attr}    includes = {include_dirs},
     visibility = ["//visibility:private"],
     deps = {header_interface_deps},
 )
 
-{venv_dlls_target}py_runtime_toolchain(
+{venv_dlls_target}py_stdlib_pyc(
+    name = "stdlib_pyc",
+    srcs = glob(["{stdlib}/**/*.py"], exclude = {stdlib_pyc_exclude}),
+    interpreter_version_info = {version_info},
+    tags = ["manual"],
+    visibility = ["//visibility:private"],
+)
+
+py_runtime_toolchain(
     name = "runtime",
+    abi_flags = "{abi_flags}",
+    files = [":files"] + select({{
+        "@rules_py//py/private:precompile_pycache": [":stdlib_pyc"],
+        "//conditions:default": [],
+    }}),
+    interpreter = "{python_bin}",
+    interpreter_version_info = {version_info},
+    symlinks = {symlinks},
+{venv_dlls_attr})
+
+py_runtime_toolchain(
+    name = "exec_runtime",
     abi_flags = "{abi_flags}",
     files = [":files"],
     interpreter = "{python_bin}",
-    interpreter_version_info = {{
-        "major": "{major}",
-        "minor": "{minor}",
-        "micro": "{micro}",
-        "releaselevel": "{releaselevel}",
-        "serial": "{serial}",
-    }},
+    interpreter_version_info = {version_info},
+    symlinks = {symlinks},
 {venv_dlls_attr})
 
 py_cc_toolchain(
     name = "py_cc_toolchain",
     headers = ":python_headers",
 {headers_abi3_attr}{libs_attr}    python_version = "{major}.{minor}",
-)
-""".format(
+{platform_attrs})
+{pbs_archive_target}""".format(
         abi_flags = abi_flags,
         abi3_header_target = abi3_header_target,
+        header_defines_attr = header_defines_attr,
+        pbs_archive_target = pbs_archive_target,
         header_interface_deps = repr(header_interface_deps),
         headers_abi3_attr = headers_abi3_attr,
         include_dirs = repr(include_dirs),
         library_targets = library_targets,
         libs_attr = libs_attr,
+        platform_attrs = platform_attrs_content,
         python_bin = python_bin,
         major = major,
         minor = minor,
@@ -297,12 +459,26 @@ py_cc_toolchain(
         core_exclude = core_exclude,
         venv_dlls_target = venv_dlls_target,
         venv_dlls_attr = venv_dlls_attr,
+        stdlib = stdlib,
+        stdlib_pyc_exclude = stdlib_pyc_exclude,
+        version_info = """{{
+        "major": "{major}",
+        "minor": "{minor}",
+        "micro": "{micro}",
+        "releaselevel": "{releaselevel}",
+        "serial": "{serial}",
+    }}""".format(major = major, minor = minor, micro = micro, releaselevel = releaselevel, serial = serial),
+        symlinks = repr(dict(sorted(symlinks.items()))),
     )
 
 python_interpreter = repository_rule(
     implementation = _python_interpreter_impl,
     attrs = {
         "abi_flags": attr.string(mandatory = True),
+        "archive": attr.string(
+            default = "",
+            doc = "Label of the PBS archive this interpreter was extracted from, which a scie embeds.",
+        ),
         "platform": attr.string(mandatory = True),
         "python_version": attr.string(default = ""),
         "sha256": attr.string(default = ""),
@@ -331,12 +507,13 @@ def _platform_setting_name(flag, value):
     """Generate a unique config_setting name for a flag/value pair."""
 
     # Extract the last path component of the flag label as a readable prefix,
-    # e.g. "@aspect_rules_py//uv/private/constraints/platform:platform_libc"
+    # e.g. "@rules_py//uv/private/constraints/platform:platform_libc"
     # -> "platform_libc_glibc"
     name = flag.split(":")[-1] if ":" in flag else flag.split("/")[-1]
     return "{}_is_{}".format(name, value)
 
-_EXEC_TOOLS_TOOLCHAIN_TYPE = "@aspect_rules_py//py/private/toolchain:exec_tools_toolchain_type"
+_EXEC_TOOLS_TOOLCHAIN_TYPE = "@rules_py//py/private/toolchain:exec_tools_toolchain_type"
+_PBS_ARCHIVE_TOOLCHAIN_TYPE = "@rules_py//py/private/toolchain:pbs_archive_toolchain_type"
 
 def _exec_toolchain(name, exec_compatible_with, toolchain, toolchain_type, target_settings = None):
     """A toolchain() selected by exec platform, optionally gated on target settings."""
@@ -386,7 +563,7 @@ def _python_toolchains_impl(rctx):
     """Creates toolchain() registrations pointing to interpreter repos."""
     content = [
         'load("@bazel_skylib//lib:selects.bzl", "selects")',
-        'load("@aspect_rules_py//py/private/interpreter:current_py_toolchain.bzl", "current_py_toolchain")',
+        'load("@rules_py//py/private/interpreter:current_py_toolchain.bzl", "current_py_toolchain")',
         'package(default_visibility = ["//visibility:public"])',
     ]
 
@@ -526,8 +703,17 @@ toolchain(
     toolchain = "@{repo}//:py_cc_toolchain",
     toolchain_type = "@rules_python//python/cc:toolchain_type",
 )
+
+toolchain(
+    name = "{name}_pbs_archive",
+    target_compatible_with = {target_compatible_with},
+    target_settings = {target_settings},
+    toolchain = "@{repo}//:pbs_archive",
+    toolchain_type = "{pbs_archive_toolchain_type}",
+)
 """.format(
             name = info["name"],
+            pbs_archive_toolchain_type = _PBS_ARCHIVE_TOOLCHAIN_TYPE,
             repo = info["repo"],
             target_compatible_with = target_compatible_with,
             target_settings = target_settings,
@@ -541,7 +727,7 @@ toolchain(
             content.append(_exec_toolchain(
                 info["name"] + "_exec_tools",
                 exec_compatible_with,
-                "@{}//:runtime".format(info["repo"]),
+                "@{}//:exec_runtime".format(info["repo"]),
                 _EXEC_TOOLS_TOOLCHAIN_TYPE,
                 target_settings = [version_setting, freethreaded_setting],
             ))
@@ -551,7 +737,7 @@ toolchain(
     # interpreter, so configurations matching no version-gated entry (e.g. the
     # version flags at defaults not provisioned by this hub) fall back to the
     # platform's highest provisioned version.
-    content.extend(_fallback_toolchains(exec_tools_fallbacks, "exec_tools", "runtime", _EXEC_TOOLS_TOOLCHAIN_TYPE))
+    content.extend(_fallback_toolchains(exec_tools_fallbacks, "exec_tools", "exec_runtime", _EXEC_TOOLS_TOOLCHAIN_TYPE))
 
     content.append("""
 exports_files(
@@ -579,4 +765,8 @@ python_toolchains = repository_rule(
 repository_testlib = struct(
     build_file_content = _build_file_content,
     feature_filegroups = _feature_filegroups,
+    find_symlinks = _find_symlinks,
+    has_py_cc_platform_attrs = _has_py_cc_platform_attrs,
+    platform_markers = _platform_markers,
+    relative_link = _relative_link,
 )

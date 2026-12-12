@@ -196,6 +196,17 @@ write_source_files(
         # pep517_native_whl(...) call so the reservation reaches the action.
         "snapshots/sdist_build.uv_sdist_native_build.python_geohash.BUILD.bazel": "@sdist_build__uv_sdist_native_build__python_geohash__0_8_5//:BUILD.bazel",
 
+        # @sdist_build for python-geohash with uv.override_package(cc_deps)
+        # ----------------------------------------------------------------------
+        # Covers the override_package -> repo-rule -> BUILD-template plumbing
+        # for `cc_deps`. Reuses python-geohash's locked sdist under a distinct
+        # project/hub (//uv-sdist-cc-deps) so the three sibling sdist_build
+        # snapshots stay byte-stable. Pins that the CcInfo label threads onto
+        # the generated pep517_native_whl(...) `cc_deps` list. The executable
+        # end-to-end regression lives in-repo at
+        # //uv/private/pep517_whl/tests/cc_deps.
+        "snapshots/sdist_build.uv_sdist_cc_deps.python_geohash.BUILD.bazel": "@sdist_build__uv_sdist_cc_deps__python_geohash__0_8_5//:BUILD.bazel",
+
         # Venv site-packages .pth files. Pin the line shapes that
         # assemble_venv emits, so any change to `.pth` emission
         # surfaces here. Wheel site-packages dirs are referenced by
@@ -212,7 +223,8 @@ write_source_files(
         #   minimum can't.
         # * wheel_root_pth — `py_unpacked_wheel` without `top_levels`;
         #   pins the `site.addsitedir(...)` shape so wheel-root `.pth`
-        #   shims keep running.
+        #   shims keep running, and the plain path line before it that
+        #   static analyzers read.
         # * multi_addsitedir — the same branch at N=4. Every `addsitedir`
         #   line reuses the `known_paths` set owned by the enclosing
         #   `site.addpackage`, so the file costs one `_init_pathinfo()` in
@@ -252,6 +264,11 @@ write_source_files(
 
         # Pins post-install exclusions and the retained RECORD-derived topology.
         "snapshots/whl_install.exclusions.cowsay.BUILD.bazel": "@whl_install__exclusions__cowsay__6_0//:BUILD.bazel",
+
+        # whl_dist applies an exclude_glob shared by every consumer and drops
+        # record_paths; consumers that disagree keep record_paths instead.
+        "snapshots/uv_exclusions.whl_dist.googleapis_common_protos.BUILD.bazel": "@whl__googleapis_common_protos__702216f78610bb51//:BUILD.bazel",
+        "snapshots/dedup_installs.whl_dist.pyflakes.BUILD.bazel": "@whl__pyflakes__84b5be138a2dfbb4//:BUILD.bazel",
 
         # Gazelle manifest built by //uv-gazelle-778: multi-venv merge over
         # the @pypi_uv_deps_650 hub plus include_stub_packages. Pins the full

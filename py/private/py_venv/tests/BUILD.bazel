@@ -124,6 +124,7 @@ write_source_files(
         "snapshots/venv.tree.snap": ":venv_tree_snap",
         "snapshots/venv.windows.tree.snap": ":venv_windows_tree_snap",
     },
+    tags = ["skip-on-windows"],
 )
 
 py_test(
@@ -144,6 +145,16 @@ py_test(
     ],
     imports = ["../templates"],
     main = "//py/private/py_venv/tests:test_windows_long_paths.py",
+)
+
+py_test(
+    name = "import_index_test",
+    srcs = [
+        "import_index_test.py",
+        "//py/private/py_venv:import_index.py",
+    ],
+    imports = [".."],
+    main = "import_index_test.py",
 )
 
 virtuals_resolvers_test_suite(name = "virtuals_resolvers_tests")
