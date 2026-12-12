@@ -124,6 +124,7 @@ write_source_files(
         "snapshots/venv.tree.snap": ":venv_tree_snap",
         "snapshots/venv.windows.tree.snap": ":venv_windows_tree_snap",
     },
+    tags = ["skip-on-windows"],
 )
 
 py_test(

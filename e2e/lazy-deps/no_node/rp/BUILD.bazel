@@ -1,0 +1,8 @@
+load("@rules_python//python:defs.bzl", "py_library")
+
+py_library(
+    name = "rp",
+    srcs = ["rp.py"],
+    imports = ["../.."],
+    visibility = ["//no_node:__pkg__"],
+)

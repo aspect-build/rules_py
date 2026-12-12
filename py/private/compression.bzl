@@ -199,6 +199,32 @@ def parse_compression(value, attr_path):
         fail("%s must be [algorithm] or [algorithm, level], got %r" % (attr_path, value))
     return make_codec(value[0], value[1] if len(value) == 2 else "", attr_path)
 
+def parse_compression_flag(value, flag_name):
+    """Validate an `algorithm` / `algorithm:level` flag value into a codec.
+
+    The flag applies to every image in the build, and `allow_non_oci_layers` is
+    set per target, so no single opt-in can cover a non-OCI flag value. Only
+    OCI algorithms are accepted; a non-OCI default belongs on a `py_layer_tier`.
+
+    Args:
+        value: The flag value, e.g. `zstd` or `zstd:19`.
+        flag_name: The flag `value` came from, named in error messages.
+
+    Returns:
+        A codec struct consumed by `codec_tar_args` / `codec_tools`.
+    """
+    algorithm, separator, level = value.partition(":")
+    if separator and not level:
+        fail("%s must be algorithm or algorithm:level, got %r" % (flag_name, value))
+    codec = make_codec(algorithm, level, flag_name)
+    if not codec.oci_compatible:
+        fail(("%s must use one of %s, got %r: it sets the compression of every image " +
+              "in the build, and %r is not an OCI layer format. For non-OCI layers, " +
+              "set `default_compression = [%r]` and `allow_non_oci_layers = True` " +
+              "on a py_layer_tier.") %
+             (flag_name, ", ".join(OCI_ALGORITHMS), value, algorithm, algorithm))
+    return codec
+
 def _py_layer_compressor_impl(ctx):
     files_to_run = ctx.attr.tool[DefaultInfo].files_to_run
     if files_to_run == None or files_to_run.executable == None:

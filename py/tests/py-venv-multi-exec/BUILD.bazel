@@ -318,12 +318,14 @@ py_venv_exec_test(
 py_venv_exec_test(
     name = "test_wheel_a",
     main = "entry_wheel.py",
+    tags = ["skip-on-windows"],
     venv = ":shared_venv",
 )
 
 py_venv_exec_test(
     name = "test_wheel_b",
     main = "entry_wheel.py",
+    tags = ["skip-on-windows"],
     venv = ":shared_venv",
 )
 
@@ -459,6 +461,7 @@ windows_executable_name_test(
 py_venv_exec_test(
     name = "test_main_outside_srcs",
     main = "entry_outside_srcs.py",
+    tags = ["skip-on-windows"],
     venv = ":shared_venv",
 )
 

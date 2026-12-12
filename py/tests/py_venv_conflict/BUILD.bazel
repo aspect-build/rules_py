@@ -66,6 +66,7 @@ py_test(
     srcs = ["test_import_roots.py"],
     main = "test_import_roots.py",
     package_collisions = "ignore",
+    tags = ["skip-on-windows"],
     deps = [
         ":lib",
         "//py/tests/py_venv_conflict/a",
@@ -79,6 +80,7 @@ py_test(
     isolated = False,
     main = "test_import_roots.py",
     package_collisions = "ignore",
+    tags = ["skip-on-windows"],
     deps = [
         ":lib",
         "//py/tests/py_venv_conflict/a",

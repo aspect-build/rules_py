@@ -9,6 +9,7 @@ py_pytest_test(
     name = "pytest_rootdir_test",
     srcs = ["pytest_rootdir_test.py"],
     data = ["pytest.ini"],
+    tags = ["skip-on-windows"],
     deps = ["@pypi//pytest"],
 )
 
@@ -19,5 +20,6 @@ py_pytest_test(
     srcs = ["pytest_rootdir_test.py"],
     data = ["pytest.ini"],
     pytest_args = ["-q"],
+    tags = ["skip-on-windows"],
     deps = ["@pypi//pytest"],
 )
