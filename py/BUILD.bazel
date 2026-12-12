@@ -32,6 +32,20 @@ alias(
     visibility = ["//visibility:public"],
 )
 
+# Users can set --@rules_py//py:platform_libc=glibc to specify the target libc.
+alias(
+    name = "platform_libc",
+    actual = "//uv/private/constraints/platform:platform_libc",
+    visibility = ["//visibility:public"],
+)
+
+# Users can set --@rules_py//py:platform_version=2.39 to specify the target libc version.
+alias(
+    name = "platform_version",
+    actual = "//uv/private/constraints/platform:platform_version",
+    visibility = ["//visibility:public"],
+)
+
 # Actions that need a Python executable get a native launcher (built with
 # hermetic_launcher) that execs the toolchain-resolved interpreter through
 # the runfiles mechanism. No rules_python dependency, bonus works on Windows too.

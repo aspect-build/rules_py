@@ -212,12 +212,12 @@ The uv machinery honors the `@platforms//cpu` and `@platforms//os` constraint
 settings, and will attempt to provide installations of libraries matching the
 active constraint set.
 
-In order to cope with various libcs and libc compatibility ranges, uv also has
-two config setting flags
+In order to cope with various libcs and libc compatibility ranges, rules_py also
+provides two Starlark flags
 
 ```
---@rules_py//uv:platform_libc=glibc
---@rules_py//uv:platform_version=2.39
+--@rules_py//py:platform_libc=glibc
+--@rules_py//py:platform_version=2.39
 ```
 
 The `platform_libc` flag must be the name of a libc (eg. glibc, musl, libsystem,
@@ -242,8 +242,8 @@ platform(
     # default values are appropriate to the host; see "Execution platforms"
     # below for why the host should declare them too.
     flags = [
-        "--@rules_py//uv:platform_libc=glibc",
-        "--@rules_py//uv:platform_version=2.39",
+        "--@rules_py//py:platform_libc=glibc",
+        "--@rules_py//py:platform_version=2.39",
     ],
 )
 
@@ -302,8 +302,8 @@ platform(
     name = "host_macos",
     parents = ["@platforms//host"],
     flags = [
-        "--@rules_py//uv:platform_libc=libsystem",
-        "--@rules_py//uv:platform_version=14.0",
+        "--@rules_py//py:platform_libc=libsystem",
+        "--@rules_py//py:platform_version=14.0",
     ],
 )
 
@@ -311,8 +311,8 @@ platform(
     name = "host_linux",
     parents = ["@platforms//host"],
     flags = [
-        "--@rules_py//uv:platform_libc=glibc",
-        "--@rules_py//uv:platform_version=2.35",
+        "--@rules_py//py:platform_libc=glibc",
+        "--@rules_py//py:platform_version=2.35",
     ],
 )
 ```
