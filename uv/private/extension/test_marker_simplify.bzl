@@ -15,7 +15,6 @@ _LABELS = {_CPU: 1, _CUDA: 1}
 _CPU_ROUTING = struct(extra = _CPU, labels = _LABELS)
 _CUDA_ROUTING = struct(extra = _CUDA, labels = _LABELS)
 
-
 def _simplify_extra_marker_test_impl(ctx):
     env = unittest.begin(ctx)
 

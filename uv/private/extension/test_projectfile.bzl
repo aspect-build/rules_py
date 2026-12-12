@@ -10,7 +10,6 @@ _TORCH_CPU = "(sys_platform != 'darwin' and extra == '{cpu}') or (extra == '{cpu
 _TORCH_PYPI = "(extra != '{cpu}' and extra != '{cuda}') or (extra == '{cpu}' and extra == '{cuda}')".format(cpu = _CPU, cuda = _CUDA)
 _TORCH_CU129 = "extra == '{cuda}'".format(cuda = _CUDA)
 
-
 def _extract_requirement_marker_pairs_multi_version_no_specifier_test_impl(ctx):
     env = unittest.begin(ctx)
     result = extract_requirement_marker_pairs(
