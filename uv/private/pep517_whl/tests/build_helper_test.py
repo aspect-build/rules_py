@@ -623,13 +623,21 @@ class GenerateCrossSiteTest(unittest.TestCase):
 
 class DarwinKernelReleaseTest(unittest.TestCase):
     def test_known_versions(self) -> None:
-        for deployment, expected_major in (("11.0", 20), ("12.5", 21), ("15.0", 24), ("26.0", 25)):
+        for deployment, expected_major in (
+            ("10.2", 6),
+            ("10.15", 19),
+            ("11.0", 20),
+            ("12.5", 21),
+            ("15.0", 24),
+            ("26.0", 25),
+        ):
             release = build_helper._darwin_kernel_release(deployment)
             self.assertEqual(expected_major, int(release.split(".")[0]))
 
     def test_unknown_falls_back(self) -> None:
         self.assertEqual("20.0.0", build_helper._darwin_kernel_release(None))
         self.assertEqual("20.0.0", build_helper._darwin_kernel_release("bogus"))
+        self.assertEqual("20.0.0", build_helper._darwin_kernel_release("10"))
 
 
 class MacosDeploymentTargetTest(unittest.TestCase):
