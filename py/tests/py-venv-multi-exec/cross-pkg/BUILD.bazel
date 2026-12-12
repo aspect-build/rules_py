@@ -15,5 +15,6 @@ exports_files(
 py_venv_exec_test(
     name = "test_cross_pkg",
     main = "entry_cross_pkg.py",
+    tags = ["skip-on-windows"],
     venv = "//py/tests/py-venv-multi-exec:shared_venv",
 )

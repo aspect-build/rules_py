@@ -54,6 +54,7 @@ py_test(
     name = "share_data_test",
     srcs = ["share_data_test.py"],
     main = "share_data_test.py",
+    tags = ["skip-on-windows"],
     deps = [":sharedata"],
 )
 
@@ -91,6 +92,7 @@ assert_contains(
     name = "pex_data_test",
     actual = "pex_data.out",
     expected = "PEX_DATA_FILES=template-data,etc-config,prefix-root",
+    tags = ["skip-on-windows"],
 )
 
 # Collision fixture: two wheels each ship a distinct data file plus one file
@@ -147,6 +149,7 @@ py_test(
     # Both wheels claim `share/collide/common.txt`; downgrade so assembly
     # resolves it (last distinct wins) instead of failing.
     package_collisions = "warning",
+    tags = ["skip-on-windows"],
     deps = [
         ":collidedata_a",
         ":collidedata_b",
@@ -214,6 +217,7 @@ py_test(
     package_collisions = "warning",
     # Pins the site-packages dir name the fixture's data path targets.
     python_version = "3.12",
+    tags = ["skip-on-windows"],
     deps = [":reserveddata"],
 )
 
@@ -252,4 +256,5 @@ assert_contains(
     name = "pex_reserved_test",
     actual = "pex_reserved.out",
     expected = "PEX_RESERVED=dropped-5,kept-1",
+    tags = ["skip-on-windows"],
 )

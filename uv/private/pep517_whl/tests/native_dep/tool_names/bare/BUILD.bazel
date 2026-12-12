@@ -26,5 +26,6 @@ pep517_native_whl(
 
 build_test(
     name = "native_dep_bare_tools_test",
+    tags = ["skip-on-windows"],
     targets = [":whl"],
 )

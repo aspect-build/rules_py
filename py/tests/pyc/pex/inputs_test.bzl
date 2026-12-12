@@ -2,6 +2,8 @@
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
 
+_PRECOMPILE = str(Label("//py:precompile"))
+
 def _pex_inputs_test_impl(ctx):
     env = analysistest.begin(ctx)
     actions = [a for a in analysistest.target_actions(env) if a.mnemonic == "PyPex"]
@@ -13,3 +15,8 @@ def _pex_inputs_test_impl(ctx):
     return analysistest.end(env)
 
 pex_inputs_test = analysistest.make(_pex_inputs_test_impl)
+
+pex_flag_inputs_test = analysistest.make(
+    _pex_inputs_test_impl,
+    config_settings = {_PRECOMPILE: "pycache"},
+)

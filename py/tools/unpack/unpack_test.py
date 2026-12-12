@@ -309,6 +309,8 @@ def main() -> None:
             unpack_module.main()
         finally:
             sys.argv = original_argv
+        # Wheels without scripts must not create an empty bin/ directory.
+        assert not (good_out / "bin").exists()
         site_packages = (
             good_out
             / "lib"

@@ -109,4 +109,11 @@ INTERPRETER_FEATURES = {
         ],
         "doc": "Turtle graphics",
     },
+    "ndbm": {
+        "include": [
+            "{stdlib}/lib-dynload/_dbm*",
+            "{stdlib}/dbm/ndbm.py",
+        ],
+        "doc": "dbm.ndbm backend",
+    },
 }

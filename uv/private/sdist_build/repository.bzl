@@ -55,7 +55,9 @@ def _run_configure_tool(repository_ctx, archive_path, available_deps):
             cmd.append(arg)
     cmd.extend([str(archive_path), str(context_path)])
 
+    repository_ctx.watch(archive_path)
     result = repository_ctx.execute(cmd, timeout = 30)
+    repository_ctx.delete(context_path)
     if result.return_code != 0:
         if repository_ctx.getenv("RULES_PY_UV_VERBOSE", ""):
             # buildifier: disable=print
@@ -158,6 +160,21 @@ def _config_settings_attr(config_settings):
     # quote or backslash in one must survive as a valid Starlark literal.
     lines = ["        {}: {},".format(repr(key), repr(config_settings[key])) for key in sorted(config_settings)]
     return "\n    config_settings = {{\n{}\n    }},".format("\n".join(lines))
+
+def _is_reproducible(configure_command, inspection):
+    """Whether this sdist_build repo is safe for Bazel's repo contents cache.
+
+    Without a configure tool the generated BUILD depends only on declared
+    inputs. With a tool, reproducibility is opt-in via `"reproducible": true`
+    in its JSON output; any tool failure, omission, or non-true value stays
+    non-reproducible.
+    """
+    if not configure_command:
+        return True
+    if inspection == None:
+        return False
+    value = inspection.get("reproducible")
+    return type(value) == "bool" and value
 
 def _sdist_build_impl(repository_ctx):
     """Prepares a repository for building a wheel from a source distribution (sdist).
@@ -384,6 +401,12 @@ exports_files(
         cc_deps_attr = cc_deps_attr,
     ))
 
+    # Reproducible only when no configure tool ran or the tool explicitly
+    # declared `"reproducible": true` in its JSON output.
+    return repository_ctx.repo_metadata(
+        reproducible = _is_reproducible(repository_ctx.attr.configure_command, inspection),
+    )
+
 sdist_build = repository_rule(
     implementation = _sdist_build_impl,
     attrs = {
@@ -444,4 +467,6 @@ sdist_build = repository_rule(
 sdist_build_test_util = struct(
     config_settings_attr = _config_settings_attr,
     env_attr = _env_attr,
+    is_reproducible = _is_reproducible,
+    sdist_build_impl = _sdist_build_impl,
 )

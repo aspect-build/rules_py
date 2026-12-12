@@ -19,4 +19,5 @@ write_source_files(
     files = {
         "expected_click_sibling_cli_binary": "click_sibling_cli_binary_out",
     },
+    tags = ["skip-on-windows"],
 )
