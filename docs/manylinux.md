@@ -1,10 +1,16 @@
 # Building manylinux wheels
 
-`py_auditwheel`, loaded from `@rules_py//py:experimental.bzl`, is a policy
-adapter for the [generic execution-image tools API](container.md). It supplies
+`@rules_py//py:experimental.bzl` provides an experimental, toolchain-agnostic
+wheel-processing API. Its `py_auditwheel` adapter supplies
 `auditwheel repair --plat <policy> --only-plat --wheel-dir {output_dir} {wheel}`
-to `py_wheel_process`. A wheel requiring newer glibc symbols fails instead of
-receiving an inaccurate compatibility tag.
+to `py_wheel_process`. Callers provide Python and auditwheel executables
+through the registered execution toolchain. A wheel requiring newer glibc
+symbols fails instead of receiving an inaccurate compatibility tag.
+
+The container configuration below is an unsupported user-side example in
+`docs/examples/manylinux/`. It is outside the rules_py API and is not run
+in CI. The experimental rules do not require its image shims or compiler
+setup. See the [wheel processor contract](container.md#wheel-processor-contract).
 
 ```starlark
 py_auditwheel(
@@ -17,12 +23,12 @@ py_auditwheel(
 )
 ```
 
-The execution toolchain supplies Python and auditwheel shims. `policy` is
+The execution toolchain supplies Python and auditwheel executables. `policy` is
 passed through to auditwheel; `platform_tag` explicitly asserts the emitted
 tag set, including aliases. There is no built-in policy or architecture enum.
 `py_wheel_dist` exports the canonical filename from the returned `PyWheelInfo`.
 
-The [complete example](examples/manylinux) pins cached-compatible x86_64 profiles
+The [unsupported example](examples/manylinux) pins x86_64 profiles
 for manylinux_2_28 (AlmaLinux 8, GCC 14) and manylinux2014 (CentOS 7, GCC 10).
 Compiler paths, system include directories, C++17, and static runtime flags
 are choices in the example, not rules defaults. Review tool locations when

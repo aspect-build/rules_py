@@ -1,1 +1,5 @@
+# Share the root's Aspect configuration and CI settings.
+try-import %workspace%/../../.aspect/bazelrc
+import %workspace%/../../bazel/workspace.bazelrc
+
 common --@rules_py//py:python_version=3.11

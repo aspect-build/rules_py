@@ -1,4 +1,4 @@
-"""Transition a wheel's native graph and invoke a configurable processor."""
+"""Experimental, toolchain-agnostic wheel processing with caller-supplied tools."""
 
 load("@rules_python//python:packaging.bzl", "PyWheelInfo")
 
@@ -51,7 +51,7 @@ def _impl(ctx):
 
 py_wheel_process = rule(
     implementation = _impl,
-    doc = """Build a wheel for platform and process it with execution-toolchain tools.
+    doc = """Experimental wheel processing with caller-registered executable tools.
 
 processor_args substitutes {wheel} with a staged canonical input wheel path
 and {output_dir} with an empty directory. The processor must place exactly one
@@ -63,8 +63,9 @@ The toolchain supplies tools (role names mapped to executable Files), files
 (a depset of tool inputs), and runfiles (a list of FilesToRunProvider values).
 Both the adapter's Python interpreter and the processor are declared tools
 resolved from //py/private/experimental:wheel_processor_toolchain_type.
-Set exec_compatible_with to the constraint selecting the intended image. Use py_wheel_dist to export the
-canonical output filename recorded in PyWheelInfo.
+Set exec_compatible_with to select the intended execution platform. No
+container runtime, image layout, or compiler is assumed. Use py_wheel_dist
+to export the canonical output filename recorded in PyWheelInfo.
 """,
     attrs = {
         "wheel": attr.label(mandatory = True, providers = [PyWheelInfo], cfg = _platform_transition),

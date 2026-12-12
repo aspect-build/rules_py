@@ -1,4 +1,4 @@
-load("@rules_py//py:defs.bzl", "py_library")
+load("@rules_py//py:defs.bzl", "py_library", "py_unittest_test")
 load("@rules_py//py:experimental.bzl", "WHEEL_PROCESSOR_TOOLCHAIN_TYPE", "py_wheel_process")
 load("@rules_python//python:packaging.bzl", "py_wheel", "py_wheel_dist")
 load(":processor.bzl", "copy_processor")
@@ -51,4 +51,13 @@ py_wheel_dist(
     name = "dist",
     out = "dist",
     wheel = ":processed",
+)
+
+py_unittest_test(
+    name = "wheel_test",
+    size = "small",
+    srcs = ["test_wheel.py"],
+    data = [":dist"],
+    env = {"WHEEL_DIST": "$(rlocationpath :dist)"},
+    deps = ["@rules_python//python/runfiles"],
 )

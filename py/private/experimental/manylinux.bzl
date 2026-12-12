@@ -1,9 +1,11 @@
-"""Optional auditwheel policy adapter for the generic container tools API."""
+"""Experimental auditwheel adapter using a caller-registered execution toolchain."""
 
 load(":wheel.bzl", "py_wheel_process")
 
 def py_auditwheel(name, wheel, platform, policy, platform_tag, **kwargs):
-    """Repair and validate a wheel with the execution toolchain's auditwheel.
+    """Experimental wheel repair using the toolchain's auditwheel executable.
+
+    The caller supplies Python and auditwheel; no container setup is assumed.
 
     Args:
         name: Target name.

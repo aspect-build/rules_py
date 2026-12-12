@@ -1,18 +1,23 @@
-# Execution-image tools and wheel processing
+# Experimental wheel processing
 
-Load the generic API from `@rules_py//py:experimental.bzl`. Image selection,
-compiler configuration, and wheel compatibility policy are independent. Any
-execution image can be used if it provides the declared tools and `/bin/sh`
-for the generated shims. Image inspection and downloads are not performed by
-these rules.
+`@rules_py//py:experimental.bzl` exposes an experimental, toolchain-agnostic
+wheel processor and an optional auditwheel adapter. Callers register the
+Python interpreter and processor executables through
+`WHEEL_PROCESSOR_TOOLCHAIN_TYPE`. The API does not prescribe an execution
+image, compiler, or container runtime.
+
+This page demonstrates an unsupported user-side container configuration in
+`docs/examples/manylinux/`. Its helpers and platform setup are example code,
+outside the rules_py API and CI coverage. Copy and adapt them in your own
+project if you need tools installed in an execution image.
 
 ## Tool declarations
 
-The image-specific helpers are example code in
-`docs/examples/manylinux/container_tools.bzl`, rather than public rules.
-Copy them into your project and adapt the paths and compiler configuration.
-Load the upstream wheel rules and `WHEEL_PROCESSOR_TOOLCHAIN_TYPE` from
-`@rules_py//py:experimental.bzl`.
+The example's image-specific helpers are in
+`docs/examples/manylinux/container_tools.bzl`. They generate POSIX shell
+shims for tools installed in the caller's image. The image must provide
+the declared tools and `/bin/sh`. The helpers do not inspect or download
+images.
 
 `container_tools` is a repository rule. In `MODULE.bazel`:
 
@@ -57,8 +62,8 @@ See [the complete example](examples/manylinux/toolchains/profiles.bzl).
 
 For other actions, `container_toolchain(name, tools = {label: role})` produces
 `ToolchainInfo` with executable files by role. Register it using
-`WHEEL_PROCESSOR_TOOLCHAIN_TYPE` from the experimental API and the desired execution
-constraints. Source shims and executable rules with data/runfiles are both
+`WHEEL_PROCESSOR_TOOLCHAIN_TYPE` from the experimental API and the desired
+execution constraints. Source shims and executable rules with data/runfiles are both
 supported; those files and runfiles trees are declared action inputs.
 
 ## Wheel processor contract
@@ -69,15 +74,15 @@ supported; those files and runfiles trees are declared action inputs.
 - `platform`: the target platform for the wheel's full native dependency graph.
 - `processor_args`: arguments with `{wheel}` and `{output_dir}` placeholders.
 - `platform_tag`: the expected output platform tag, possibly dot-compressed.
-- `python_tool` and `processor_tool`: role names in the selected container
+- `python_tool` and `processor_tool`: role names in the registered execution
   toolchain, defaulting to `python` and `wheel_processor`.
-- Standard rule attributes, including `exec_compatible_with` for image selection.
+- Standard rule attributes, including `exec_compatible_with` for execution-platform selection.
 
 The small Python adapter stages the canonical input filename recorded in
 `PyWheelInfo`, invokes the declared processor, and publishes its one output
 wheel plus canonical name file. This is necessary because Bazel declares
 output paths before stamped wheel names and processor-added aliases are known.
-Python is an explicit execution tool, not an assumed image path. The adapter
+The toolchain supplies Python as an explicit execution tool. The adapter
 uses only its standard library.
 
 The processor must write exactly one wheel to `{output_dir}` and preserve the
@@ -88,7 +93,7 @@ contract, not binary compatibility. Use a processor that performs the desired
 compatibility checks, such as the separate [auditwheel adapter](manylinux.md).
 Export the result using `py_wheel_dist` to obtain its canonical filename.
 
-## Platform selection
+## Example container platforms
 
 Declare ordinary Bazel platforms with
 `exec_properties = {"container-image": "docker://...@sha256:..."}`. Distinct
@@ -107,7 +112,8 @@ selected image's compiler.
 
 ## Local Docker execution
 
-With Bazel 9.3.3, use the following flags (substitute your platform labels):
+For the unsupported example, Bazel 9.3.3 uses the following flags.
+Substitute your platform labels:
 
 ```text
 build:container-docker --experimental_enable_docker_sandbox
