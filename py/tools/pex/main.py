@@ -4,7 +4,38 @@
 # https://github.com/pex-tool/pex/blob/252459bdd879fc1e3446a6221571875d46fad1bd/pex/commands/command.py#L362-L382
 import os
 import re
+import sysconfig
 import warnings
+
+_WINDOWS_ARCH_BY_PLATFORM = {
+    "win-amd64": "AMD64",
+    "win-arm64": "ARM64",
+    "win-arm32": "ARM",
+    "win32": "x86",
+}
+
+
+def _ensure_windows_processor_architecture() -> None:
+    """Seed PROCESSOR_ARCHITECTURE on Windows when strict action env omits it.
+
+    CPython 3.13's `platform._get_machine_win32()` queries WMI first and falls
+    back to `PROCESSOR_ARCHITEW6432` / `PROCESSOR_ARCHITECTURE` when WMI fails
+    under load. Bazel's `--incompatible_strict_action_env` strips both, leaving
+    `platform.machine()` empty and crashing pex's `SysPlatform.CURRENT` (and
+    child interpreter probes spawned from `os.environ`) with `windows / `.
+    `sysconfig.get_platform()` derives the architecture purely from
+    `sys.version`, without WMI or environment variables.
+    """
+    if os.name != "nt":
+        return
+    if os.environ.get("PROCESSOR_ARCHITEW6432") or os.environ.get("PROCESSOR_ARCHITECTURE"):
+        return
+    arch = _WINDOWS_ARCH_BY_PLATFORM.get(sysconfig.get_platform())
+    if arch:
+        os.environ["PROCESSOR_ARCHITECTURE"] = arch
+
+
+_ensure_windows_processor_architecture()
 
 # Importing pex probes for musl libc by running `ldd`, which is not on an action's
 # PATH, so it warns on every build and assumes glibc. Building a PEX does not
