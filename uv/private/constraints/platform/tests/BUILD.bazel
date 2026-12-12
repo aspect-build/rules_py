@@ -1,5 +1,8 @@
+load(":exec_platform_flags_test.bzl", "exec_platform_flags_test_suite")
 load(":supported_platform_test.bzl", "platform_suite")
 
 package(default_testonly = True)
 
 platform_suite()
+
+exec_platform_flags_test_suite()
