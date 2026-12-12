@@ -45,7 +45,7 @@ load(
 )
 load("//py/private:providers.bzl", "PyWheelsInfo")
 load("//py/private:py_info.bzl", "PyInfo")
-load("//py/private:py_info_interop.bzl", "has_py_info")
+load("//py/private:py_info_interop.bzl", "get_transitive_sources", "has_py_info")
 load("//py/private:pyc.bzl", "PycInfo")
 load("//py/private/py_venv:types.bzl", "VirtualenvInfo")
 load("//py/private/toolchain:types.bzl", "PY_TOOLCHAIN", "interpreter_files_and_version", "interpreter_symlinks")
@@ -367,6 +367,43 @@ def _opaque_dep_files(rule_attr, attr_names):
                 parts.append(_runtime_files(dep))
     return parts
 
+def _has_python_deps(rule_attr):
+    """Whether any direct `deps`, `data`, or `actual` target carries a Python provider."""
+    for attr_name in ("deps", "data"):
+        for dep in getattr(rule_attr, attr_name, None) or []:
+            if has_py_info(dep):
+                return True
+    actual = getattr(rule_attr, "actual", None)
+    if actual != None:
+        if type(actual) != "list":
+            actual = [actual]
+        for dep in actual:
+            if has_py_info(dep):
+                return True
+    return False
+
+def _temporary_foreign_proto_runtime_runfiles(target):
+    """Temporary fallback for foreign `RulesPythonPyInfo` leaves whose runtime is absent from `transitive_sources`.
+
+    Upstream `protobuf`'s `py_proto_library` currently places `@protobuf//python:protobuf_python`
+    only in `DefaultInfo.default_runfiles`, omitting it from `PyInfo.transitive_sources`.
+    Remove this helper once upstream `protobuf` populates `PyInfo.transitive_sources` with its runtime.
+    """
+    return target[DefaultInfo].default_runfiles.files
+
+def _foreign_leaf_runtime_files(target):
+    """Runtime files for a `RulesPythonPyInfo`-only leaf with no walked Python deps.
+
+    Uses `PyInfo.transitive_sources` plus `_temporary_foreign_proto_runtime_runfiles`
+    until upstream `protobuf` populates `transitive_sources` with its runtime. Only
+    called when the target has no `has_py_info` deps, keeping wheel install trees
+    out of source-layer action inputs.
+    """
+    return depset(transitive = [
+        get_transitive_sources(target),
+        _temporary_foreign_proto_runtime_runfiles(target),
+    ])
+
 def _codec_for(plan, group_name):
     """Codec for a tier-named group; the tier's default for groups it never mentions."""
     if not group_name:
@@ -566,13 +603,20 @@ def _layer_aspect_impl(target, ctx):
         )]
 
     if VirtualenvInfo not in target and has_py_info(target) and not is_binary:
-        own_depset = depset(transitive = [target[DefaultInfo].files] + _opaque_dep_files(ctx.rule.attr, ("data", "deps")))
+        is_foreign_leaf = PyInfo not in target and not _has_python_deps(ctx.rule.attr)
+        if is_foreign_leaf:
+            target_files = _foreign_leaf_runtime_files(target)
+            opaque_files = _opaque_dep_files(ctx.rule.attr, ("data",))
+        else:
+            target_files = target[DefaultInfo].files
+            opaque_files = _opaque_dep_files(ctx.rule.attr, ("data", "deps"))
 
         plan = ctx.attr._layer_tier[PyLayerTierInfo]
         label_str = normalize_label(str(target.label))
         fp_group = plan.whole_groups.get(label_str, None)
         own_pyc = target[PycInfo].own if PycInfo in target else depset()
         if fp_group != None:
+            own_depset = depset(transitive = [target_files] + opaque_files)
             own_fp.append(struct(
                 label = label_str,
                 files = own_depset,
@@ -580,9 +624,9 @@ def _layer_aspect_impl(target, ctx):
                 bytecode = own_pyc,
             ))
         else:
-            own_python.append(target[DefaultInfo].files)
+            own_python.append(target_files)
             own_bytecode.append(own_pyc)
-            own_source.extend(_opaque_dep_files(ctx.rule.attr, ("data", "deps")))
+            own_source.extend(opaque_files)
 
     if VirtualenvInfo in target:
         # Own srcs and opaque dep closures, not transitive_sources or runfiles:
