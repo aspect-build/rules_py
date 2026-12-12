@@ -183,44 +183,15 @@ jobs:
               run: bazel test --test_tag_filters=-skip-on-bazel8 --lockfile_mode=error -- //...
 
     # On-demand Windows check: skipped on main and regular PRs to keep runner
-    # costs down. Opt in via workflow_dispatch (inputs.windows=true) or by
-    # including "windows" in the branch name.
+    # costs down. Opt in via workflow_dispatch (inputs.windows=true), by
+    # including "windows" in the branch name, or by adding the `ci:windows`
+    # label on a PR (see test-windows.yaml for immediate trigger on `labeled`).
     test-windows:
-        name: test (., windows-latest)
         if: >-
             ${{ (github.event_name == 'workflow_dispatch' && inputs.windows)
-                || contains(github.head_ref || github.ref_name, 'windows') }}
-        runs-on: windows-latest
-        timeout-minutes: 45
-        steps:
-            - uses: actions/checkout@v6
-            - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
-              with:
-                  bazelisk-cache: true
-                  disk-cache: test-windows
-                  repository-cache: true
-            - name: Test
-              shell: bash
-              env:
-                  MSYS_NO_PATHCONV: "1"
-                  MSYS2_ARG_CONV_EXCL: "*"
-              run: |
-                  # Startup flags: short output paths under C:/b (overrides
-                  # setup-bazel's default output_base) and real NTFS symlinks
-                  # so pyvenv.cfg with empty `home =` resolves stdlib.
-                  # Build flags: enable runfiles on Windows, disable path
-                  # mapping (unsupported without sandboxing), disable ty
-                  # type_check (empty_python lacks Lib/site-packages), and
-                  # prefer local MSVC over dev @llvm mingw clang.
-                  bazel --output_user_root=C:/b --output_base=C:/b/o --windows_enable_symlinks test \
-                    --build_tests_only \
-                    --enable_runfiles \
-                    --experimental_output_paths=off \
-                    --@rules_py//py:type_check=false \
-                    --extra_toolchains=@@rules_cc++cc_configure_extension+local_config_cc_toolchains//:cc-toolchain-x64_windows \
-                    --test_tag_filters=-skip-on-bazel8,-skip-on-windows \
-                    --lockfile_mode=error \
-                    -- //...
+                || contains(github.head_ref || github.ref_name, 'windows')
+                || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:windows')) }}
+        uses: ./.github/workflows/test-windows.yaml
 
     # Cross-build validation: build wheels for the opposite architecture on
     # each Linux runner, then install and run the case's standalone test on a
@@ -435,7 +406,7 @@ jobs:
                   # build failed or was cancelled, and must fail here.
                   # Off the gated branches, skipped is the only expected result.
                   DARWIN_GATED: ${{ github.ref_name == 'main' || contains(github.head_ref || github.ref_name, 'macos') }}
-                  WINDOWS_GATED: ${{ (github.event_name == 'workflow_dispatch' && inputs.windows) || contains(github.head_ref || github.ref_name, 'windows') }}
+                  WINDOWS_GATED: ${{ (github.event_name == 'workflow_dispatch' && inputs.windows) || contains(github.head_ref || github.ref_name, 'windows') || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:windows')) }}
               run: |
                 set -euo pipefail
                 names=$(jq -r 'keys[]' <<<"${NEEDS}")
