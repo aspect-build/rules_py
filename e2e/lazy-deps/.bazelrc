@@ -6,3 +6,7 @@ import %workspace%/../../bazel/workspace.bazelrc
 # dependencies of each library's `.lazy` node. test.sh asserts the lazy cycle
 # fails without it.
 common --experimental_dormant_deps
+common --@rules_py//py:enable_lazy_deps
+
+# Activate this project's dependency group so @pypi//<pkg> targets are selected.
+common --@pypi//dep_group=lazy-deps-e2e

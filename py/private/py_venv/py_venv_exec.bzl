@@ -10,6 +10,7 @@ load("@bazel_lib//lib:expand_make_vars.bzl", "expand_locations", "expand_variabl
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@hermetic_launcher//launcher:lib.bzl", "launcher")
 load("//py/private:import_dirs_info.bzl", "ImportDirsInfo")
+load("//py/private:lazy_graph.bzl", "HAS_DORMANT_DEPS", "PyLazyClosureInfo")
 load("//py/private:py_info.bzl", "PyInfo")
 load("//py/private:py_info_interop.bzl", "RulesPythonPyInfo", "get_transitive_sources", "has_py_info")
 load("//py/private:py_semantics.bzl", _py_semantics = "semantics")
@@ -30,6 +31,23 @@ def _single_venv(value):
             fail("venv must resolve to exactly one target, got {}".format(len(value)))
         return value[0]
     return value
+
+def _colocated_entrypoint(main, venv_pyc):
+    """Return `main`'s colocated `.pyc`, searching `sourceless` when `colocated` misses.
+
+    `colocated` holds direct sources and direct deps' own sources; a `main`
+    compiled by a transitive dep is still present in `venv_pyc.sourceless`
+    at the same runfiles directory with `<stem>.pyc`. A `main` nothing
+    compiled falls back to `main`.
+    """
+    found = venv_pyc.colocated.get(main.short_path)
+    if found != None:
+        return found
+    expected = main.short_path[:-3] + ".pyc"
+    for candidate in venv_pyc.sourceless.to_list():
+        if candidate.short_path == expected:
+            return candidate
+    return main
 
 def _py_venv_exec_impl(ctx):
     # The launcher itself doesn't need a python toolchain — it just
@@ -121,11 +139,7 @@ def _py_venv_exec_impl(ctx):
     entrypoint = main
     if precompile == "sourceless":
         venv_pyc = venv[PycInfo]
-
-        # A main nothing compiled (another package, a generated file of
-        # another target) ships as its source, like any other uncompiled
-        # source of the sourceless set.
-        entrypoint = venv_pyc.colocated.get(main.short_path, main)
+        entrypoint = _colocated_entrypoint(main, venv_pyc)
         import_sources = venv_pyc.sourceless
         venv_runfiles = vinfo.sourceless_runtime_runfiles
     embedded_args, transformed_args = launcher.append_runfile(
@@ -232,6 +246,10 @@ def _py_venv_exec_impl(ctx):
             runfiles_bytecode = depset(transitive = [pyc, data_pyc]) if precompile == "pycache" else depset(),
         ),
     ]
+
+    # A binary used as a dep hands its closure on to the consumer's check.
+    if HAS_DORMANT_DEPS:
+        providers.append(venv[PyLazyClosureInfo])
 
     if ctx.attr._emit_rules_python_providers[BuildSettingInfo].value:
         providers.append(RulesPythonPyInfo(
@@ -389,7 +407,7 @@ py_venv_exec = rule(
     attrs = _attrs,
     executable = True,
     toolchains = [launcher.finalizer_toolchain_type, launcher.template_toolchain_type],
-    provides = [DefaultInfo, ImportDirsInfo, PyInfo, PycInfo],
+    provides = [DefaultInfo, ImportDirsInfo, PyInfo, PycInfo] + ([PyLazyClosureInfo] if HAS_DORMANT_DEPS else []),
 )
 
 py_venv_exec_test = rule(
@@ -398,5 +416,5 @@ py_venv_exec_test = rule(
     attrs = _attrs | _test_attrs,
     test = True,
     toolchains = [launcher.finalizer_toolchain_type, launcher.template_toolchain_type],
-    provides = [DefaultInfo, ImportDirsInfo, PyInfo, PycInfo],
+    provides = [DefaultInfo, ImportDirsInfo, PyInfo, PycInfo] + ([PyLazyClosureInfo] if HAS_DORMANT_DEPS else []),
 )

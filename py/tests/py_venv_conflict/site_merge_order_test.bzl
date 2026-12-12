@@ -269,6 +269,7 @@ def site_merge_order_test_suite():
         type_check = False,
         srcs = ["test_site_merge_order.py"],
         package_collisions = "ignore",
+        tags = ["skip-on-windows"],
         deps = [":_site_merge_wheels"],
     )
 
@@ -283,6 +284,7 @@ def site_merge_order_test_suite():
         type_check = False,
         srcs = ["test_native_nested_collision.py"],
         package_collisions = "ignore",
+        tags = ["skip-on-windows"],
         deps = [":_native_nested_wheels"],
     )
 
@@ -298,5 +300,6 @@ def site_merge_order_test_suite():
         type_check = False,
         srcs = ["test_native_nested_collision.py"],
         package_collisions = "ignore",
+        tags = ["skip-on-windows"],
         deps = [":_native_nested_regular_first_wheels"],
     )

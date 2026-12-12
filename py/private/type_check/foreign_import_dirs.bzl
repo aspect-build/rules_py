@@ -40,7 +40,9 @@ def _foreign_import_dirs_aspect_impl(target, ctx):
     # another repository than the target, as a proto_library's do.
     import_paths += [f.owner.repo_name for f in files if f.owner and f.owner.repo_name]
 
-    deps = getattr(ctx.rule.attr, "deps", []) + getattr(ctx.rule.attr, "pyi_deps", [])
+    actual = getattr(ctx.rule.attr, "actual", None)
+    actual_deps = (actual if type(actual) == "list" else [actual]) if actual != None else []
+    deps = getattr(ctx.rule.attr, "deps", []) + getattr(ctx.rule.attr, "pyi_deps", []) + actual_deps
     dep_dirs = depset(transitive = [get_import_dirs(dep) for dep in deps])
     import_dirs = own_import_dirs(import_paths, files, ctx.workspace_name)
     if imports:
@@ -54,7 +56,7 @@ def _foreign_import_dirs_aspect_impl(target, ctx):
 foreign_import_dirs_aspect = aspect(
     implementation = _foreign_import_dirs_aspect_impl,
     doc = "Computes `ImportDirsInfo` for targets carrying only `@rules_python`'s `PyInfo`.",
-    attr_aspects = ["deps", "pyi_deps"],
+    attr_aspects = ["deps", "pyi_deps", "actual"],
     # rules_py targets return their own ImportDirsInfo, and their deps
     # attributes apply this aspect themselves.
     required_providers = [[RulesPythonPyInfo]],

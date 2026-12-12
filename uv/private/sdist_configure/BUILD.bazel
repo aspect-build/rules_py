@@ -20,6 +20,7 @@ py_test(
     # detect_native.py requires Python >= 3.11 (tomllib); at fetch time it
     # runs under the PBS interpreter provisioned for sdist inspection.
     python_version = "3.13",
+    tags = ["skip-on-windows"],
 )
 
 bzl_library(

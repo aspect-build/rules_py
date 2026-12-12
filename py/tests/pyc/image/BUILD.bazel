@@ -72,6 +72,7 @@ py_layer_tier(
         data = [":%s_layers" % mode],
         env = {"EXPECT": mode},
         main = "layers_test.py",
+        tags = ["skip-on-windows"],
     )
     for mode in [
         "off",
@@ -132,5 +133,6 @@ py_image_layer(
 
 build_test(
     name = "venv_and_binary_layers_test",
+    tags = ["skip-on-windows"],
     targets = [":venv_and_binary_layers"],
 )

@@ -1,0 +1,286 @@
+load("@rules_py//py:defs.bzl", "py_binary", "py_image_layer", "py_library", "py_pex_binary", "py_pytest_test", "py_test", "py_unittest_test")
+load("@rules_py//py/tests:analysis_failure_test.bzl", "analysis_failure_test")
+load(":type_check_test.bzl", "checked_test", "unchecked_test")
+
+py_library(
+    name = "init",
+    srcs = ["__init__.py"],
+    imports = [".."],
+)
+
+# a and b import each other inside functions, and b imports c the same way:
+# lazy_deps hold that closure, flattened, only because materialization follows
+# one lazy edge (https://github.com/bazelbuild/bazel/issues/33229). Once a
+# materializer can read what another one materialized, a can drop :c.
+py_library(
+    name = "a",
+    srcs = ["a.py"],
+    lazy_deps = [
+        ":b",
+        ":c",
+    ],
+    deps = [":init"],
+)
+
+py_library(
+    name = "b",
+    srcs = ["b.py"],
+    lazy_deps = [
+        ":a",
+        ":c",
+    ],
+    deps = [":init"],
+)
+
+# Its wheel reaches a test only through the lazy_deps that materialize c.
+py_library(
+    name = "c",
+    srcs = ["c.py"],
+    deps = [
+        ":init",
+        "@pypi//coverage",
+    ],
+)
+
+# Depends on a alone: b and c come from the lazy_deps of a.
+py_test(
+    name = "runtime_test",
+    srcs = ["runtime_test.py"],
+    deps = [":a"],
+)
+
+# The same through the public venv a binary exposes.
+py_test(
+    name = "runtime_venv_test",
+    srcs = ["runtime_test.py"],
+    expose_venv = True,
+    main = "runtime_test.py",
+    deps = [":a"],
+)
+
+# Lists b but not what b lazily imports: the closure check names a and c.
+py_library(
+    name = "shallow",
+    lazy_deps = [":b"],
+    deps = [":init"],
+)
+
+py_test(
+    name = "shallow_bin",
+    srcs = ["runtime_test.py"],
+    main = "runtime_test.py",
+    tags = ["manual"],
+    deps = [":shallow"],
+)
+
+analysis_failure_test(
+    name = "closure_check_test",
+    expected_error = "lazy_deps are materialized one edge deep",
+    target_under_test = ":_shallow_bin.venv",
+)
+
+# a behind a select(): the lazy graph cannot follow it, so a's lazy_deps are
+# neither materialized nor required, and the deferred imports fail at run time.
+py_library(
+    name = "shallow_selected",
+    deps = select({"//conditions:default": [":a"]}),
+)
+
+py_test(
+    name = "untraced_select_test",
+    srcs = ["untraced_select_test.py"],
+    main = "untraced_select_test.py",
+    deps = [":shallow_selected"],
+)
+
+# lib lazily imports a private library of its own module: the graph does not
+# follow deps of another repository, so the check does not require it.
+py_test(
+    name = "other_lazy_test",
+    srcs = ["other_lazy_test.py"],
+    main = "other_lazy_test.py",
+    deps = ["@other_lazy//:lib"],
+)
+
+py_unittest_test(
+    name = "unittest_test",
+    srcs = ["test_lazy_unittest.py"],
+    deps = [":a"],
+)
+
+py_pytest_test(
+    name = "pytest_test",
+    srcs = ["test_lazy_pytest.py"],
+    pytest_args = [
+        "-p",
+        "no:cacheprovider",
+    ],
+    deps = [
+        ":a",
+        "@pypi//pytest",
+    ],
+)
+
+# A wheel straight in lazy_deps: materialized and present for the closure check.
+py_library(
+    name = "wheel_lazy",
+    srcs = ["wheel_lazy.py"],
+    lazy_deps = ["@pypi//coverage"],
+    deps = [":init"],
+)
+
+py_test(
+    name = "wheel_lazy_test",
+    srcs = ["wheel_lazy_test.py"],
+    deps = [":wheel_lazy"],
+)
+
+# Regression: an aliased dep (every @pypi//<pkg> hub target is an alias) listed
+# in a lazy dep's lazy_deps must be recognized when present via an eager path
+# or directly in the executable's deps, and still fail when absent.
+py_library(
+    name = "alias_lazy_outer",
+    lazy_deps = [":wheel_lazy"],
+    deps = [":init"],
+)
+
+py_test(
+    name = "alias_closure_eager_dep_test",
+    srcs = ["wheel_lazy_test.py"],
+    main = "wheel_lazy_test.py",
+    deps = [
+        ":alias_lazy_outer",
+        ":c",
+    ],
+)
+
+py_test(
+    name = "alias_closure_direct_dep_test",
+    srcs = ["wheel_lazy_test.py"],
+    main = "wheel_lazy_test.py",
+    deps = [
+        ":alias_lazy_outer",
+        "@pypi//coverage",
+    ],
+)
+
+py_test(
+    name = "alias_closure_missing_bin",
+    srcs = ["wheel_lazy_test.py"],
+    main = "wheel_lazy_test.py",
+    tags = ["manual"],
+    deps = [":alias_lazy_outer"],
+)
+
+analysis_failure_test(
+    name = "alias_closure_missing_test",
+    expected_error = "coverage (in lazy_deps of @@//runtime:wheel_lazy)",
+    target_under_test = ":_alias_closure_missing_bin.venv",
+)
+
+# A file without PyInfo straight in lazy_deps: no aspect node carries it.
+filegroup(
+    name = "lazy_data",
+    srcs = ["lazy_data.txt"],
+)
+
+py_library(
+    name = "with_data",
+    lazy_deps = [":lazy_data"],
+    deps = [":init"],
+)
+
+# b, c and c's wheel reach it only through the lazy_deps of :a.
+py_binary(
+    name = "app",
+    srcs = ["app.py"],
+    main = "app.py",
+    deps = [
+        ":a",
+        ":with_data",
+    ],
+)
+
+py_image_layer(
+    name = "layers",
+    binaries = [":app"],
+    tags = ["manual"],
+)
+
+py_pex_binary(
+    name = "pex",
+    binary = ":app",
+    python_interpreter_constraints = [],
+    tags = ["manual"],
+)
+
+py_test(
+    name = "consumers_test",
+    srcs = ["consumers_test.py"],
+    args = [
+        "$(rootpaths :layers)",
+        "$(rootpath :pex)",
+    ],
+    data = [
+        ":layers",
+        ":pex",
+    ],
+    main = "consumers_test.py",
+)
+
+py_binary(
+    name = "tool",
+    srcs = ["tool.py"],
+    deps = [":a"],
+)
+
+# A test that depends on a binary gets the lazy_deps of the binary's deps.
+py_test(
+    name = "through_binary_test",
+    srcs = ["runtime_test.py"],
+    main = "runtime_test.py",
+    deps = [":tool"],
+)
+
+# In pycache mode the bytecode of what lazy_deps materialized ships too.
+py_test(
+    name = "lazy_bytecode_test",
+    srcs = ["lazy_bytecode_test.py"],
+    main = "lazy_bytecode_test.py",
+    precompile = "pycache",
+    deps = [":a"],
+)
+
+# Under --experimental_dormant_deps, a py_library with lazy_deps skips type
+# checking by default, while an explicit type_check = True opts back in.
+unchecked_test(
+    name = "lazy_library_unchecked_by_default_test",
+    target_under_test = ":a",
+)
+
+py_library(
+    name = "c_checked_lazy",
+    srcs = ["c.py"],
+    lazy_deps = [":a"],
+    type_check = True,
+    deps = [
+        ":init",
+        "@pypi//coverage",
+    ],
+)
+
+checked_test(
+    name = "lazy_library_explicit_type_check_test",
+    argv_fragments = ["runtime/c.py"],
+    target_under_test = ":c_checked_lazy",
+)
+
+# An executable's type check sees the import dirs of lazy_deps it materializes.
+checked_test(
+    name = "materialized_lazy_wheel_type_check_test",
+    argv_fragments = [
+        "coverage__7_18_0/actual_install.install/lib/python3.12/site-packages",
+        "runtime/wheel_lazy_test.py",
+    ],
+    target_under_test = ":_wheel_lazy_test.venv",
+)
