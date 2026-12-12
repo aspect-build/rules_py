@@ -61,6 +61,7 @@ platform(
         "@platforms//os:windows",
         "@platforms//cpu:x86_64",
     ],
+    visibility = ["//py/tests:__subpackages__"],
 )
 
 venv_tree(

@@ -1,5 +1,6 @@
 """Tests for permissive wheel-collision precedence."""
 
+load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("//py:defs.bzl", "py_binary", "py_library", "py_test")
 load("//py/private:import_dirs_info.bzl", "ImportDirsInfo")
@@ -235,6 +236,42 @@ _wheel = rule(
     toolchains = [PY_TOOLCHAIN],
 )
 
+def _windows_pth_order_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    pth_name = "{}.pth".format(target.label.name)
+    contents = [
+        action.content
+        for action in analysistest.target_actions(env)
+        if action.mnemonic == "FileWrite" and
+           [out for out in action.outputs.to_list() if out.basename == pth_name]
+    ]
+    asserts.equals(env, 1, len(contents), "expected one FileWrite for " + pth_name)
+    lines = contents[0].splitlines() if contents else []
+
+    def _first_line(install):
+        for index, line in enumerate(lines):
+            if "/{}/".format(install) in line:
+                return index
+        return -1
+
+    first = _first_line("_collision_first.install")
+    second = _first_line("_collision_second.install")
+    asserts.true(env, first >= 0 and second >= 0, "both wheels must be on the .pth:\n" + "\n".join(lines))
+    asserts.true(env, second < first, "the later claimant must come first on the .pth:\n" + "\n".join(lines))
+    return analysistest.end(env)
+
+# Windows projects no site-packages symlinks, so the `.pth` order alone picks
+# the winner. It must match `later_direct_claimant_wins_test`'s.
+_windows_pth_order_test = analysistest.make(
+    _windows_pth_order_test_impl,
+    config_settings = {
+        "//command_line_option:platforms": [
+            str(Label("//py/private/py_venv/tests:snapshot_platform_windows")),
+        ],
+    },
+)
+
 def collision_order_test_suite():
     _wheel(
         name = "_collision_first",
@@ -261,6 +298,32 @@ def collision_order_test_suite():
         main = "test_collision_order.py",
         package_collisions = "ignore",
         tags = ["skip-on-windows"],
+        deps = [
+            ":_collision_branch",
+            ":_collision_second",
+        ],
+    )
+    py_venv(
+        name = "_collision_windows_venv",
+        package_collisions = "ignore",
+        tags = ["manual"],
+        deps = [
+            ":_collision_branch",
+            ":_collision_second",
+        ],
+    )
+    _windows_pth_order_test(
+        name = "windows_later_claimant_first_on_pth_test",
+        target_under_test = ":_collision_windows_venv",
+    )
+
+    # Runs on Windows too, where the `.pth` order alone picks the winner.
+    py_test(
+        name = "later_claimant_wins_import_test",
+        srcs = ["test_collision_order_import.py"],
+        args = ["second"],
+        main = "test_collision_order_import.py",
+        package_collisions = "ignore",
         deps = [
             ":_collision_branch",
             ":_collision_second",
@@ -336,6 +399,8 @@ def collision_order_test_suite():
         srcs = ["test_metadata_collision_suppression.py"],
         main = "test_metadata_collision_suppression.py",
         package_collisions = "ignore",
+        # Windows puts every wheel's site-packages on sys.path, so the losing
+        # wheel's `.dist-info` stays visible and `distributions()` finds both.
         tags = ["skip-on-windows"],
         deps = [
             ":_metadata_suppressible_first",
