@@ -8,7 +8,10 @@ guard — before it, importing the module ran the build.
 
 import base64
 import hashlib
+import io
+import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -885,6 +888,159 @@ class MsvcCompilerEnvTest(unittest.TestCase):
             env = build_helper._compiler_env(tmp)
         self.assertNotIn("DISTUTILS_USE_SDK", env)
         self.assertIn("CC", env)
+
+
+class ClangClCompilerEnvTest(unittest.TestCase):
+    _MSVC_MODULES = (
+        "distutils._msvccompiler",
+        "distutils.compilers.C.msvc",
+        "setuptools._distutils._msvccompiler",
+        "setuptools._distutils.compilers.C.msvc",
+    )
+
+    def setUp(self) -> None:
+        # The toolchain hands over execroot-relative paths; run from a fake execroot.
+        self.execroot = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.execroot)
+        cwd = os.getcwd()
+        os.chdir(self.execroot)
+        self.addCleanup(os.chdir, cwd)
+        for directory in ("llvm/bin", "llvm/include", "llvm/libcxx", "llvm/sysroot/lib", "llvm/resource/lib/windows"):
+            makedirs(directory)
+        self.tmp = path.join(self.execroot, "tmp")
+        makedirs(self.tmp)
+
+    def _env(self, flags: dict[str, list[str]] | None = None, extra: dict[str, str] | None = None) -> dict[str, str]:
+        flags_path = path.join(self.execroot, "clang_cl_flags.json")
+        with open(flags_path, "w") as f:
+            json.dump(flags or {}, f)
+        ambient = {
+            "CC": "llvm/bin/clang-cl.exe",
+            "CXX": "llvm/bin/clang-cl.exe",
+            "AR": "llvm/bin/llvm-lib.exe",
+            "CPP": "cpp",
+            "LDSHARED": "gcc -shared",
+            "PYTHONPATH": "/existing",
+        } | (extra or {})
+        with mock.patch.dict(os.environ, ambient):
+            return build_helper._compiler_env(self.tmp, "__EXECROOT__", toolchain_flags=True, clang_cl_flags=flags_path)
+
+    def _abs(self, *parts: str) -> str:
+        return path.abspath(path.join(*parts))
+
+    def test_tells_setuptools_no_visual_studio_is_needed(self) -> None:
+        env = self._env()
+        for key in ("CC", "CXX", "CPP", "AR", "LDSHARED", "LDCXXSHARED"):
+            self.assertNotIn(key, env)
+        self.assertEqual("1", env["DISTUTILS_USE_SDK"])
+        self.assertEqual("1", env["MSSdk"])
+
+    def test_cargo_links_with_the_toolchains_lld_link(self) -> None:
+        env = self._env(extra={"CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER": "link.exe"})
+        lld_link = self._abs("llvm", "bin", "lld-link.exe")
+        self.assertEqual(lld_link, env["CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER"])
+        self.assertEqual(lld_link, env["CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_LINKER"])
+
+    def test_missing_compiler_fails_clearly(self) -> None:
+        stderr = io.StringIO()
+        with mock.patch.dict(os.environ, {}), mock.patch("sys.stderr", stderr), self.assertRaises(SystemExit):
+            os.environ.pop("CC", None)
+            flags_path = path.join(self.execroot, "clang_cl_flags.json")
+            with open(flags_path, "w") as f:
+                json.dump({}, f)
+            build_helper._compiler_env(self.tmp, toolchain_flags=True, clang_cl_flags=flags_path)
+        self.assertIn("has no c_compile tool", stderr.getvalue())
+
+    def test_toolchain_flags_reach_cl_and_link(self) -> None:
+        env = self._env({
+            "cflags": ["/imsvcllvm/include", "-fPIC", "__EXECROOT__/llvm/include/x.h", "/DFOO"],
+            "cxxflags": ["/imsvcllvm/include", "/clang:-isystem", "/clang:llvm/libcxx"],
+            "ldshared_flags": [
+                "/clang:-Xlinker",
+                "/clang:/DLL",
+                "/clang:-Xlinker",
+                "/clang:/LIBPATH:llvm/sysroot/lib",
+                "-resource-dir=__EXECROOT__/llvm/resource",
+            ],
+        })
+        self.assertEqual(
+            subprocess.list2cmdline([
+                "/imsvc" + self._abs("llvm", "include"),
+                os.getcwd() + "/llvm/include/x.h",
+                "/DFOO",
+                "/clang:-isystem",
+                "/clang:" + self._abs("llvm", "libcxx"),
+            ]),
+            env["CL"],
+        )
+        self.assertEqual(
+            subprocess.list2cmdline([
+                "/LIBPATH:" + self._abs("llvm", "sysroot", "lib"),
+                "/LIBPATH:" + self._abs(os.getcwd() + "/llvm/resource", "lib/windows"),
+            ]),
+            env["_LINK_"],
+        )
+
+    def test_flags_with_spaces_stay_one_argument(self) -> None:
+        makedirs("Program Files/LLVM/include")
+        env = self._env({
+            "cflags": ["/imsvcProgram Files/LLVM/include", "/imsvc__EXECROOT__/Program Files/LLVM/include"],
+            "cxxflags": [],
+            "ldshared_flags": ["/clang:-Xlinker", "/clang:/LIBPATH:C:/Program Files/LLVM/lib"],
+        })
+        include = "/imsvc" + self._abs("Program Files", "LLVM", "include")
+        self.assertEqual(
+            '"{}" "/imsvc{}/Program Files/LLVM/include"'.format(include, os.getcwd()),
+            env["CL"],
+        )
+        self.assertEqual('"/LIBPATH:C:/Program Files/LLVM/lib"', env["_LINK_"])
+
+    def test_sitecustomize_points_every_msvc_module_at_the_toolchain(self) -> None:
+        env = self._env()
+        site_dir = path.join(self.tmp, ".clang_cl_site")
+        self.assertEqual([site_dir, "/existing"], env["PYTHONPATH"].split(os.pathsep))
+
+        # Stand-ins for the stdlib, distutils-hack and setuptools layouts;
+        # setuptools >= 75's _msvccompiler is a shim without _find_exe.
+        fakes = path.join(self.execroot, "fakes")
+        find_exe = "def _find_exe(exe, paths=None):\n    return 'searched:' + exe\n"
+        for name in self._MSVC_MODULES:
+            parts = name.split(".")
+            for depth in range(1, len(parts)):
+                package = path.join(fakes, *parts[:depth])
+                makedirs(package, exist_ok=True)
+                open(path.join(package, "__init__.py"), "a").close()
+            shim = name == "setuptools._distutils._msvccompiler"
+            with open(path.join(fakes, *parts) + ".py", "w") as f:
+                f.write("" if shim else find_exe)
+
+        probe = "\n".join([
+            "import importlib",
+            "for name in {!r}:".format(self._MSVC_MODULES),
+            "    module = importlib.import_module(name)",
+            "    if not hasattr(module, '_find_exe'):",
+            "        print(name, 'shim')",
+            "        continue",
+            "    print(name, module._find_exe('CL.exe'), module._find_exe('link.exe', []), module._find_exe('rc.exe'))",
+        ])
+        # sitecustomize is imported only by site, so run a fresh interpreter;
+        # -s keeps a user site-packages from shadowing the fakes.
+        child_env = {"PYTHONPATH": os.pathsep.join([site_dir, fakes]), "SETUPTOOLS_USE_DISTUTILS": "stdlib"}
+        if "SYSTEMROOT" in os.environ:
+            child_env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
+        output = subprocess.check_output([sys.executable, "-s", "-c", probe], env=child_env, cwd=self.execroot, text=True)
+        clang_cl = self._abs("llvm", "bin", "clang-cl.exe")
+        lld_link = self._abs("llvm", "bin", "lld-link.exe")
+        hooked = "{} " + clang_cl + " " + lld_link + " searched:rc.exe"
+        self.assertEqual(
+            [
+                hooked.format("distutils._msvccompiler"),
+                hooked.format("distutils.compilers.C.msvc"),
+                "setuptools._distutils._msvccompiler shim",
+                hooked.format("setuptools._distutils.compilers.C.msvc"),
+            ],
+            output.splitlines(),
+        )
 
 
 @unittest.skipIf(os.name == "nt", "the rustc wrapper is a script")
