@@ -1,4 +1,6 @@
 import os
+import sys
+from pathlib import Path
 
 
 def test_env(env: str, expected: str) -> None:
@@ -16,7 +18,9 @@ test_env('BAZEL_TARGET', "//py/tests/py-test:test_env_vars")
 test_env('BAZEL_WORKSPACE', "_main")
 test_env('BAZEL_TARGET_NAME', "test_env_vars")
 
-# Every binary/test must see VIRTUAL_ENV pointing at the sibling
-# venv's root (rootpath form), including the default
-# `expose_venv = False` path where the venv target is private.
-test_env('VIRTUAL_ENV', "py/tests/py-test/._test_env_vars.venv")
+_venv = os.environ.get("VIRTUAL_ENV")
+assert _venv is not None and os.path.isabs(_venv), f"Expected absolute VIRTUAL_ENV, got '{_venv}'"
+assert _venv == sys.prefix, f"Expected VIRTUAL_ENV '{sys.prefix}', but got '{_venv}'"
+assert Path(_venv).as_posix().endswith("/py/tests/py-test/._test_env_vars.venv"), (
+    f"Expected VIRTUAL_ENV ending with '/py/tests/py-test/._test_env_vars.venv', got '{_venv}'"
+)
