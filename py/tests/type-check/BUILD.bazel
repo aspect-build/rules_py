@@ -132,7 +132,6 @@ foreign_string_list_deps_library(
 py_library(
     name = "uses_foreign_string_list_deps",
     srcs = ["uses_foreign_direct.py"],
-    tags = ["manual"],
     deps = [":foreign_string_list_deps"],
 )
 
@@ -145,7 +144,6 @@ foreign_string_pyi_deps_library(
 py_library(
     name = "uses_foreign_string_pyi_deps",
     srcs = ["uses_foreign_direct.py"],
-    tags = ["manual"],
     deps = [":foreign_string_pyi_deps"],
 )
 
@@ -375,6 +373,8 @@ build_test(
         ":uses_foreign_split_proxy",
         ":uses_foreign_string_actual",
         ":uses_foreign_string_list_actual",
+        ":uses_foreign_string_list_deps",
+        ":uses_foreign_string_pyi_deps",
     ],
 )
 
