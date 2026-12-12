@@ -1,0 +1,13 @@
+"lazy_deps example"
+
+bazel_dep(name = "rules_py")
+local_path_override(
+    module_name = "rules_py",
+    path = "../..",
+)
+
+interpreters = use_extension("@rules_py//py:extensions.bzl", "python_interpreters")
+interpreters.toolchain(python_version = "3.12")
+use_repo(interpreters, "python_interpreters")
+
+register_toolchains("@python_interpreters//:all")

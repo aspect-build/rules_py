@@ -108,6 +108,7 @@ bzl_library(
     deps = [
         ":lazy_graph",
         ":py_library",
+        ":py_unpacked_wheel",
     ],
 )
 

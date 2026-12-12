@@ -5,8 +5,9 @@ attribute such as `deps` as a `select()` even when it was given a list, so it
 could never derive the `.lazy` node's deps.
 """
 
-load(":lazy_graph.bzl", "HAS_DORMANT_DEPS", "LAZY_DEPS_ENABLED", "declare_lazy_node", "dep_labels", "is_select")
+load(":lazy_graph.bzl", "HAS_DORMANT_DEPS", "LAZY_DEPS_ENABLED", "declare_lazy_leaf", "declare_lazy_node", "dep_labels", "is_select")
 load(":py_library.bzl", _py_library_rule = "py_library")
+load(":py_unpacked_wheel.bzl", _py_unpacked_wheel_rule = "py_unpacked_wheel")
 
 def py_library(name, lazy_deps = [], type_deps = [], **kwargs):
     """A Python library: sources, their deps, and the imports they leave out of the build graph.
@@ -115,3 +116,15 @@ def _plus(base, extra):
     if base == None:
         return extra
     return base + extra
+
+def _py_unpacked_wheel_impl(name, visibility, testonly, **kwargs):
+    _py_unpacked_wheel_rule(name = name, visibility = visibility, testonly = testonly, **kwargs)
+
+    # deps may name it; it has no lazy imports, so its node is the empty one.
+    declare_lazy_leaf(name, visibility, testonly)
+
+py_unpacked_wheel = macro(
+    doc = "A wheel unpacked for use in `deps`; under `--experimental_dormant_deps` it also declares `<name>.lazy` as the empty node.",
+    implementation = _py_unpacked_wheel_impl,
+    inherit_attrs = _py_unpacked_wheel_rule,
+)
