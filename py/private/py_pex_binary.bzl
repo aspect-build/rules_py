@@ -304,7 +304,13 @@ def _py_python_pex_impl(ctx):
     # `map_each`, so we match the expanded children against the tree's exec-root
     # path prefix (the unexpanded tree artifact never would).
     wheel_tree_prefixes = [w.install_tree.path + "/" for w in wheels_list]
-    interpreter_prefixes = closure.interpreter_roots.to_list()
+    interpreter_prefixes = tuple(closure.interpreter_roots.to_list())
+    if interpreter_prefixes:
+        runfiles_files = depset([
+            f
+            for f in runfiles_files.to_list()
+            if not f.short_path.startswith(interpreter_prefixes)
+        ])
     venv_prefixes = [r + "/" for r in closure.venv_roots.to_list()]
 
     # PEP 427 `.data/data/` files sit outside the site-packages that
@@ -353,9 +359,6 @@ def _py_python_pex_impl(ctx):
         # ambient one, which compiles on import, so it never ships.
         if f.extension == "pyc" and "/__pycache__/" in "/" + sp:
             return []
-        for prefix in interpreter_prefixes:
-            if sp.startswith(prefix):
-                return []
         for prefix in venv_prefixes:
             if sp.startswith(prefix):
                 return []

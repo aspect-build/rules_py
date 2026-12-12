@@ -92,6 +92,15 @@ The JSON object MAY contain any of the following fields:
         attaching this metadata; an explicit console-script override remains
         available for source producers that cannot expose it.
 
+    "reproducible": <bool>
+
+        Opt-in reproducibility declaration for Bazel's repository contents
+        cache (`repo_metadata(reproducible = True)`). Set to True ONLY when
+        the tool's output is a pure function of the archive and context JSON
+        (no host environment, filesystem, time, or untrusted code execution
+        such as evaluating `setup.py`). Omitting this field, or setting it
+        to False, leaves the generated repository non-reproducible.
+
 ## Default implementation
 
 The bundled `detect_native.py` implements this contract. It requires
