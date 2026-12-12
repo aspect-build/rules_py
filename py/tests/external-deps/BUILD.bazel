@@ -51,7 +51,6 @@ write_source_files(
 py_test(
     name = "test_can_import_runfiles_helper",
     srcs = ["test_can_import_runfiles_helper.py"],
-    tags = ["skip-on-windows"],
     deps = [
         "@pypi//bazel_runfiles",
     ],
