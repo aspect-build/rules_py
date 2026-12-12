@@ -25,6 +25,13 @@ alias(
     visibility = ["//visibility:public"],
 )
 
+# Users can set --@rules_py//py:freethreaded=true to select free-threaded interpreters.
+alias(
+    name = "freethreaded",
+    actual = "//py/private/interpreter:freethreaded",
+    visibility = ["//visibility:public"],
+)
+
 # Actions that need a Python executable get a native launcher (built with
 # hermetic_launcher) that execs the toolchain-resolved interpreter through
 # the runfiles mechanism. No rules_python dependency, bonus works on Windows too.
