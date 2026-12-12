@@ -19,6 +19,10 @@ def _first_index(argv, fragment):
 def _checked_test_impl(ctx):
     env = analysistest.begin(ctx)
     target = analysistest.target_under_test(env)
+    if AnalysisFailureInfo in target:
+        errors = "\n".join([c.message for c in target[AnalysisFailureInfo].causes.to_list()])
+        analysistest.fail(env, "expected target_under_test analysis to succeed, got:\n{}".format(errors))
+        return analysistest.end(env)
     actions = _type_check_actions(env)
     asserts.equals(env, 1, len(actions), "expected one PyTypeCheck action")
     if actions:
@@ -67,6 +71,7 @@ def _make_checked_test(config_settings = {}):
         _checked_test_impl,
         attrs = _CHECKED_ATTRS,
         config_settings = dict({_TYPE_CHECK: True}, **config_settings),
+        expect_failure = True,
     )
 
 checked_test = _make_checked_test()

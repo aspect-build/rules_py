@@ -7,6 +7,8 @@ load(
     "foreign_split_transition_proxy",
     "foreign_string_actual_library",
     "foreign_string_list_actual_library",
+    "foreign_string_list_deps_library",
+    "foreign_string_pyi_deps_library",
     "foreign_transition_proxy",
 )
 load(":type_check_test.bzl", "checked_test", "config_test", "flag_off_test", "unchecked_test")
@@ -119,6 +121,32 @@ py_library(
     name = "uses_foreign_string_list_actual",
     srcs = ["uses_foreign_direct.py"],
     deps = [":foreign_string_list_actual"],
+)
+
+foreign_string_list_deps_library(
+    name = "foreign_string_list_deps",
+    source = ":foreign_dep",
+    deps = ["not-a-label"],
+)
+
+py_library(
+    name = "uses_foreign_string_list_deps",
+    srcs = ["uses_foreign_direct.py"],
+    tags = ["manual"],
+    deps = [":foreign_string_list_deps"],
+)
+
+foreign_string_pyi_deps_library(
+    name = "foreign_string_pyi_deps",
+    pyi_deps = "not-a-label",
+    source = ":foreign_dep",
+)
+
+py_library(
+    name = "uses_foreign_string_pyi_deps",
+    srcs = ["uses_foreign_direct.py"],
+    tags = ["manual"],
+    deps = [":foreign_string_pyi_deps"],
 )
 
 # An import root holding only a dependency's files, generated ones here.
@@ -325,6 +353,18 @@ checked_test(
     name = "foreign_string_list_actual_test",
     argv = ["--extra-search-path=py/tests/type-check/foreign"],
     target_under_test = ":uses_foreign_string_list_actual",
+)
+
+checked_test(
+    name = "foreign_string_list_deps_test",
+    argv = ["--extra-search-path=py/tests/type-check/foreign"],
+    target_under_test = ":uses_foreign_string_list_deps",
+)
+
+checked_test(
+    name = "foreign_string_pyi_deps_test",
+    argv = ["--extra-search-path=py/tests/type-check/foreign"],
+    target_under_test = ":uses_foreign_string_pyi_deps",
 )
 
 build_test(
