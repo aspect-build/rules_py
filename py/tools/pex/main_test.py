@@ -20,7 +20,7 @@ import sysconfig
 import tempfile
 import zipfile
 
-main_py, mode, version_banner = sys.argv[1:4]
+main_py, mode, version_banner, in_process_env_json = sys.argv[1:5]
 
 if mode == "windows":
     if os.name != "nt":
@@ -37,6 +37,9 @@ if mode == "windows":
         sys.version = version_banner
     platform._wmi = None
     platform._uname_cache = None
+
+if in_process_env_json:
+    os.environ.update(json.loads(in_process_env_json))
 
 sys.argv = [main_py, "--help"]
 try:
@@ -64,6 +67,7 @@ def _run_main(
     mode: str,
     version_banner: str = "",
     extra_env: dict[str, str] | None = None,
+    in_process_env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     env = {
         k: v
@@ -73,7 +77,15 @@ def _run_main(
     if extra_env:
         env.update(extra_env)
     return subprocess.run(
-        [sys.executable, "-c", _HARNESS, str(_MAIN_PY), mode, version_banner],
+        [
+            sys.executable,
+            "-c",
+            _HARNESS,
+            str(_MAIN_PY),
+            mode,
+            version_banner,
+            json.dumps(in_process_env) if in_process_env else "",
+        ],
         env=env,
         capture_output=True,
         text=True,
@@ -117,13 +129,13 @@ class PexMainWindowsMachineTest(unittest.TestCase):
         result = _run_main(
             mode="windows",
             version_banner="3.13.3 (main) [MSC v.1942 64 bit (AMD64)]",
-            extra_env={"PROCESSOR_ARCHITEW6432": "AMD64"},
+            in_process_env={"PROCESSOR_ARCHITEW6432": "ARM64"},
         )
         self.assertEqual(result.returncode, 0, msg=result.stderr)
         payload = json.loads(result.stdout.splitlines()[-1])
         self.assertIsNone(payload["processor_architecture"])
-        self.assertEqual(payload["processor_architew6432"], "AMD64")
-        self.assertEqual(payload["platform_name"], "windows-x86_64")
+        self.assertEqual(payload["processor_architew6432"], "ARM64")
+        self.assertEqual(payload["platform_name"], "windows-aarch64")
 
     def test_non_windows_leaves_processor_architecture_unset(self) -> None:
         if os.name == "nt":
