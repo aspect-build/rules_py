@@ -46,6 +46,7 @@ load(
 load("//py/private:providers.bzl", "PyWheelsInfo")
 load("//py/private:py_info.bzl", "PyInfo")
 load("//py/private:py_info_interop.bzl", "has_py_info")
+load("//py/private:py_library.bzl", "py_library_utils")
 load("//py/private:pyc.bzl", "PycInfo")
 load("//py/private/py_venv:types.bzl", "VirtualenvInfo")
 load("//py/private/toolchain:types.bzl", "PY_TOOLCHAIN", "interpreter_files_and_version", "interpreter_symlinks")
@@ -310,6 +311,7 @@ _LayerInfo = provider(
         "pip_packages": "depset[struct] — fully transitive pip packages with per-package layers.",
         "first_party_layers": "depset[struct(label, files, group, bytecode)] — first-party PyInfo targets matched by py_layer_tier.groups; `bytecode` is their own `PycInfo.own`, which joins the group's layer in `pycache` mode.",
         "interpreter_layer": "struct(tar, group, interpreter_files) | None — prebuilt interpreter layer tar + its group name + the files used to build it, declared at the toolchain target's namespace so the tar action-shares across every py_image_layer using that toolchain config. tar=None at the toolchain node when no interpreter group is configured.",
+        "virtual_resolutions": "depset[struct(virtual, target)] — unresolved virtual resolutions forwarded from library deps until resolved at a venv node.",
     },
 )
 
@@ -346,9 +348,27 @@ def _collect_from_deps(ctx, provider):
         for dep in actual:
             if provider in dep:
                 results.append(dep[provider])
-    for dep in getattr(ctx.rule.attr, "resolutions", {}).values():
-        if provider in dep:
-            results.append(dep[provider])
+    return results
+
+def _layer_virtual_resolutions(target):
+    if _LayerInfo in target:
+        return target[_LayerInfo].virtual_resolutions
+    return depset()
+
+def _runtime_virtual_resolutions(ctx):
+    results = []
+    for attr_name in ("deps", "_lazy"):
+        for dep in getattr(ctx.rule.attr, attr_name, []):
+            if _LayerInfo in dep:
+                results.append(dep[_LayerInfo].virtual_resolutions)
+    actual = getattr(ctx.rule.attr, "actual", None)
+    if actual != None and type(actual) != "list":
+        if _LayerInfo in actual:
+            results.append(actual[_LayerInfo].virtual_resolutions)
+    elif actual:
+        for dep in actual:
+            if _LayerInfo in dep:
+                results.append(dep[_LayerInfo].virtual_resolutions)
     return results
 
 def _runtime_files(dep):
@@ -496,6 +516,7 @@ def _layer_aspect_impl(target, ctx):
             pip_packages = depset(),
             first_party_layers = depset(),
             interpreter_layer = interp_layer,
+            virtual_resolutions = depset(),
         )]
 
     dep_infos = _collect_from_deps(ctx, _LayerInfo)
@@ -505,6 +526,11 @@ def _layer_aspect_impl(target, ctx):
     transitive_pkgs = [info.pip_packages for info in dep_infos]
     transitive_fp = [info.first_party_layers for info in dep_infos]
     transitive_interp = [info.interpreter_layer for info in dep_infos if info.interpreter_layer != None]
+    own_virtual_resolutions = [
+        struct(virtual = k, target = v)
+        for k, v in getattr(ctx.rule.attr, "resolutions", {}).items()
+    ]
+    runtime_virtual_resolutions = _runtime_virtual_resolutions(ctx)
 
     if PyWheelsInfo in target and ctx.rule.kind in ("whl_install", "py_unpacked_wheel"):
         plan = ctx.attr._layer_tier[PyLayerTierInfo]
@@ -532,6 +558,7 @@ def _layer_aspect_impl(target, ctx):
             ),
             first_party_layers = depset(transitive = transitive_fp),
             interpreter_layer = None,
+            virtual_resolutions = depset(),
         )]
 
     own_source = []
@@ -563,6 +590,7 @@ def _layer_aspect_impl(target, ctx):
             pip_packages = depset(transitive = transitive_pkgs),
             first_party_layers = depset(transitive = transitive_fp),
             interpreter_layer = interp,
+            virtual_resolutions = depset(order = "postorder", transitive = runtime_virtual_resolutions),
         )]
 
     if VirtualenvInfo not in target and has_py_info(target) and not is_binary:
@@ -585,6 +613,35 @@ def _layer_aspect_impl(target, ctx):
             own_source.extend(_opaque_dep_files(ctx.rule.attr, ("data", "deps")))
 
     if VirtualenvInfo in target:
+        declared_virtuals = depset(
+            order = "postorder",
+            direct = getattr(ctx.rule.attr, "virtual_deps", []),
+            transitive = [
+                dep[PyInfo].virtual_dependencies
+                for attr_name in ("deps", "_lazy")
+                for dep in getattr(ctx.rule.attr, attr_name, [])
+                if PyInfo in dep
+            ],
+        ).to_list()
+        available_resolutions = depset(
+            order = "postorder",
+            direct = own_virtual_resolutions,
+            transitive = runtime_virtual_resolutions,
+        ).to_list()
+        resolved_virtuals, _ = py_library_utils.select_virtual_resolutions(
+            declared_virtuals,
+            available_resolutions,
+            get_resolutions = _layer_virtual_resolutions,
+        )
+        for resolution in resolved_virtuals:
+            if _LayerInfo in resolution.target:
+                rinfo = resolution.target[_LayerInfo]
+                transitive_source.append(rinfo.source_files)
+                transitive_python.append(rinfo.python_sources)
+                transitive_bytecode.append(rinfo.python_bytecode)
+                transitive_pkgs.append(rinfo.pip_packages)
+                transitive_fp.append(rinfo.first_party_layers)
+
         # Own srcs and opaque dep closures, not transitive_sources or runfiles:
         # wheel install trees must stay out of the source layer's inputs.
         own_source.append(target[VirtualenvInfo].runtime_files)
@@ -615,6 +672,14 @@ def _layer_aspect_impl(target, ctx):
         if venv != None and getattr(ctx.rule.attr, "include_console_scripts", False):
             own_source.append(venv[VirtualenvInfo].console_scripts)
 
+    out_virtual_resolutions = depset()
+    if VirtualenvInfo not in target and not is_binary:
+        out_virtual_resolutions = depset(
+            order = "postorder",
+            direct = own_virtual_resolutions,
+            transitive = runtime_virtual_resolutions,
+        )
+
     return [_LayerInfo(
         source_files = depset(transitive = transitive_source + own_source),
         python_sources = depset(transitive = transitive_python + own_python),
@@ -622,6 +687,7 @@ def _layer_aspect_impl(target, ctx):
         pip_packages = depset(transitive = transitive_pkgs),
         first_party_layers = depset(direct = own_fp, transitive = transitive_fp),
         interpreter_layer = interpreter_layer,
+        virtual_resolutions = out_virtual_resolutions,
     )]
 
 _layer_aspect = aspect(

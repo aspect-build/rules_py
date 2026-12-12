@@ -1,8 +1,66 @@
 """Analysis tests for virtual_deps resolution filtering."""
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
-load("//py/private:providers.bzl", "PyWheelsInfo")
+load("//py/private:import_dirs_info.bzl", "ImportDirsInfo")
+load("//py/private:providers.bzl", "PyWheelsInfo", "make_wheel_record")
+load("//py/private:pth.bzl", "own_import_dirs")
 load("//py/private:py_info.bzl", "PyInfo")
+load("//py/private:py_library.bzl", "py_library_utils")
+load("//py/private/toolchain:types.bzl", "PY_TOOLCHAIN")
+
+def _colliding_wheel_impl(ctx):
+    py_runtime = ctx.toolchains[PY_TOOLCHAIN].py3_runtime
+    install_tree = ctx.actions.declare_directory(ctx.label.name + ".install")
+    major = py_runtime.interpreter_version_info.major
+    minor = py_runtime.interpreter_version_info.minor
+    rel_site = "lib/python{}.{}/site-packages".format(major, minor)
+    pkg = ctx.attr.top_level
+    ctx.actions.run(
+        executable = py_runtime.interpreter,
+        arguments = [
+            "-c",
+            "import pathlib, sys; p = pathlib.Path(sys.argv[1]); p.mkdir(parents=True, exist_ok=True); (p / (sys.argv[2] + '.py')).write_text('')",
+            "{}/{}".format(install_tree.path, rel_site),
+            pkg,
+        ],
+        inputs = depset(transitive = [py_runtime.files]),
+        outputs = [install_tree],
+        toolchain = PY_TOOLCHAIN,
+    )
+    site_packages = "/".join([
+        segment
+        for segment in (ctx.workspace_name, ctx.label.package, install_tree.basename)
+        if segment
+    ] + [rel_site])
+    wheel = make_wheel_record(
+        top_levels = (pkg + ".py",),
+        site_packages_rfpath = site_packages,
+        install_tree = install_tree,
+    )
+    return [
+        DefaultInfo(
+            files = depset([install_tree]),
+            runfiles = ctx.runfiles(files = [install_tree]),
+        ),
+        PyInfo(
+            imports = depset([site_packages]),
+            transitive_pyi_files = depset(),
+            transitive_sources = depset([install_tree]),
+            virtual_dependencies = depset(),
+            virtual_resolutions = depset(),
+        ),
+        ImportDirsInfo(
+            import_dirs = depset(own_import_dirs([site_packages], [install_tree], ctx.workspace_name)),
+            pyi_import_dirs = depset(),
+        ),
+        PyWheelsInfo(wheels = depset([wheel])),
+    ]
+
+colliding_wheel = rule(
+    implementation = _colliding_wheel_impl,
+    attrs = {"top_level": attr.string(mandatory = True)},
+    toolchains = [PY_TOOLCHAIN],
+)
 
 def _has(values, fragment):
     return any([fragment in value for value in values])
@@ -76,5 +134,26 @@ pex_closure_test = analysistest.make(
     attrs = {
         "expected": attr.string_list(),
         "forbidden": attr.string_list(),
+    },
+)
+
+def _select_resolutions_probe_impl(ctx):
+    resolutions = [
+        struct(virtual = k, target = v)
+        for k, v in ctx.attr.resolutions.items()
+    ]
+    py_library_utils.select_virtual_resolutions(
+        ctx.attr.virtual_deps,
+        resolutions,
+        max_steps = ctx.attr.max_steps,
+    )
+    return [DefaultInfo()]
+
+select_resolutions_probe = rule(
+    implementation = _select_resolutions_probe_impl,
+    attrs = {
+        "max_steps": attr.int(mandatory = True),
+        "resolutions": attr.string_keyed_label_dict(providers = [PyInfo]),
+        "virtual_deps": attr.string_list(mandatory = True),
     },
 )
