@@ -1,5 +1,23 @@
 load("@bazel_lib//:bzl_library.bzl", "bzl_library")
 
+# Carried by gazelle_python_manifest's per-venv platforms. On one, a package
+# with no wheel for the platform resolves to one of its other wheels (see
+# whl_install's `whl_default`), since only the wheel's module names are read.
+#
+# A constraint rather than a flag: exec edges keep Starlark flags, so a flag
+# would also redirect the build dependencies of a package that is built from
+# source while indexing.
+constraint_setting(
+    name = "indexing",
+    visibility = ["//visibility:private"],
+)
+
+constraint_value(
+    name = "is_indexing",
+    constraint_setting = ":indexing",
+    visibility = ["//visibility:public"],
+)
+
 bzl_library(
     name = "defs",
     srcs = ["defs.bzl"],

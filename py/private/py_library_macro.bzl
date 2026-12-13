@@ -1,0 +1,90 @@
+"""The public py_library, which adds the lazy-import graph to the rule.
+
+A legacy macro on purpose: a symbolic macro receives an inherited configurable
+attribute such as `deps` as a `select()` even when it was given a list, so it
+could never derive the `.lazy` node's deps.
+"""
+
+load(":lazy_graph.bzl", "HAS_DORMANT_DEPS", "LAZY_DEPS_ENABLED", "declare_lazy_node", "dep_labels", "is_select")
+load(":py_library.bzl", _py_library_rule = "py_library")
+
+def py_library(name, lazy_deps = [], **kwargs):
+    """A Python library: sources, their deps, and the imports they leave out of the build graph.
+
+    `deps` are imports run when a module loads; they must be acyclic.
+    `lazy_deps` name imports Python resolves later, inside function bodies,
+    which may form cycles.
+
+    With `--experimental_dormant_deps` and `--@rules_py//py:enable_lazy_deps`,
+    they become dormant dependencies of a sibling `<name>.lazy` node (tagged
+    `manual`), which records them without an edge and summarizes those
+    reachable through `deps`. Without both flags, `lazy_deps` join `deps`, so a
+    build behaves as if they had been listed there: an acyclic one works, a
+    cyclic one fails as it always has.
+
+    A `py_binary`, `py_test` or `py_venv` that depends on the library
+    materializes the `lazy_deps` its `deps` reach: they join its runfiles,
+    `sys.path` and venv like any other dependency, so a deferred import
+    resolves hermetically. Since materialization follows one lazy edge, an
+    executable fails analysis when a library its lazy graph reaches lists a
+    lazy dependency that nothing else in its closure brings, and names what to
+    add. The graph reaches the deps of the executable's repository that are
+    not behind a `select()`; the `lazy_deps` of any other library are not
+    materialized, and its deferred imports fail at run time.
+
+    The node of a library points at `<dep>.lazy` for each dep of the same
+    repository. Deps of other repositories (wheels, `rules_python` targets,
+    libraries of other modules) and a `select()` in `deps` are left out. A dep
+    of the same repository that is not a `py_library`, such as an alias or a
+    `rules_python` or proto target, needs a `<dep>.lazy` beside it: an alias to
+    the node of the library it stands for, or to `@rules_py//py:no_lazy_graph`.
+
+    Args:
+        name: Name of the library.
+        lazy_deps: Libraries imported inside function bodies, which may form
+            cycles with this one. Until materialization can follow one lazy edge
+            to the next, list the transitive closure: if `:b` lazily imports
+            `:c`, a library that lazily imports `:b` lists both.
+        **kwargs: Attributes of the `py_library` rule: `srcs`, `deps`,
+            `pyi_deps`, `pyi_srcs`, `data`, `imports`, `resolutions`,
+            `type_check`, `virtual_deps` and the common attributes.
+    """
+    if not HAS_DORMANT_DEPS:
+        kwargs["deps"] = _plus(kwargs.get("deps"), lazy_deps)
+        _py_library_rule(name = name, **kwargs)
+        return
+
+    lazy_deps = lazy_deps or []
+    eager_deps = kwargs.pop("deps", None)
+    deps = eager_deps
+    if lazy_deps:
+        deps = _plus(deps, select({
+            LAZY_DEPS_ENABLED: [],
+            "//conditions:default": lazy_deps,
+        }))
+
+        # A library's dormant lazy_deps are not in its dependency graph until an
+        # executable materializes them, so its imports of them can't be checked here.
+        kwargs.setdefault("type_check", False)
+    _py_library_rule(
+        name = name,
+        deps = deps,
+        lazy_dep_labels = [str(native.package_relative_label(dep)) for dep in lazy_deps],
+        lazy_untraced = is_select(eager_deps),
+        dep_labels = dep_labels(eager_deps),
+        **kwargs
+    )
+    declare_lazy_node(
+        name,
+        eager_deps,
+        lazy_deps = lazy_deps,
+        visibility = kwargs.get("visibility"),
+        testonly = kwargs.get("testonly"),
+    )
+
+def _plus(base, extra):
+    if not extra:
+        return base
+    if base == None:
+        return extra
+    return base + extra

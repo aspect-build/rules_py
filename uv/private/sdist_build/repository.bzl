@@ -55,7 +55,9 @@ def _run_configure_tool(repository_ctx, archive_path, available_deps):
             cmd.append(arg)
     cmd.extend([str(archive_path), str(context_path)])
 
+    repository_ctx.watch(archive_path)
     result = repository_ctx.execute(cmd, timeout = 30)
+    repository_ctx.delete(context_path)
     if result.return_code != 0:
         if repository_ctx.getenv("RULES_PY_UV_VERBOSE", ""):
             # buildifier: disable=print
@@ -159,6 +161,21 @@ def _config_settings_attr(config_settings):
     lines = ["        {}: {},".format(repr(key), repr(config_settings[key])) for key in sorted(config_settings)]
     return "\n    config_settings = {{\n{}\n    }},".format("\n".join(lines))
 
+def _is_reproducible(configure_command, inspection):
+    """Whether this sdist_build repo is safe for Bazel's repo contents cache.
+
+    Without a configure tool the generated BUILD depends only on declared
+    inputs. With a tool, reproducibility is opt-in via `"reproducible": true`
+    in its JSON output; any tool failure, omission, or non-true value stays
+    non-reproducible.
+    """
+    if not configure_command:
+        return True
+    if inspection == None:
+        return False
+    value = inspection.get("reproducible")
+    return type(value) == "bool" and value
+
 def _sdist_build_impl(repository_ctx):
     """Prepares a repository for building a wheel from a source distribution (sdist).
 
@@ -234,6 +251,7 @@ def _sdist_build_impl(repository_ctx):
                 "resource_set",
             ],
             toolchains = repository_ctx.attr.extra_toolchains,
+            cc_deps = repository_ctx.attr.extra_cc_deps,
         )
 
     # Resolve additional deps discovered by the configure tool
@@ -272,7 +290,7 @@ def _sdist_build_impl(repository_ctx):
     monitor_memory_attr = ""
     if repository_ctx.attr.monitor_memory:
         all_deps = [
-            "@aspect_rules_py//uv/private/pep517_whl/tools:tools",
+            "@rules_py//uv/private/pep517_whl/tools:tools",
         ] + all_deps
         monitor_memory_attr = "\n    monitor_memory = True,"
 
@@ -290,9 +308,11 @@ def _sdist_build_impl(repository_ctx):
     # AR, LD, and STRIP make variables can be synthetic. Only forward explicit
     # toolchains/env for JDK, Rust, and other package-specific overrides.
     toolchain_attrs = ""
+    cc_deps_attr = ""
     if is_native:
         toolchains = repository_ctx.attr.extra_toolchains
         extra_env = repository_ctx.attr.extra_env
+        cc_deps = repository_ctx.attr.extra_cc_deps
         if toolchains:
             toolchain_attrs = """
     toolchains = [
@@ -301,6 +321,13 @@ def _sdist_build_impl(repository_ctx):
                 toolchains = "\n".join(["        {},".format(repr(t)) for t in toolchains]),
             )
         toolchain_attrs += _env_attr(extra_env)
+        if cc_deps:
+            cc_deps_attr = """
+    cc_deps = [
+{cc_deps}
+    ],""".format(
+                cc_deps = "\n".join(["        {},".format(repr(d)) for d in cc_deps]),
+            )
 
     resource_set_attr = ""
     if repository_ctx.attr.resource_set != "default":
@@ -324,7 +351,7 @@ def _sdist_build_impl(repository_ctx):
     frontend_target = ""
     tool = ":build_tool"
     if is_native:
-        frontend_load = "\nload(\"@aspect_rules_py//uv/private/pep517_whl:frontend.bzl\", \"pep517_frontend\")"
+        frontend_load = "\nload(\"@rules_py//uv/private/pep517_whl:frontend.bzl\", \"pep517_frontend\")"
         frontend_target = """
 pep517_frontend(
     name = "frontend",
@@ -334,13 +361,13 @@ pep517_frontend(
         tool = ":frontend"
 
     repository_ctx.file("BUILD.bazel", content = """
-load("@aspect_rules_py//uv/private/pep517_whl:{rule}.bzl", "{rule}"){frontend_load}
-load("@aspect_rules_py//py:defs.bzl", "py_binary")
+load("@rules_py//uv/private/pep517_whl:{rule}.bzl", "{rule}"){frontend_load}
+load("@rules_py//py:defs.bzl", "py_binary")
 
 py_binary(
     name = "build_tool",
-    main = "@aspect_rules_py//uv/private/pep517_whl/tools:build_helper.py",
-    srcs = ["@aspect_rules_py//uv/private/pep517_whl/tools:build_helper.py"],
+    main = "@rules_py//uv/private/pep517_whl/tools:build_helper.py",
+    srcs = ["@rules_py//uv/private/pep517_whl/tools:build_helper.py"],
     deps = {deps},
     include_console_scripts = True,
 )
@@ -349,7 +376,7 @@ py_binary(
     name = "whl",
     src = "{src}",
     tool = "{tool}",
-    version = "{version}",{console_scripts_attr}{config_settings_attr}{monitor_memory_attr}{resource_set_attr}{patch_attrs}{toolchain_attrs}
+    version = "{version}",{console_scripts_attr}{config_settings_attr}{monitor_memory_attr}{resource_set_attr}{patch_attrs}{toolchain_attrs}{cc_deps_attr}
     visibility = ["//visibility:public"],
 )
 
@@ -371,7 +398,14 @@ exports_files(
         resource_set_attr = resource_set_attr,
         patch_attrs = patch_attrs,
         toolchain_attrs = toolchain_attrs,
+        cc_deps_attr = cc_deps_attr,
     ))
+
+    # Reproducible only when no configure tool ran or the tool explicitly
+    # declared `"reproducible": true` in its JSON output.
+    return repository_ctx.repo_metadata(
+        reproducible = _is_reproducible(repository_ctx.attr.configure_command, inspection),
+    )
 
 sdist_build = repository_rule(
     implementation = _sdist_build_impl,
@@ -419,6 +453,10 @@ sdist_build = repository_rule(
             default = {},
             doc = "Environment variables forwarded to the generated pep517_native_whl(...) `env` dict. Values may reference $(VAR) make-variables from extra toolchains. Prefix an execroot-relative path with `$(EXECROOT)/` so it remains valid after the backend changes into the unpacked source tree. Set via `uv.override_package(env = {...})`.",
         ),
+        "extra_cc_deps": attr.string_list(
+            default = [],
+            doc = "CcInfo target labels forwarded to the generated pep517_native_whl(...) `cc_deps` list, wiring their transitive headers and static archives into the native sdist build. Set via `uv.override_package(cc_deps = [...])`.",
+        ),
         "config_settings": attr.string_list_dict(
             default = {},
             doc = "PEP 517 config settings forwarded to the generated pep517_*whl(...) `config_settings` attribute. Set via `uv.override_package(config_settings = {...})`.",
@@ -429,4 +467,6 @@ sdist_build = repository_rule(
 sdist_build_test_util = struct(
     config_settings_attr = _config_settings_attr,
     env_attr = _env_attr,
+    is_reproducible = _is_reproducible,
+    sdist_build_impl = _sdist_build_impl,
 )

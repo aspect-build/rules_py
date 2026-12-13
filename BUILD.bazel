@@ -10,12 +10,6 @@
 # in for diff_test regression coverage; they aren't real Starlark sources.
 # gazelle:exclude uv/private/uv_hub/snapshots
 
-# uv/extensions.bzl transitively loads @bazel_tools http.bzl whose own
-# transitive cache.bzl/utils.bzl loads have no bzl_library targets to declare,
-# which breaks starlark_doc_extract validation. Skip it until @bazel_tools
-# exposes those. See https://github.com/bazelbuild/bazel/issues/12444.
-# gazelle:exclude uv/extensions.bzl
-
 # Use aspect_bazel_lib's bzl_library, which auto-generates the
 # starlark_doc_extract targets queried at release time.
 # gazelle:map_kind bzl_library bzl_library @bazel_lib//:bzl_library.bzl
@@ -28,4 +22,9 @@ alias(
 alias(
     name = "buildifier",
     actual = "@buildifier_prebuilt//buildifier",
+)
+
+exports_files(
+    ["MODULE.bazel"],
+    visibility = ["//py/tests:__subpackages__"],
 )

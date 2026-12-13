@@ -1,0 +1,9 @@
+load("//py:defs.bzl", "py_library")
+
+exports_files(["checked.py"])
+
+py_library(
+    name = "checked",
+    srcs = ["checked.py"],
+    visibility = ["//py/tests/pyc:__pkg__"],
+)

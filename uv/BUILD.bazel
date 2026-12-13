@@ -1,4 +1,5 @@
 load("@bazel_lib//:bzl_library.bzl", "bzl_library")
+load("@bazel_skylib//rules:build_test.bzl", "build_test")
 
 # Consumed by //docs:uv_api (stardoc). exports_files gives the implicit .bzl file
 # target cross-package visibility; scoped to the docs package only.
@@ -15,4 +16,19 @@ bzl_library(
         "//uv/private/gazelle_manifest:defs",
         "//uv/private/py_entrypoint_binary:defs",
     ],
+)
+
+bzl_library(
+    name = "extensions",
+    srcs = ["extensions.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//uv/private/extension:defs",
+        "//uv/private/extension:uv_bin",
+    ],
+)
+
+build_test(
+    name = "extensions_doc_extract_test",
+    targets = [":extensions.doc_extract"],
 )

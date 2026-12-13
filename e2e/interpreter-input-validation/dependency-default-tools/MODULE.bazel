@@ -1,0 +1,20 @@
+module(name = "dependency_default_tools")
+
+# A dependency that registers the default rules_py_tools, as rules_py itself does. This root registers none,
+# so two non-root modules register the same name. The dependency comes before rules_py, so it is the first
+# registration in module order, and it asks for a ty_version that does not exist: only the root may choose
+# the ty_version, so its request is ignored instead of failing.
+bazel_dep(name = "default_tools_dependency")
+local_path_override(
+    module_name = "default_tools_dependency",
+    path = "dep",
+)
+
+bazel_dep(name = "rules_py")
+local_path_override(
+    module_name = "rules_py",
+    path = "../../..",
+)
+
+tools = use_extension("@rules_py//py:extensions.bzl", "py_tools")
+use_repo(tools, "rules_py_tools")

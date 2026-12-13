@@ -5,7 +5,7 @@ load("//uv/private/pprint:defs.bzl", "indent", "pprint")
 # Selected by aliases when no marker matches. Visibility must be
 # //:__subpackages__ because those aliases live in //:.
 EMPTY_LIBRARY = """\
-load("@aspect_rules_py//py:defs.bzl", "py_library")
+load("@rules_py//py:defs.bzl", "py_library")
 
 py_library(
     name = "empty",
@@ -33,7 +33,7 @@ def marker_interner(marker_table):
 def write_markers(repository_ctx, marker_table):
     """Lay down the decide_marker() targets for an interned marker table."""
     content = ["""
-load("@aspect_rules_py//uv/private/markers:defs.bzl", "decide_marker")
+load("@rules_py//uv/private/markers:defs.bzl", "decide_marker")
 
 """]
     for marker_expr, marker_id in marker_table.items():
@@ -110,7 +110,7 @@ def build_package_select_arms(scc_cfgs, scc_graph, package, marker_fn):
             if whl_for_pkg:
                 whl_cfg_arms["//conditions:default"] = whl_for_pkg
         else:
-            for marker in markers.keys():
+            for marker in markers:
                 ml = marker_fn(marker)
                 if ml in cfg_arms:
                     fail("Configuration conflict: package '{}' has two SCCs for marker '{}'".format(package, marker))

@@ -1,0 +1,28 @@
+load("@bazel_lib//lib:transitions.bzl", "platform_transition_test")
+load("@rules_py//py:defs.bzl", "py_test")
+
+py_test(
+    name = "test",
+    srcs = ["test.py"],
+    main = "test.py",
+)
+
+platform(
+    name = "pycache",
+    flags = ["--@rules_py//py:precompile=pycache"],
+    parents = ["@platforms//host"],
+)
+
+py_test(
+    name = "pycache_test_bin",
+    srcs = ["test.py"],
+    env = {"PRECOMPILE": "pycache"},
+    main = "test.py",
+    tags = ["manual"],
+)
+
+platform_transition_test(
+    name = "pycache_test",
+    binary = ":pycache_test_bin",
+    target_platform = ":pycache",
+)

@@ -8,7 +8,7 @@ import tempfile
 import zipfile
 from collections.abc import Mapping
 
-from uv.private.sdist_configure.detect_native import detect
+from uv.private.sdist_configure.detect_native import ConfigureContext, detect
 
 
 def _make_tar_gz(members: Mapping[str, str | None]) -> str:
@@ -224,7 +224,7 @@ build-backend = "setuptools.build_meta"
         "pkg-1.0/pyproject.toml": pyproject,
         "pkg-1.0/pkg/__init__.py": "",
     })
-    context = {
+    context: ConfigureContext = {
         "deps": [],
         "available_deps": {
             "setuptools": "@pypi//setuptools:install",
@@ -248,7 +248,7 @@ build-backend = "setuptools.build_meta"
         "pkg-1.0/pyproject.toml": pyproject,
         "pkg-1.0/pkg/__init__.py": "",
     })
-    context = {
+    context: ConfigureContext = {
         "deps": ["@pypi//setuptools:install"],
         "available_deps": {
             "setuptools": "@pypi//setuptools:install",
@@ -273,7 +273,7 @@ build-backend = "setuptools.build_meta"
         "pkg-1.0/pyproject.toml": pyproject,
         "pkg-1.0/pkg/__init__.py": "",
     })
-    context = {
+    context: ConfigureContext = {
         "deps": [],
         "available_deps": {
             "setuptools": "@pypi//setuptools:install",
@@ -294,7 +294,7 @@ def test_inferred_deps_in_extra_deps() -> None:
         "pkg-1.0/pkg/fast.pyx": "# cython",
         "pkg-1.0/pkg/__init__.py": "",
     })
-    context = {
+    context: ConfigureContext = {
         "deps": [],
         "available_deps": {
             "cython": "@pypi//cython:install",
@@ -650,7 +650,7 @@ def test_setup_py_setup_requires_in_extra_deps() -> None:
         ),
         "pkg-1.0/pkg/__init__.py": "",
     })
-    context = {
+    context: ConfigureContext = {
         "deps": [],
         "available_deps": {
             "cython": "@pypi//cython:install",
@@ -873,6 +873,82 @@ def test_setup_cfg_and_setup_py_merged() -> None:
     # Both sources should contribute to build_requires
     assert "numpy" in result["build_requires"]
     assert "cython" in result["build_requires"]
+
+
+# --- reproducibility declaration ---
+
+
+def test_reproducible_static_pyproject() -> None:
+    """Static pyproject.toml with no setup.py is reproducible."""
+    archive = _make_tar_gz({
+        "pkg-1.0/": None,
+        "pkg-1.0/pyproject.toml": (
+            '[build-system]\nrequires = ["flit_core"]\n'
+            'build-backend = "flit_core.buildapi"\n'
+        ),
+        "pkg-1.0/pkg/__init__.py": "",
+    })
+    result = detect(archive, {})
+    assert result["reproducible"] is True
+
+
+def test_reproducible_static_setup_cfg() -> None:
+    """Static setup.cfg with no setup.py is reproducible."""
+    archive = _make_tar_gz({
+        "pkg-1.0/": None,
+        "pkg-1.0/setup.cfg": "[options]\nsetup_requires =\n    setuptools\n",
+        "pkg-1.0/pkg/__init__.py": "",
+    })
+    result = detect(archive, {})
+    assert result["reproducible"] is True
+
+
+def test_reproducible_false_when_setup_py_executes() -> None:
+    """Any archive whose setup.py is exec()'d must not be marked reproducible."""
+    archive = _make_tar_gz({
+        "pkg-1.0/": None,
+        "pkg-1.0/pyproject.toml": (
+            '[build-system]\nrequires = ["setuptools"]\n'
+            'build-backend = "setuptools.build_meta"\n'
+        ),
+        "pkg-1.0/setup.py": "from setuptools import setup; setup(name='pkg')",
+        "pkg-1.0/pkg/__init__.py": "",
+    })
+    result = detect(archive, {})
+    assert result["reproducible"] is False
+
+
+def test_reproducible_false_when_setup_py_exec_fails() -> None:
+    """A setup.py that raises or fails to parse must not be marked reproducible."""
+    for content in (
+        'raise RuntimeError("boom")\n',
+        "this is not valid python }{][",
+    ):
+        archive = _make_tar_gz({
+            "pkg-1.0/": None,
+            "pkg-1.0/setup.py": content,
+            "pkg-1.0/pkg/__init__.py": "",
+        })
+        result = detect(archive, {})
+        assert result["reproducible"] is False
+
+
+def test_reproducible_false_without_tomllib_for_pyproject() -> None:
+    """Skipping pyproject.toml on Python < 3.11 is host-dependent."""
+    from uv.private.sdist_configure import detect_native
+
+    archive = _make_tar_gz({
+        "pkg-1.0/": None,
+        "pkg-1.0/pyproject.toml": '[build-system]\nrequires = ["flit_core"]\n',
+        "pkg-1.0/pkg/__init__.py": "",
+    })
+    saved = detect_native.tomllib
+    detect_native.tomllib = None
+    try:
+        result = detect(archive, {})
+    finally:
+        detect_native.tomllib = saved
+    assert result["reproducible"] is False
 
 
 if __name__ == "__main__":

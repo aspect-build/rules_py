@@ -2,14 +2,14 @@
 
 Stable public API for uv rules.
 
-Graduated from `@aspect_rules_py//uv/unstable:defs.bzl` in rules_py v2.0.0.
+Graduated from `@rules_py//uv/unstable:defs.bzl` in rules_py v2.0.0.
 
 <a id="gazelle_python_manifest"></a>
 
 ## gazelle_python_manifest
 
 <pre>
-load("@aspect_rules_py//uv:defs.bzl", "gazelle_python_manifest")
+load("@rules_py//uv:defs.bzl", "gazelle_python_manifest")
 
 gazelle_python_manifest(<a href="#gazelle_python_manifest-name">name</a>, <a href="#gazelle_python_manifest-hub">hub</a>, <a href="#gazelle_python_manifest-venvs">venvs</a>, <a href="#gazelle_python_manifest-include_stub_packages">include_stub_packages</a>, <a href="#gazelle_python_manifest-platform_parent">platform_parent</a>)
 </pre>
@@ -25,7 +25,7 @@ Generates a Gazelle Python manifest from uv-managed wheels.
 | <a id="gazelle_python_manifest-hub"></a>hub |  Name of the uv hub containing the wheels.   |  none |
 | <a id="gazelle_python_manifest-venvs"></a>venvs |  Dependency groups whose wheels should be indexed.   |  `[]` |
 | <a id="gazelle_python_manifest-include_stub_packages"></a>include_stub_packages |  Whether conventional stub distributions should be indexed for Gazelle's automatic stub dependency resolution.   |  `False` |
-| <a id="gazelle_python_manifest-platform_parent"></a>platform_parent |  Parent platform for the synthetic platforms this macro uses to select each venv's wheels. Defaults to `Label("@platforms//host")`, resolved in rules_py's own repository — you do not need a `bazel_dep` on `platforms` to use the default. The host platform carries only OS and CPU constraints; point this at the platform the wheels should be resolved for when that is not enough:<br><br>- If the build sets a custom `--host_platform` (for example to carry   the constraints hermetic C++ toolchains require), pass that   platform here so sdist builds inside the hub can still resolve a   cc toolchain. - When cross-compiling, pass the target platform so wheel selection   follows it instead of snapping back to the host. Note this makes   `bazel run <name>.update` build any sdist fallbacks *for that   platform*, which requires an execution platform able to run the   build (e.g. remote execution) unless every indexed package   resolves to a wheel.   |  `None` |
+| <a id="gazelle_python_manifest-platform_parent"></a>platform_parent |  Parent platform for the synthetic platforms this macro uses to select each venv's wheels. Defaults to `Label("@platforms//host")`, resolved in rules_py's own repository — you do not need a `bazel_dep` on `platforms` to use the default. The host platform carries only OS and CPU constraints; point this at the platform the wheels should be resolved for when that is not enough:<br><br>- If the build sets a custom `--host_platform` (for example to carry   the constraints hermetic C++ toolchains require), pass that   platform here so sdist builds inside the hub can still resolve a   cc toolchain. - When cross-compiling, pass the target platform so wheel selection   follows it instead of snapping back to the host. Note this makes   `bazel run <name>.update` build any package that has no wheel   at all *for that platform*, which requires an execution platform   able to run the build (e.g. remote execution). A package with   wheels, but none for that platform, is indexed from one of its   other wheels instead.   |  `None` |
 
 
 <a id="py_console_script_binary"></a>
@@ -33,7 +33,7 @@ Generates a Gazelle Python manifest from uv-managed wheels.
 ## py_console_script_binary
 
 <pre>
-load("@aspect_rules_py//uv:defs.bzl", "py_console_script_binary")
+load("@rules_py//uv:defs.bzl", "py_console_script_binary")
 
 py_console_script_binary(<a href="#py_console_script_binary-name">name</a>, <a href="#py_console_script_binary-pkg">pkg</a>, <a href="#py_console_script_binary-script">script</a>, <a href="#py_console_script_binary-deps">deps</a>, <a href="#py_console_script_binary-dep_group">dep_group</a>, <a href="#py_console_script_binary-kwargs">**kwargs</a>)
 </pre>
@@ -58,7 +58,7 @@ Build a binary for a console_script entrypoint of a package.
 ## py_entrypoint_binary
 
 <pre>
-load("@aspect_rules_py//uv:defs.bzl", "py_entrypoint_binary")
+load("@rules_py//uv:defs.bzl", "py_entrypoint_binary")
 
 py_entrypoint_binary(<a href="#py_entrypoint_binary-name">name</a>, <a href="#py_entrypoint_binary-entrypoint">entrypoint</a>, <a href="#py_entrypoint_binary-pkg">pkg</a>, <a href="#py_entrypoint_binary-visibility">visibility</a>)
 </pre>

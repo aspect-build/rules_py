@@ -9,7 +9,12 @@ Mostly exists to allow debugging.
 from __future__ import annotations
 
 from argparse import ArgumentParser
+from collections.abc import Mapping
+import base64
+import csv
+import hashlib
 import importlib
+import io
 import os
 import platform as _platform
 import re
@@ -17,9 +22,11 @@ import shlex
 import shutil
 import sys
 import textwrap
+import zipfile
 from os import chmod, defpath, listdir, makedirs, path, pathsep
-from subprocess import CalledProcessError, check_call, check_output, STDOUT, run
+from subprocess import CalledProcessError, check_call, check_output, list2cmdline, STDOUT, run
 from tempfile import TemporaryFile
+from urllib.parse import quote
 
 try:
     tomllib = importlib.import_module("tomllib")
@@ -67,7 +74,12 @@ def _absolutize_path(value: str) -> str:
     Toolchain execroot-relative paths break once the PEP 517 backend chdirs into the
     unpacked sdist. Centralizing the policy keeps the two paths in lockstep
     and gives future toolchains (FC, RUSTC, ...) a single primitive to call.
+
+    `__BAZEL_*__` placeholders such as `__BAZEL_XCODE_SDKROOT__` are not paths:
+    Xcode's wrapped_clang substitutes them itself, so they are left alone.
     """
+    if value.startswith("__BAZEL_"):
+        return value
     return path.abspath(value) if value and not path.isabs(value) else value
 
 
@@ -116,7 +128,7 @@ def _make_compiler_wrapper(
     compiler_path: str,
     sysroot: str | None = None,
 ) -> str:
-    wrapper = path.join(tmpdir, ".aspect_rules_py_compilers", name)
+    wrapper = path.join(tmpdir, ".rules_py_compilers", name)
     makedirs(path.dirname(wrapper), exist_ok=True)
     with open(wrapper, "w") as f:
         f.write(_COMPILER_WRAPPER.format(
@@ -169,7 +181,7 @@ os.execv(libtool, [libtool, "-static", "-o", archive] + members)
 
 
 def _make_ar_libtool_wrapper(tmpdir: str, libtool_path: str) -> str:
-    wrapper = path.join(tmpdir, ".aspect_rules_py_compilers", "ar")
+    wrapper = path.join(tmpdir, ".rules_py_compilers", "ar")
     return _write_generated_file(
         wrapper,
         _AR_LIBTOOL_WRAPPER.format(libtool=libtool_path),
@@ -371,10 +383,11 @@ elif is_link and exe_link_flags:
     # rustc hardcodes "-lgcc_s" on *-linux-gnu but this toolchain ships no
     # libgcc: the unwinder comes from the static runtime archives (or,
     # without them, from folding in "-lunwind" — cargo-zigbuild's trick,
-    # same ABI surface).
+    # same ABI surface). A toolchain whose own link flags name "-lgcc_s"
+    # (GNU libstdc++) does ship it.
     if static_runtime_archives:
         filtered = [a for a in filtered if a != "-lgcc_s"]
-    else:
+    elif "-lgcc_s" not in exe_link_flags:
         filtered = ["-lunwind" if a == "-lgcc_s" else a for a in filtered]
     filtered.extend(exe_link_flags)
     if not is_shared:
@@ -397,7 +410,7 @@ def _make_cross_compiler_wrapper(
     static_runtime_archives: list[str] | None = None,
     exe_link_flags: list[str] | None = None,
 ) -> str:
-    wrapper = path.join(tmpdir, ".aspect_rules_py_compilers", name)
+    wrapper = path.join(tmpdir, ".rules_py_compilers", name)
 
     # "-bundle" and "-undefined dynamic_lookup" leak from a macOS *host*
     # sysconfig and break ELF linkers, but when the *target* is darwin they
@@ -450,15 +463,22 @@ def _macosx_deployment_target(sysconfigdata_path: str) -> str | None:
 def _darwin_kernel_release(macos_deployment_target: str | None) -> str:
     """Fake os.uname() release consistent with the macOS deployment target.
 
-    Darwin kernel majors track macOS marketing versions as 11→20 … 15→24;
-    from the year-based scheme (26 = Darwin 25) it's major−1. Only consumers
-    parsing a plausible kernel version matter here (ctypes' import does),
-    so unknown/missing values fall back to the macOS 11 baseline.
+    Darwin kernel majors track macOS marketing versions as 10.2→6 …
+    10.16→20 (minor+4; 10.16 is Big Sur's compatibility alias), then
+    11→20 … 15→24; from the year-based scheme (26 = Darwin 25) it's major−1
+    (https://en.wikipedia.org/wiki/Darwin_(operating_system)#Release_history;
+    for 10.16, https://en.wikipedia.org/wiki/MacOS_Big_Sur).
+    Only consumers parsing a plausible kernel version matter here (ctypes'
+    import does), so unknown/missing values fall back to the macOS 11
+    baseline.
     """
+    parts = (macos_deployment_target or "").split(".")
     try:
-        major = int((macos_deployment_target or "").split(".")[0])
+        major = int(parts[0])
     except ValueError:
         major = 0
+    if major == 10 and len(parts) > 1 and parts[1].isdigit() and 2 <= int(parts[1]) <= 16:
+        return "{}.0.0".format(int(parts[1]) + 4)
     if 11 <= major <= 15:
         return "{}.0.0".format(major + 9)
     if major >= 26:
@@ -520,6 +540,18 @@ platform.libc_ver = lambda *a, **k: ("", "")
 # packaging.tags derives its arch from sysconfig.get_platform() (already
 # faked via $_PYTHON_HOST_PLATFORM); only the manylinux gate needs the
 # top-level _manylinux hook packaging itself looks for.
+
+# For macOS, packaging.tags takes both the version and the arch from
+# platform.mac_ver(), which off macOS is ("", ("", "", ""), "") and crashes
+# int(""):
+# https://github.com/pypa/packaging/blob/25.0/src/packaging/tags.py#L408-L430
+# Empty means "not darwin".
+_macos_version = {macos_version!r}
+if _macos_version:
+    def _mac_ver(release="", versioninfo=("", "", ""), machine=""):
+        return (_macos_version, ("", "", ""), _machine)
+
+    platform.mac_ver = _mac_ver
 """
 
 _MANYLINUX_HOOK = """\
@@ -535,6 +567,21 @@ manylinux2010_compatible = False
 manylinux2014_compatible = False
 """
 
+# urllib.request imports _scproxy at module scope when sys.platform is darwin
+# (https://github.com/python/cpython/blob/v3.13.15/Lib/urllib/request.py#L2667-L2668).
+# The build runs on the host interpreter, which off macOS has no such
+# extension, so importing urllib.request fails. A non-macOS host has no
+# System Configuration proxy settings to report. urllib reads
+# exclude_simple and exceptions from the settings.
+_SCPROXY_STUB = """\
+def _get_proxy_settings():
+    return {"exclude_simple": False, "exceptions": ()}
+
+
+def _get_proxies():
+    return {}
+"""
+
 
 def _generate_cross_site(
     tmpdir: str,
@@ -542,7 +589,8 @@ def _generate_cross_site(
     target_cpu: str,
     macos_deployment_target: str | None = None,
 ) -> str:
-    """sitecustomize + _manylinux hook faking the target's runtime identity.
+    """sitecustomize, a _manylinux hook and, for a darwin target off macOS,
+    an _scproxy stub, faking the target's runtime identity.
 
     sysconfig is already faked via env vars CPython itself reads
     (_PYTHON_HOST_PLATFORM, _PYTHON_SYSCONFIGDATA_NAME), but setup.py
@@ -562,6 +610,14 @@ def _generate_cross_site(
     # setup.py scripts branch on platform.machine() == "arm64", and the
     # faked identity must agree with the wheel tag derived elsewhere.
     machine = "arm64" if target_os == "darwin" and target_cpu == "aarch64" else target_cpu
+    # packaging.tags wants a major.minor, and a deployment target may be a
+    # bare major. The kernel-release fallback is macOS 11, so the version
+    # string matches that baseline.
+    macos_version = ""
+    if target_os == "darwin":
+        macos_version = macos_deployment_target or "11.0"
+        if "." not in macos_version:
+            macos_version += ".0"
     _write_generated_file(
         path.join(site_dir, "sitecustomize.py"),
         _SITECUSTOMIZE_TEMPLATE.format(
@@ -569,10 +625,147 @@ def _generate_cross_site(
             sysname=_TITLECASE_OS.get(target_os, target_os),
             release=release,
             sys_platform=_SYS_PLATFORM.get(target_os, target_os),
+            macos_version=macos_version,
         ),
     )
+    # A macOS host has the real _scproxy; the stub would hide its proxies.
+    if target_os == "darwin" and sys.platform != "darwin":
+        _write_generated_file(path.join(site_dir, "_scproxy.py"), _SCPROXY_STUB)
     _write_generated_file(path.join(site_dir, "_manylinux.py"), _MANYLINUX_HOOK)
     return site_dir
+
+
+def _add_cargo_and_ant(env: dict[str, str], tmpdir: str) -> None:
+    # maturin locates cargo via shutil.which, not $CARGO — without it on
+    # PATH it auto-installs a Rust toolchain (puccinialin), which fails in
+    # the sandbox. This bites native builds too, so it is not cross-gated.
+    cargo_path = env.get("CARGO")
+    if cargo_path:
+        env["PATH"] = pathsep.join([path.dirname(cargo_path), env.get("PATH", defpath)])
+
+        # Cargo's default $CARGO_HOME (~/.cargo) is unwritable in the sandbox.
+        cargo_home = path.join(tmpdir, ".cargo_home")
+        makedirs(cargo_home, exist_ok=True)
+        env.setdefault("CARGO_HOME", cargo_home)
+
+    # CMake's find_program(ANT_EXECUTABLE) (jpype1 et al.) needs ant on PATH.
+    ant_bin_dir = env.pop("RULES_PY_ANT_BIN_DIR", None)
+    if ant_bin_dir:
+        env["PATH"] = pathsep.join([ant_bin_dir, env.get("PATH", defpath)])
+
+
+def _clang_cl_path_flag(flag: str) -> str:
+    """Absolutize an execroot-relative path flag: CL and _LINK_ are read after the backend chdirs."""
+    for prefix in ("/imsvc", "/clang:", "/LIBPATH:", "/I"):
+        value = flag[len(prefix):]
+        if flag.startswith(prefix) and value and not path.isabs(value) and path.exists(value):
+            return prefix + path.abspath(value)
+    return flag
+
+
+# setuptools' MSVC compiler only runs cl.exe, link.exe and lib.exe, looked up
+# through the module-level _find_exe; it ignores CC (pypa/setuptools#2065).
+# Patch that lookup in every module that defines it: setuptools >= 75 moved
+# it to compilers.C.msvc and left _msvccompiler as a re-exporting shim, and
+# `distutils.*` is the stdlib copy or setuptools' distutils hack.
+_CLANG_CL_SITECUSTOMIZE = """\
+import importlib.abc
+import importlib.machinery
+import sys
+
+_TOOLS = {tools!r}
+_MSVC_MODULES = (
+    "distutils._msvccompiler",
+    "distutils.compilers.C.msvc",
+    "setuptools._distutils._msvccompiler",
+    "setuptools._distutils.compilers.C.msvc",
+)
+
+
+class _ClangClFinder(importlib.abc.MetaPathFinder):
+    def find_spec(self, name, import_path, target=None):
+        if name not in _MSVC_MODULES:
+            return None
+        spec = importlib.machinery.PathFinder.find_spec(name, import_path)
+        if spec is None or spec.loader is None:
+            return spec
+        exec_module = spec.loader.exec_module
+
+        def patched(module):
+            exec_module(module)
+            find_exe = vars(module).get("_find_exe")
+            if find_exe is not None:
+                module._find_exe = lambda exe, paths=None: _TOOLS.get(exe.lower()) or find_exe(exe, paths)
+
+        spec.loader.exec_module = patched
+        return spec
+
+
+sys.meta_path.insert(0, _ClangClFinder())
+"""
+
+
+def _load_clang_cl_flags(flags_path: str, execroot_marker: str | None) -> dict[str, list[str]]:
+    """Load the rule's clang-cl flag lists, which keep each toolchain flag whole."""
+    import json
+
+    with open(flags_path, encoding="utf-8") as f:
+        raw = json.load(f)
+    execroot = os.getcwd()
+    return {
+        key: [flag.replace(execroot_marker, execroot) if execroot_marker else flag for flag in raw.get(key, [])]
+        for key in ("cflags", "cxxflags", "ldshared_flags")
+    }
+
+
+def _clang_cl_env(env: dict[str, str], tmpdir: str, flags: dict[str, list[str]]) -> None:
+    """Point setuptools' MSVC compiler at the clang-cl toolchain.
+
+    setuptools gets the toolchain's tools through a generated sitecustomize,
+    and its compile and link flags through CL and _LINK_, which clang-cl and
+    lld-link read with Windows command-line quoting.
+    """
+    if not env.get("CC"):
+        print(
+            "Error: --clang-cl-flags needs CC, the toolchain's clang-cl, but the C++ toolchain has no c_compile tool.",
+            file=sys.stderr,
+        )
+        exit(1)
+    cc = _absolutize_path(env["CC"])
+    llvm_bin = path.dirname(cc)
+    tools = {
+        "cl.exe": cc,
+        "link.exe": path.join(llvm_bin, "lld-link.exe"),
+        "lib.exe": path.join(llvm_bin, "llvm-lib.exe"),
+    }
+    site_dir = path.join(tmpdir, ".clang_cl_site")
+    _write_generated_file(path.join(site_dir, "sitecustomize.py"), _CLANG_CL_SITECUSTOMIZE.format(tools=tools))
+    env["PYTHONPATH"] = pathsep.join(entry for entry in (site_dir, env.get("PYTHONPATH")) if entry)
+
+    cxx_flags = flags["cxxflags"]
+    libcxx_includes = []
+    for i, flag in enumerate(cxx_flags[:-1]):
+        if flag == "/clang:-isystem":
+            libcxx_includes += [flag, cxx_flags[i + 1]]
+    compile_flags = [flag for flag in flags["cflags"] if flag != "-fPIC"] + libcxx_includes
+    env["CL"] = list2cmdline([_clang_cl_path_flag(flag) for flag in compile_flags])
+
+    link_flags = []
+    ldshared = flags["ldshared_flags"]
+    for i, flag in enumerate(ldshared):
+        # _LINK_ reaches executable links too; setuptools passes /DLL itself.
+        if flag == "/clang:-Xlinker" and i + 1 < len(ldshared) and ldshared[i + 1] != "/clang:/DLL":
+            link_flags.append(ldshared[i + 1].removeprefix("/clang:"))
+        elif flag.startswith("-resource-dir="):
+            resource_dir = flag.split("=", 1)[1]
+            for runtime_dir in ("lib/windows", "lib/x86_64-pc-windows-msvc"):
+                if path.isdir(path.join(resource_dir, runtime_dir)):
+                    link_flags.append("/LIBPATH:" + path.abspath(path.join(resource_dir, runtime_dir)))
+    env["_LINK_"] = list2cmdline([_clang_cl_path_flag(flag) for flag in link_flags])
+
+    # rustc otherwise links with an installed Visual Studio's link.exe, which reads _LINK_ too.
+    for arch in ("X86_64", "AARCH64"):
+        env["CARGO_TARGET_{}_PC_WINDOWS_MSVC_LINKER".format(arch)] = tools["link.exe"]
 
 
 def _compiler_env(
@@ -581,6 +774,9 @@ def _compiler_env(
     cross: bool = False,
     target_os: str = "",
     target_cpu: str = "",
+    msvc: bool = False,
+    toolchain_flags: bool = False,
+    clang_cl_flags: str | None = None,
 ) -> dict[str, str]:
     env = dict(os.environ)
     if execroot_marker:
@@ -627,14 +823,32 @@ def _compiler_env(
     # helper still runs there; bare tool names deliberately remain on PATH.
     _absolutize_tool_paths(env)
 
+    if clang_cl_flags:
+        _clang_cl_env(env, tmpdir, _load_clang_cl_flags(clang_cl_flags, execroot_marker))
+        msvc = True
+    if msvc:
+        # setuptools finds cl.exe through PATH, INCLUDE and LIB from the
+        # toolchain, and only when it is told no Visual Studio is needed.
+        for key in ("CC", "CXX", "CPP", "AR", "LDSHARED", "LDCXXSHARED"):
+            env.pop(key, None)
+        env["DISTUTILS_USE_SDK"] = "1"
+        env["MSSdk"] = "1"
+        # rustc otherwise links with an installed Visual Studio's link.exe, which
+        # a hermetic cl.exe build must not depend on. A package's own env wins.
+        for arch in ("X86_64", "AARCH64"):
+            env.setdefault("CARGO_TARGET_{}_PC_WINDOWS_MSVC_LINKER".format(arch), "rust-lld")
+        _add_cargo_and_ant(env, tmpdir)
+        return env
+
     cc_path = _resolve_compiler_path(env, "CC", "cc")
     cxx_path = _resolve_compiler_path(env, "CXX", "c++")
-    if env.pop("ASPECT_RULES_PY_INFER_CXX_COMPANION", None) == "1":
+    if env.pop("RULES_PY_INFER_CXX_COMPANION", None) == "1":
         cxx_path = _local_cxx_companion(env.get("CXX"), cxx_path)
 
     sysroot = _darwin_sysroot()
+    toolchain_flags = toolchain_flags or cross
 
-    if cross:
+    if toolchain_flags:
         # Toolchain flag strings (from cc_layer.bzl) contain execroot-relative
         # sysroots; absolutize while still in the execroot, before the backend
         # chdirs into the unpacked sdist.
@@ -649,14 +863,15 @@ def _compiler_env(
         # runtime's: distutils still injects the running interpreter's
         # include path, but CFLAGS-supplied -I directories are searched
         # first.
-        target_include = env.pop("RULES_PY_TARGET_INCLUDE", "")
+        target_include = env.pop("RULES_PY_TARGET_INCLUDE", "") if cross else ""
         if target_include:
             include_flag = "-I" + _absolutize_path(target_include)
             for key in ("CFLAGS", "CXXFLAGS"):
                 env[key] = (include_flag + " " + env.get(key, "")).strip()
 
         wrapper_flags = _get_wrapper_flags(env.get("CFLAGS", ""))
-        is_darwin_target = target_os == "darwin"
+        # A native build targets the exec host's own OS.
+        is_darwin_target = target_os == "darwin" if cross else _platform.system() == "Darwin"
 
         # An LLVM-style toolchain (BCR `llvm` module) reaches its crt objects
         # and runtime libraries only through the link action's flags; detect
@@ -690,11 +905,24 @@ def _compiler_env(
     env.setdefault("CC", cc)
     env.setdefault("CXX", cxx)
 
-    if cross:
+    if toolchain_flags:
+        # Meson's cython sanity check (and similar probes) look up "python3"
+        # with pkg-config before the interpreter that is running the build. A
+        # host python3.pc points at host headers (-I/usr/include/python3.x,
+        # pyconfig.h under /usr/include/<triple>), which the toolchain's
+        # -nostdlibinc hides, so the probe fails with "Compiler cython cannot
+        # compile programs". An empty libdir makes pkg-config find nothing by
+        # default, so meson falls back to the build interpreter. An explicit
+        # PKG_CONFIG_PATH is still honored.
+        pkgconfig_libdir = path.join(tmpdir, ".pkgconfig_empty")
+        makedirs(pkgconfig_libdir, exist_ok=True)
+        env.setdefault("PKG_CONFIG_LIBDIR", pkgconfig_libdir)
+
         ldshared_flags = env.get("LDSHAREDFLAGS", "")
         env["LDSHARED"] = cc + ((" " + ldshared_flags) if ldshared_flags else "")
         env["LDCXXSHARED"] = cxx + ((" " + ldshared_flags) if ldshared_flags else "")
 
+    if cross:
         deployment_target = None
         target_sysconfig = env.get("RULES_PY_TARGET_SYSCONFIGDATA")
         if target_sysconfig and path.exists(target_sysconfig):
@@ -751,22 +979,7 @@ def _compiler_env(
     ]:
         _override_tool(env, key, wrapper)
 
-    # maturin locates cargo via shutil.which, not $CARGO — without it on
-    # PATH it auto-installs a Rust toolchain (puccinialin), which fails in
-    # the sandbox. This bites native builds too, so it is not cross-gated.
-    cargo_path = env.get("CARGO")
-    if cargo_path:
-        env["PATH"] = pathsep.join([path.dirname(cargo_path), env.get("PATH", defpath)])
-
-        # Cargo's default $CARGO_HOME (~/.cargo) is unwritable in the sandbox.
-        cargo_home = path.join(tmpdir, ".cargo_home")
-        makedirs(cargo_home, exist_ok=True)
-        env.setdefault("CARGO_HOME", cargo_home)
-
-    # CMake's find_program(ANT_EXECUTABLE) (jpype1 et al.) needs ant on PATH.
-    ant_bin_dir = env.pop("RULES_PY_ANT_BIN_DIR", None)
-    if ant_bin_dir:
-        env["PATH"] = pathsep.join([ant_bin_dir, env.get("PATH", defpath)])
+    _add_cargo_and_ant(env, tmpdir)
 
     return env
 
@@ -925,8 +1138,17 @@ _RUSTC_WRAPPER = """#!/usr/bin/env python3
 import os
 import sys
 
-os.execv({rustc!r}, [{rustc!r}, "--sysroot", {sysroot!r}] + sys.argv[1:])
+os.execv({rustc!r}, [{rustc!r}] + {args!r} + sys.argv[1:])
 """
+
+
+def _wrap_rustc(env: dict[str, str], wrapper_dir: str, args: list[str]) -> None:
+    """Point RUSTC at a wrapper that passes args before the caller's."""
+    env["RUSTC"] = _write_generated_file(
+        path.join(wrapper_dir, "rustc"),
+        _RUSTC_WRAPPER.format(rustc=env["RUSTC"], args=args),
+        executable=True,
+    )
 
 
 def _merge_rust_sysroot(tmpdir: str, target_rustc: str, host_sysroot: str) -> str:
@@ -989,11 +1211,7 @@ def _configure_cargo_cross_env(build_env: dict[str, str], tmpdir: str, target_os
     host_sysroot = build_env.get("RULES_PY_RUST_HOST_SYSROOT")
     if host_sysroot:
         merged_sysroot = _merge_rust_sysroot(tmpdir, build_env["RUSTC"], host_sysroot)
-        build_env["RUSTC"] = _write_generated_file(
-            path.join(tmpdir, ".aspect_rules_py_rustc", "rustc"),
-            _RUSTC_WRAPPER.format(rustc=build_env["RUSTC"], sysroot=merged_sysroot),
-            executable=True,
-        )
+        _wrap_rustc(build_env, path.join(tmpdir, ".rules_py_rustc"), ["--sysroot", merged_sysroot])
 
     # In cross mode maturin name-parses its -i interpreter argument for a
     # "pythonX.Y"-shaped basename instead of executing it; our venv's
@@ -1006,7 +1224,78 @@ def _configure_cargo_cross_env(build_env: dict[str, str], tmpdir: str, target_os
     build_env["MATURIN_PEP517_ARGS"] = (interpreter_arg + " " + existing).strip()
 
 
-def _build_backend(pyproject_data: dict[str, object] | None) -> str | None:
+def _remap_rust_paths(env: dict[str, str], tmpdir: str, execroot: str) -> None:
+    """Map the per-action execroot out of the paths rustc embeds."""
+    flag = "--remap-path-prefix=" + execroot + "=."
+    if os.name == "nt":
+        # Windows can't run the script wrapper. A rustflags variable the build
+        # sets has already replaced the package's own rustflags, so extend it.
+        rustflags = env.get("CARGO_ENCODED_RUSTFLAGS")
+        if rustflags is None and "RUSTFLAGS" in env:
+            rustflags = "\x1f".join(env["RUSTFLAGS"].split())
+        if rustflags is not None:
+            env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(f for f in (rustflags, flag) if f)
+        return
+    # A wrapper rather than a rustflags variable, which would replace the
+    # package's own rustflags.
+    if env.get("RUSTC"):
+        _wrap_rustc(env, path.join(tmpdir, ".rules_py_rustc_remap"), [flag])
+
+
+def _sbom_source_url(source_root: str) -> str:
+    """The file URL Cargo records for a package under source_root."""
+    root = source_root.replace("\\", "/")
+    if not root.startswith("/"):
+        root = "/" + root
+    return "file://" + quote(root, safe="/:!$&'()*+,;=@[]^|")
+
+
+def _stabilize_sboms(wheel: str, source_root: str) -> None:
+    """Replace the per-sandbox source root that maturin's SBOMs record with its basename."""
+    # Remove once https://github.com/PyO3/maturin/issues/3385 is fixed.
+    old = _sbom_source_url(source_root).encode()
+    new = _sbom_source_url(path.basename(source_root)).encode()
+    with zipfile.ZipFile(wheel) as zin:
+        infos = zin.infolist()
+        changed = {}
+        for info in infos:
+            parts = info.filename.split("/")
+            if len(parts) == 3 and parts[0].endswith(".dist-info") and parts[1] == "sboms":
+                data = zin.read(info)
+                if old in data:
+                    changed[info.filename] = data.replace(old, new)
+        if not changed:
+            return
+        record_name = next(i.filename for i in infos if i.filename.count("/") == 1 and i.filename.endswith(".dist-info/RECORD"))
+        record_lines = []
+        for line in zin.read(record_name).decode().split("\n"):
+            row = next(csv.reader([line])) if line else []
+            if row and row[0] in changed:
+                data = changed[row[0]]
+                digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode()
+                out = io.StringIO()
+                csv.writer(out, lineterminator="").writerow([row[0], "sha256=" + digest, len(data)])
+                line = out.getvalue()
+            record_lines.append(line)
+        changed[record_name] = "\n".join(record_lines).encode()
+
+        rewritten = wheel + ".rewritten"
+        with zipfile.ZipFile(rewritten, "w") as zout:
+            for info in infos:
+                copy = zipfile.ZipInfo(info.filename, info.date_time)
+                copy.compress_type = info.compress_type
+                copy.create_system = info.create_system
+                copy.external_attr = info.external_attr
+                if info.filename in changed:
+                    zout.writestr(copy, changed[info.filename])
+                else:
+                    copy.file_size = info.file_size
+                    with zin.open(info) as src, zout.open(copy, "w") as dst:
+                        shutil.copyfileobj(src, dst)
+    os.replace(rewritten, wheel)
+
+
+def _build_backend(pyproject_data: Mapping[str, object] | None) -> str | None:
     """The [build-system].build-backend value, or None when undeclared."""
     build_system = (pyproject_data or {}).get("build-system", {})
     if not isinstance(build_system, dict):
@@ -1118,6 +1407,301 @@ def _wheel_platform_error(
     return None
 
 
+def _load_cc_deps_info(info_path: str, execroot_marker: str | None) -> dict[str, list[str]]:
+    """Load the cc_deps params file, re-anchoring its execroot-relative paths.
+
+    The rule emits every path prefixed with `execroot_marker` because only
+    execroot-relative paths exist at analysis time. build_helper still runs at
+    the execroot here (the backend chdir happens in the child process), so
+    `os.getcwd()` is the execroot the marker must expand to.
+    """
+    import json
+
+    if not execroot_marker:
+        # Defensive: the rule always pairs the two flags; without the marker the
+        # paths below cannot be anchored.
+        print(
+            "Error: --cc-deps-info requires --execroot-marker to anchor its paths.",
+            file=sys.stderr,
+        )
+        exit(1)
+
+    with open(info_path, encoding="utf-8") as f:
+        raw = json.load(f)
+
+    execroot = os.getcwd()
+    info: dict[str, list[str]] = {}
+    for key in ("compile_flags", "link_objects", "link_libraries", "link_flags"):
+        values: list[str] = []
+        for value in raw.get(key, []):
+            resolved = value.replace(execroot_marker, execroot)
+            if execroot_marker in resolved:
+                print(
+                    "Error: execroot marker survived substitution in cc_deps "
+                    "{}: {!r}".format(key, resolved),
+                    file=sys.stderr,
+                )
+                exit(1)
+            values.append(resolved)
+        info[key] = values
+    return info
+
+
+def _require_setuptools_floor() -> None:
+    """Fail unless the build venv's setuptools understands DIST_EXTRA_CONFIG."""
+    from importlib.metadata import PackageNotFoundError, version
+
+    # DIST_EXTRA_CONFIG landed in setuptools 65.4.0; older setuptools silently
+    # ignores the [build_ext] config we hand it, dropping the linked archives.
+    try:
+        found = version("setuptools")
+    except PackageNotFoundError:
+        print(
+            "Error: cc_deps requires setuptools >= 65.4.0 in the build "
+            "environment, but setuptools is not installed. Add setuptools to your "
+            "uv.lock / default_build_dependencies.",
+            file=sys.stderr,
+        )
+        exit(1)
+
+    parts = found.split(".")
+    try:
+        version_tuple = (int(parts[0]), int(parts[1]) if len(parts) > 1 else 0)
+    except (IndexError, ValueError):
+        print(
+            "Error: cc_deps requires setuptools >= 65.4.0, but could not parse the "
+            "installed setuptools version {!r}.".format(found),
+            file=sys.stderr,
+        )
+        exit(1)
+
+    if version_tuple < (65, 4):
+        print(
+            "Error: cc_deps requires setuptools >= 65.4.0 (for DIST_EXTRA_CONFIG), "
+            "but the build environment has {}. Update setuptools in your uv.lock / "
+            "default_build_dependencies.".format(found),
+            file=sys.stderr,
+        )
+        exit(1)
+
+
+def _has_whitespace(value: str) -> bool:
+    return any(character.isspace() for character in value)
+
+
+def _cc_deps_include_path(flag: str) -> str | None:
+    """Return the directory carried by an -I/-iquote/-isystem/-F flag, else None."""
+    for prefix in ("-iquote", "-isystem", "-I", "-F"):
+        if flag.startswith(prefix):
+            return flag[len(prefix):]
+    return None
+
+
+def _reject_unsplittable_cc_deps(info: dict[str, list[str]]) -> None:
+    """Reject values setuptools/CPPFLAGS/LDFLAGS would split, naming the offender.
+
+    setuptools splits `[build_ext] link_objects` and `libraries` on whitespace
+    or comma, and CPPFLAGS/LDFLAGS are word-split downstream, so a path
+    containing either survives neither. The execroot itself can carry a space
+    (a user home directory), so this is exactly the case the guard catches.
+    """
+    # os.pathsep does not appear in setuptools' link_objects split rule
+    # (whitespace/comma only), but the guard keeps it as an over-conservative
+    # fail-safe: a colon-bearing archive path has no legitimate source here.
+    for link_object in info["link_objects"]:
+        if _has_whitespace(link_object) or "," in link_object or pathsep in link_object:
+            print(
+                "Error: cc_deps link object path {!r} contains whitespace, a "
+                "comma, or {!r}; setuptools splits [build_ext] link_objects on "
+                "whitespace/comma and would mangle it. This usually means the "
+                "Bazel output base (execroot) contains a space; choose an "
+                "--output_base without spaces.".format(link_object, pathsep),
+                file=sys.stderr,
+            )
+            exit(1)
+    for library in info["link_libraries"]:
+        if _has_whitespace(library) or "," in library:
+            print(
+                "Error: cc_deps library name {!r} contains whitespace or a "
+                "comma; setuptools splits [build_ext] libraries on those and "
+                "would mangle it.".format(library),
+                file=sys.stderr,
+            )
+            exit(1)
+    # -D defines are deliberately unguarded (binding decision): they carry
+    # symbols, not paths, and CPPFLAGS is the only channel that can express K=V.
+    for flag in info["compile_flags"]:
+        include = _cc_deps_include_path(flag)
+        if include is not None and _has_whitespace(include):
+            print(
+                "Error: cc_deps compile search path {!r} contains whitespace; "
+                "CPPFLAGS is word-split downstream and would mangle it. This "
+                "usually means the Bazel output base (execroot) contains a space; "
+                "choose an --output_base without spaces.".format(include),
+                file=sys.stderr,
+            )
+            exit(1)
+    # LDFLAGS is word-split downstream, so a whitespace-bearing token is
+    # unrepresentable, whether it's an execroot-anchored path
+    # (e.g. -Wl,--version-script,<execroot>/.../vs.lds) or a user linkopt that
+    # happens to carry a space. Guard every link flag, not just the
+    # execroot-anchored ones.
+    for flag in info["link_flags"]:
+        if _has_whitespace(flag):
+            print(
+                "Error: cc_deps link flag {!r} contains whitespace; it is "
+                "appended to LDFLAGS, which is word-split downstream, so no "
+                "single flag can carry a space. This usually means the Bazel "
+                "output base (execroot) contains a space; choose an "
+                "--output_base without spaces.".format(flag),
+                file=sys.stderr,
+            )
+            exit(1)
+
+
+def _package_build_ext_option(worktree: str, option: str) -> str | None:
+    """Return a `[build_ext]` option value from the package's setup.cfg, if any.
+
+    DIST_EXTRA_CONFIG REPLACES (never merges) same-named options, so the
+    package's own value has to be folded back in explicitly. Tolerant of a
+    missing setup.cfg; warns but continues if an existing one will not parse.
+    """
+    import configparser
+
+    setup_cfg = path.join(worktree, "setup.cfg")
+    if not path.exists(setup_cfg):
+        return None
+
+    parser = configparser.ConfigParser(interpolation=None)
+    try:
+        parser.read(setup_cfg, encoding="utf-8")
+    except configparser.Error:
+        print(
+            "Warning: ignoring [build_ext] settings in {} (could not parse it).".format(setup_cfg),
+            file=sys.stderr,
+        )
+        return None
+
+    if parser.has_option("build_ext", option):
+        return parser.get("build_ext", option)
+    return None
+
+
+def _merged_build_ext_value(worktree: str, option: str, values: list[str]) -> str:
+    """Join our `values` for a [build_ext] option behind the package's own value."""
+    ours = " ".join(values)
+    package_value = _package_build_ext_option(worktree, option)
+    if not package_value:
+        return ours
+    # configparser may return a multi-line value; collapse it to one physical
+    # line so our generated cfg stays well-formed. The option is whitespace/comma
+    # split downstream, so token semantics are preserved, and the package's
+    # entries stay worktree-relative (they resolve because the backend's cwd is
+    # the worktree).
+    package_value = " ".join(package_value.split())
+    return "{} {}".format(package_value, ours) if ours else package_value
+
+
+def _build_extra_config_text(info: dict[str, list[str]], worktree: str) -> str:
+    """Render the DIST_EXTRA_CONFIG `[build_ext]` file for the link inputs.
+
+    include_dirs and defines are deliberately omitted: they ride CPPFLAGS
+    instead (a cfg `define` cannot express K=V macros, and CPPFLAGS reaches
+    custom build commands too).
+    """
+    lines = ["[build_ext]"]
+    if info["link_objects"]:
+        lines.append("link_objects = {}".format(
+            _merged_build_ext_value(worktree, "link_objects", info["link_objects"]),
+        ))
+    if info["link_libraries"]:
+        lines.append("libraries = {}".format(
+            _merged_build_ext_value(worktree, "libraries", info["link_libraries"]),
+        ))
+    return "\n".join(lines) + "\n"
+
+
+def _append_cc_deps_env(env: dict[str, str], key: str, additions: list[str]) -> None:
+    """Append flags to an env var, preserving any user value as the prefix."""
+    if not additions:
+        return
+    addition = " ".join(additions)
+    existing = env.get(key)
+    env[key] = "{} {}".format(existing, addition) if existing else addition
+
+
+def _apply_cc_deps(
+    env: dict[str, str],
+    info_path: str,
+    execroot_marker: str | None,
+    worktree: str,
+    tmp_root: str,
+    msvc: bool = False,
+) -> None:
+    """Route cc_deps compile/link inputs into the setuptools build.
+
+    Mutates `env` in place: appends compile flags to CPPFLAGS and exotic link
+    flags to LDFLAGS, and points DIST_EXTRA_CONFIG at a `[build_ext]` file (in
+    tmp_root, never the worktree) carrying the static archives and `-l`
+    libraries. Only runs when `--cc-deps-info` was passed, so the no-cc_deps
+    path is unchanged.
+    """
+    if msvc:
+        print(
+            "Error: cc_deps is not supported with MSVC (--msvc / cl.exe) builds.",
+            file=sys.stderr,
+        )
+        exit(1)
+
+    info = _load_cc_deps_info(info_path, execroot_marker)
+
+    # cc_deps is a setuptools-only feature in v1; refuse other backends loudly
+    # rather than silently dropping the inputs.
+    backend = _build_backend(_load_pyproject_data(worktree))
+    if backend not in _SETUPTOOLS_BACKENDS:
+        print(
+            "Error: cc_deps is only supported with the setuptools build backend, "
+            "but this package declares build-backend {!r}. cc_deps injects "
+            "setuptools [build_ext] settings, which other backends ignore.".format(backend),
+            file=sys.stderr,
+        )
+        exit(1)
+
+    _require_setuptools_floor()
+
+    # Never merge with a user-provided DIST_EXTRA_CONFIG (v1 owns it).
+    if "DIST_EXTRA_CONFIG" in env:
+        print(
+            "Error: cc_deps needs DIST_EXTRA_CONFIG, but it is already set in the "
+            "build environment. Remove it from `env` to use cc_deps.",
+            file=sys.stderr,
+        )
+        exit(1)
+
+    # DIST_EXTRA_CONFIG lives only in setuptools' local distutils.
+    if env.get("SETUPTOOLS_USE_DISTUTILS") == "stdlib":
+        print(
+            "Error: cc_deps requires setuptools' local distutils, but "
+            "SETUPTOOLS_USE_DISTUTILS=stdlib is set. Unset it (or set it to "
+            "\"local\") to use cc_deps.",
+            file=sys.stderr,
+        )
+        exit(1)
+    env.setdefault("SETUPTOOLS_USE_DISTUTILS", "local")
+
+    _reject_unsplittable_cc_deps(info)
+
+    # The config file lives in tmp_root, never the worktree.
+    config_path = path.join(tmp_root, "cc_deps_extra.cfg")
+    with open(config_path, "w", encoding="utf-8") as f:
+        f.write(_build_extra_config_text(info, worktree))
+    env["DIST_EXTRA_CONFIG"] = config_path
+
+    # Compose additively; any user CPPFLAGS/LDFLAGS stay in front.
+    _append_cc_deps_env(env, "CPPFLAGS", info["compile_flags"])
+    _append_cc_deps_env(env, "LDFLAGS", info["link_flags"])
+
+
 PARSER = ArgumentParser()
 PARSER.add_argument("srcarchive")
 PARSER.add_argument("output", help="Path the single built wheel is written to")
@@ -1133,10 +1717,19 @@ PARSER.add_argument("--validate-anyarch", action="store_true")
 PARSER.add_argument("--patch-strip", type=int, default=1, help="Strip count for patch (-p)")
 PARSER.add_argument("--patch", action="append", default=[], dest="patches", help="Patch file to apply (repeatable)")
 PARSER.add_argument("--execroot-marker", help="Token in env values to replace with the absolute execroot")
+PARSER.add_argument("--cc-deps-info", help="Path to the cc_deps compile/link params file to inject")
 PARSER.add_argument("--cross", action="store_true", help="Cross-compilation mode: target platform != exec platform")
+PARSER.add_argument("--toolchain-flags", action="store_true", help="CFLAGS/CXXFLAGS/LDFLAGS/LDSHAREDFLAGS carry the C++ toolchain's action flags")
+PARSER.add_argument("--clang-cl-flags", help="clang-cl build: JSON file of the toolchain's flag lists; setuptools' MSVC compiler runs the toolchain's clang-cl, lld-link and llvm-lib")
+PARSER.add_argument("--msvc", action="store_true", help="cl.exe build: the environment carries PATH, INCLUDE and LIB, and no GNU-style compiler variables are set")
 PARSER.add_argument("--target-os", default="", help="Target platform OS the wheel must be tagged for (linux, darwin, windows)")
 PARSER.add_argument("--target-libc", default="", help="Target platform C library the wheel must link against (glibc, musl, libsystem)")
 PARSER.add_argument("--target-cpu", default="", help="Target platform CPU the wheel must be tagged for (x86_64, aarch64, ...)")
+
+def _open_build_log() -> io.TextIOWrapper:
+    """A scratch file for the backend's output that survives bytes which are not valid text."""
+    return TemporaryFile(mode="w+", encoding="utf-8", errors="replace")
+
 
 def main() -> None:
     opts, _ = PARSER.parse_known_args()
@@ -1190,7 +1783,22 @@ def main() -> None:
         cross=opts.cross,
         target_os=opts.target_os,
         target_cpu=opts.target_cpu,
+        msvc=opts.msvc,
+        toolchain_flags=opts.toolchain_flags,
+        clang_cl_flags=opts.clang_cl_flags,
     )
+
+    # cc_deps rides the same execroot cwd as _compiler_env: substitute the marker
+    # and inject the setuptools [build_ext] config before the backend chdirs.
+    if opts.cc_deps_info:
+        _apply_cc_deps(
+            build_env,
+            opts.cc_deps_info,
+            opts.execroot_marker,
+            t,
+            tmp_root,
+            msvc=opts.msvc,
+        )
 
     if _legacy_metadata_conflicts_with_pyproject(t):
         print(
@@ -1235,9 +1843,11 @@ def main() -> None:
             "--outdir", outdir,
         ]
         # `build -C` accumulates repeated keys into a list for the backend, so
-        # package settings never collide with the -C the cross branch adds.
+        # package settings never collide with the settings the cross branch adds.
+        # Each is one `--config-setting=` argument so a setting starting with
+        # `-` (e.g. setuptools' `--global-option=...`) isn't parsed as an option.
         for setting in opts.config_settings:
-            cmd += ["-C", setting]
+            cmd.append("--config-setting=" + setting)
 
         # meson-python only synthesizes its own cross file for macOS
         # ARCHFLAGS/cibuildwheel shapes; everything else configures as a
@@ -1247,17 +1857,20 @@ def main() -> None:
             backend = _build_backend(_load_pyproject_data(t))
             if backend == "mesonpy":
                 cross_file = _generate_meson_cross_file(tmp_root, build_env, opts.target_os, opts.target_cpu)
-                cmd += ["-C", "setup-args=--cross-file=" + cross_file]
+                cmd.append("--config-setting=setup-args=--cross-file=" + cross_file)
             elif backend == "scikit_build_core.build":
                 toolchain = _generate_cmake_toolchain_file(tmp_root, build_env, opts.target_os, opts.target_cpu)
-                cmd += ["-C", "cmake.toolchain-file=" + toolchain]
+                cmd.append("--config-setting=cmake.toolchain-file=" + toolchain)
             elif backend == "maturin" and build_env.get("CARGO"):
                 _configure_cargo_cross_env(build_env, tmp_root, opts.target_os, opts.target_cpu, opts.target_libc)
     else:
         print("Error: Unable to detect build command! Neither pyproject.toml nor setup.py found!", file=sys.stderr)
         raise SystemExit(1)
 
-    with TemporaryFile(mode="w+") as build_log:
+    # After the cross setup, which finds the toolchain sysroot from RUSTC.
+    _remap_rust_paths(build_env, tmp_root, os.getcwd())
+
+    with _open_build_log() as build_log:
         try:
             if opts.monitor_memory:
                 # Generated build tools include this dependency only when the
@@ -1298,7 +1911,9 @@ def main() -> None:
         print("{}\nSee {} for the sandbox".format(tag_error, t), file=sys.stderr)
         exit(1)
 
-    os.replace(path.join(outdir, inventory[0]), path.abspath(opts.output))
+    built = path.join(outdir, inventory[0])
+    _stabilize_sboms(built, t)
+    os.replace(built, path.abspath(opts.output))
 
 
 if __name__ == "__main__":

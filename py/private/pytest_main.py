@@ -16,7 +16,7 @@
 import sys
 import os
 
-import aspect_rules_py_launcher_env as launcher_env
+import rules_py_launcher_env as launcher_env
 
 launcher_env.set_test_tmpdir()
 
@@ -26,9 +26,86 @@ except ModuleNotFoundError as e:
     print("ERROR: pytest must be included in the deps of the py_pytest_main or py_test target")
     raise e
 
-cov = launcher_env.start_coverage()
-
 from pytest_shard import ShardPlugin
+
+# Short options in pytest that consume the next argument (or the remainder of
+# their own token when attached, e.g. `-kverbose`). Used to avoid mistaking a
+# flag's value for a verbosity or cacheprovider flag.
+_VALUE_SHORT_FLAGS = frozenset({"-k", "-m", "-o", "-p", "-r", "-c", "-W"})
+
+# Short boolean/count options in pytest that can be bundled before `-v`/`-q`
+# (e.g. `-xq`, `-sv`). Any other letter starts a value-taking option.
+_BOOL_SHORT_OPTS = frozenset({"s", "x", "l", "h", "V"})
+
+# Flags registered by pytest's `cacheprovider` and `stepwise` plugins that
+# require `cacheprovider` to stay loaded.
+_CACHEPROVIDER_EXACT_FLAGS = frozenset({
+    "--lf",
+    "--last-failed",
+    "--ff",
+    "--failed-first",
+    "--nf",
+    "--new-first",
+    "--cache-clear",
+    "--sw",
+    "--stepwise",
+    "--sw-skip",
+    "--stepwise-skip",
+    "--sw-reset",
+    "--stepwise-reset",
+})
+
+_CACHEPROVIDER_VALUE_FLAGS = (
+    "--cache-show",
+    "--lfnf",
+    "--last-failed-no-failures",
+)
+
+
+def _has_verbosity_flag(caller_args: list[str]) -> bool:
+    i = 0
+    while i < len(caller_args):
+        arg = caller_args[i]
+        if arg == "--":
+            break
+        if arg in _VALUE_SHORT_FLAGS:
+            i += 2
+            continue
+        if arg in ("--verbose", "--quiet", "--verbosity") or arg.startswith("--verbosity="):
+            return True
+        if arg.startswith("-") and not arg.startswith("--") and len(arg) > 1:
+            for ch in arg[1:]:
+                if ch in ("v", "q"):
+                    return True
+                if ch not in _BOOL_SHORT_OPTS:
+                    break
+        i += 1
+    return False
+
+
+def _needs_cacheprovider(caller_args: list[str]) -> bool:
+    i = 0
+    while i < len(caller_args):
+        arg = caller_args[i]
+        if arg == "--":
+            break
+        if arg == "-p":
+            if i + 1 < len(caller_args) and caller_args[i + 1] == "cacheprovider":
+                return True
+            i += 2
+            continue
+        if arg == "-pcacheprovider":
+            return True
+        if arg in _VALUE_SHORT_FLAGS:
+            i += 2
+            continue
+        if arg in _CACHEPROVIDER_EXACT_FLAGS:
+            return True
+        if any(arg == flag or arg.startswith(flag + "=") for flag in _CACHEPROVIDER_VALUE_FLAGS):
+            return True
+        i += 1
+    return False
+
 
 def main() -> int:
     # Resolve the explicit test files from the .pytest_paths file written by the
@@ -37,11 +114,19 @@ def main() -> int:
     # (not their directory) scopes collection to this target's own srcs — a
     # workspace-root source would otherwise leave pytest to recurse the whole
     # runfiles tree.
+    runfiles_root = os.getcwd()
     test_paths: list[str] = []
     target_name = os.environ.get("BAZEL_TARGET_NAME", "")
     target = os.environ.get("BAZEL_TARGET", "")
     if target:
-        package = target.split(":")[0].lstrip("/")
+        # BAZEL_TARGET is "//pkg:name" in the main repository and
+        # "<canonical repo>//pkg:name" elsewhere. CWD is the main repository's
+        # runfiles directory, so another repository's package lives at
+        # ../<canonical repo>/<pkg>.
+        repo, _, label = target.partition("//")
+        package = label.split(":")[0]
+        if repo:
+            package = os.path.join("..", repo.lstrip("@"), package)
         paths_file = os.path.join(package, target_name + ".pytest_paths")
         if os.path.isfile(paths_file):
             with open(paths_file) as f:
@@ -53,15 +138,33 @@ def main() -> int:
     # This statement will be replaced if the user provides a chdir path
     _ = 0  # no-op
 
+    # After the chdir so coverage discovers its config from the chdir target.
+    cov = launcher_env.start_coverage(runfiles_root)
+
     os.environ["ENV"] = "testing"
 
     plugins: list[ShardPlugin] = []
-    args: list[str] = [
-        "--verbose",
+    args: list[str] = []
+
+    # Apply each default only when the caller has not passed a flag that
+    # controls it (#469), so unrelated flags (e.g. `-x`, `-k`, `-s`, `-o`)
+    # preserve both defaults while `-q`/`-v`/`--verbosity` can override
+    # verbosity and `--lf`/`--ff`/`-p cacheprovider` can re-enable the cache.
+    # This list will be replaced if the user provides args to bake in
+    user_args: list[str] = []
+    cli_args = sys.argv[1:]
+    caller_args = user_args + cli_args
+    if not _has_verbosity_flag(caller_args):
+        args.append("--verbose")
+    if not _needs_cacheprovider(caller_args):
         # Avoid loading of the plugin "cacheprovider".
-        "-p",
-        "no:cacheprovider",
-    ]
+        args.extend(["-p", "no:cacheprovider"])
+
+    # Root pytest in the runfiles tree. Otherwise a config file found above
+    # it (e.g. a symlinked repo-root pyproject.toml) can pull the rootdir up
+    # to the execroot, where pytest walks into local-spawn-runner.* temp
+    # files and fails with FileNotFoundError on Windows.
+    args.append(f"--rootdir={runfiles_root}")
 
     # Ignore the legacy external/ symlink tree that Bazel may create
     # in WORKSPACE mode or as a compat shim under bzlmod.
@@ -90,12 +193,9 @@ def main() -> int:
     if test_filter is not None:
         args.append(f"-k={test_filter}")
 
-    # This list will be replaced if the user provides args to bake in
-    user_args: list[str] = []
     if len(user_args) > 0:
         args.extend(user_args)
 
-    cli_args = sys.argv[1:]
     if len(cli_args) > 0:
         args.extend(cli_args)
 

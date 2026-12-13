@@ -38,6 +38,11 @@ workspace above must not carry: its `.bazelrc` turns on the rules_python provide
 compatibility layer, so rules_python `py_*` targets can depend on a rules_py `py_library`.
 Its `test.sh` asserts the same dependency is rejected with the flag off.
 
+`lazy-deps` is separate because it needs `--experimental_dormant_deps`, which the
+workspace above must not carry: its `.bazelrc` turns it on, so `lazy_deps`
+become dormant dependencies of each library's `.lazy` node. Its
+`test.sh` asserts that the same cycle fails as eager deps and without the flag.
+
 `rules-lint-ty` type-checks rules_py targets with aspect_rules_lint's ty aspect,
 proving that `pyi_deps` resolve for ty while staying out of the runnable
 program. It needs the same compatibility flag, since rules_lint reads

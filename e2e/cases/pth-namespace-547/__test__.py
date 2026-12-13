@@ -81,5 +81,9 @@ def test_concrete_namespace_entries_in_site_packages() -> None:
 if __name__ == "__main__":
     test_namespace_imports()
     test_jaraco_is_namespace_package()
-    test_concrete_namespace_entries_in_site_packages()
+    # An indexed private venv (--@rules_py//py:experimental_indexed_imports)
+    # resolves these packages through its import index, not site-packages
+    # entries; static tools read the physical public venv instead.
+    if "_aspect_rules_py_import_index" not in sys.modules:
+        test_concrete_namespace_entries_in_site_packages()
     print("PASS: namespace package resolution works correctly")

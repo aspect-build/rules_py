@@ -33,63 +33,6 @@ wheels = [
 ]
 
 [[package]]
-name = "aspect-rules-py"
-version = "0.0.0"
-source = { virtual = "." }
-dependencies = [
-    { name = "bazel-runfiles" },
-    { name = "build" },
-    { name = "click" },
-    { name = "colorama" },
-    { name = "coverage" },
-    { name = "cowsay" },
-    { name = "django" },
-    { name = "ftfy" },
-    { name = "maturin" },
-    { name = "neptune" },
-    { name = "pkg" },
-    { name = "pytest" },
-    { name = "setuptools" },
-    { name = "six" },
-    { name = "snakesay" },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "pex" },
-    { name = "pyright" },
-    { name = "ruff" },
-    { name = "ty" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "bazel-runfiles" },
-    { name = "build" },
-    { name = "click" },
-    { name = "colorama", specifier = "~=0.4.0" },
-    { name = "coverage" },
-    { name = "cowsay" },
-    { name = "django", specifier = "~=4.2.7" },
-    { name = "ftfy", specifier = "==6.2.0" },
-    { name = "maturin" },
-    { name = "neptune", specifier = "==1.10.2" },
-    { name = "pkg" },
-    { name = "pytest" },
-    { name = "setuptools" },
-    { name = "six" },
-    { name = "snakesay" },
-]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "pex", specifier = "==2.3.1" },
-    { name = "pyright", specifier = "==1.1.411" },
-    { name = "ruff", specifier = "==0.15.22" },
-    { name = "ty", specifier = "==0.0.61" },
-]
-
-[[package]]
 name = "attrs"
 version = "23.2.0"
 source = { registry = "https://pypi.org/simple" }
@@ -727,11 +670,12 @@ wheels = [
 
 [[package]]
 name = "pex"
-version = "2.3.1"
+version = "2.104.1"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/83/4b/1855a9cd872a5eca4cd385e0f66078845f3561d359fb976be52a2a68b9d1/pex-2.3.1.tar.gz", hash = "sha256:d1264c91161c21139b454744c8053e25b8aad2d15da89232181b4f38f3f54575", size = 4163193, upload-time = "2024-04-12T14:44:14.588Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/bf/28/0e724aa5ad6aff7a1aee73a7f2555a9ab5d157164a1bd29f1cc9ed3e256b/pex-2.104.1.tar.gz", hash = "sha256:0e4b025d7a771381dd9f05d788a83a099b20cdb5408037c6d82909ed06c0373b", size = 5459469, upload-time = "2026-10-21T01:36:30.13Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e7/d0/fbda2a4d41d62d86ce53f5ae4fbaaee8c34070f75bb7ca009090510ae874/pex-2.3.1-py2.py3-none-any.whl", hash = "sha256:64692a5bf6f298403aab930d22f0d836ae4736c5bc820e262e9092fe8c56f830", size = 3375419, upload-time = "2024-04-12T14:44:09.346Z" },
+    { url = "https://files.pythonhosted.org/packages/9b/32/ab381348ced196511f690987916f2eddea2a950199deb7ffed9ffd423cdd/pex-2.104.1-py2.py35.py36.py37.py38.py39.py310.py311-none-any.whl", hash = "sha256:450d193a316b099de899e0c3c7b7bfaa0513fd91df6442c73efc7563f66f51b0", size = 4132186, upload-time = "2026-10-21T01:36:24.894Z" },
+    { url = "https://files.pythonhosted.org/packages/ed/91/015d90559ac5e3e7f0ef0cd9bdb1556d2617ea6ea05c2d4fce653e624484/pex-2.104.1-py3.py312-none-any.whl", hash = "sha256:2e4006752f61de052e45d9dad2e8e3fc59b56cc41372d53618fa412f164870f4", size = 1949584, upload-time = "2026-10-21T01:36:27.086Z" },
 ]
 
 [[package]]
@@ -1071,6 +1015,63 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/4d/76/3f72d8fc38c1cb77b38c56a70da9d0c17700cc1cc50f9649c9d3c8f5ba71/ruff-0.15.22-py3-none-win32.whl", hash = "sha256:e5ba0e4a13fd14abbed2a77b517a3911290c6c6c59ef67784328d1668fab76cf", size = 10789165, upload-time = "2026-07-16T15:14:04.16Z" },
     { url = "https://files.pythonhosted.org/packages/cb/46/4965251734c2b6fcdca1b1b187d20bcac3af0ee5b083b89c910bb961ce3a/ruff-0.15.22-py3-none-win_amd64.whl", hash = "sha256:9be63ba1eb936acd2d1342fb8337c356353706fce233b2a15a09a97037e6acde", size = 11938297, upload-time = "2026-07-16T15:14:07.316Z" },
     { url = "https://files.pythonhosted.org/packages/57/c9/e69b1ff4c8b69093ef08b8919ab767af0569666865b39c30a8795d88d3c6/ruff-0.15.22-py3-none-win_arm64.whl", hash = "sha256:e1168075b72158510839f250027659cdd78476f40507dd517892304c41318661", size = 11298172, upload-time = "2026-07-16T15:14:10.51Z" },
+]
+
+[[package]]
+name = "rules-py"
+version = "0.0.0"
+source = { virtual = "." }
+dependencies = [
+    { name = "bazel-runfiles" },
+    { name = "build" },
+    { name = "click" },
+    { name = "colorama" },
+    { name = "coverage" },
+    { name = "cowsay" },
+    { name = "django" },
+    { name = "ftfy" },
+    { name = "maturin" },
+    { name = "neptune" },
+    { name = "pkg" },
+    { name = "pytest" },
+    { name = "setuptools" },
+    { name = "six" },
+    { name = "snakesay" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "pex" },
+    { name = "pyright" },
+    { name = "ruff" },
+    { name = "ty" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "bazel-runfiles" },
+    { name = "build" },
+    { name = "click" },
+    { name = "colorama", specifier = "~=0.4.0" },
+    { name = "coverage" },
+    { name = "cowsay" },
+    { name = "django", specifier = "~=4.2.7" },
+    { name = "ftfy", specifier = "==6.2.0" },
+    { name = "maturin" },
+    { name = "neptune", specifier = "==1.10.2" },
+    { name = "pkg" },
+    { name = "pytest" },
+    { name = "setuptools" },
+    { name = "six" },
+    { name = "snakesay" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "pex", specifier = "==2.104.1" },
+    { name = "pyright", specifier = "==1.1.411" },
+    { name = "ruff", specifier = "==0.15.22" },
+    { name = "ty", specifier = "==0.0.61" },
 ]
 
 [[package]]

@@ -6,19 +6,27 @@ import at the top of this file is itself the regression test for that
 guard — before it, importing the module ran the build.
 """
 
+import base64
+import hashlib
+import io
+import json
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from os import makedirs, path
+from unittest import mock
 
 from uv.private.pep517_whl.tools import build_helper
 
 
-def _make_executable(directory: str, name: str) -> str:
+def _make_executable(directory: str, name: str, content: str = "#!/bin/sh\n") -> str:
     exe = path.join(directory, name)
     with open(exe, "w") as f:
-        f.write("#!/bin/sh\n")
+        f.write(content)
     os.chmod(exe, 0o755)
     return exe
 
@@ -34,6 +42,12 @@ class AbsolutizePathTest(unittest.TestCase):
 
     def test_absolute_untouched(self) -> None:
         self.assertEqual(build_helper._absolutize_path("/usr/bin/cc"), "/usr/bin/cc")
+
+    def test_bazel_placeholder_untouched(self) -> None:
+        self.assertEqual(
+            build_helper._absolutize_path("__BAZEL_XCODE_SDKROOT__"),
+            "__BAZEL_XCODE_SDKROOT__",
+        )
 
     def test_relative_resolves_against_cwd(self) -> None:
         self.assertEqual(
@@ -364,49 +378,49 @@ class WheelPlatformErrorTest(unittest.TestCase):
         error = build_helper._wheel_platform_error(
             "pkg-1.0-cp313-cp313-macosx_11_0_arm64.whl", "linux", "aarch64", host_os="darwin"
         )
-        self.assertIsNotNone(error)
+        assert error is not None
         self.assertIn("exec host OS 'macosx'", error)
 
     def test_linux_tag_for_darwin_target_on_linux_host_is_a_leak(self) -> None:
         error = build_helper._wheel_platform_error(
             "pkg-1.0-cp313-cp313-manylinux_2_17_aarch64.whl", "darwin", "aarch64", host_os="linux"
         )
-        self.assertIsNotNone(error)
+        assert error is not None
         self.assertIn("exec host OS 'linux'", error)
 
     def test_wrong_os_without_leak_reports_missing_target_os(self) -> None:
         error = build_helper._wheel_platform_error(
             "pkg-1.0-cp313-cp313-macosx_10_9_x86_64.whl", "windows", "x86_64", host_os="linux"
         )
-        self.assertIsNotNone(error)
+        assert error is not None
         self.assertIn("does not contain target OS 'win'", error)
 
     def test_wrong_cpu_reports_missing_target_cpu(self) -> None:
         error = build_helper._wheel_platform_error(
             "pkg-1.0-cp313-cp313-manylinux_2_17_x86_64.whl", "linux", "aarch64", host_os="linux"
         )
-        self.assertIsNotNone(error)
+        assert error is not None
         self.assertIn("does not contain target CPU 'aarch64'", error)
 
     def test_darwin_tag_spelled_aarch64_fails_cpu_check(self) -> None:
         error = build_helper._wheel_platform_error(
             "pkg-1.0-cp313-cp313-macosx_11_0_aarch64.whl", "darwin", "aarch64", host_os="darwin"
         )
-        self.assertIsNotNone(error)
+        assert error is not None
         self.assertIn("target CPU 'arm64'", error)
 
     def test_universal2_does_not_bypass_non_darwin_targets(self) -> None:
         error = build_helper._wheel_platform_error(
             "pkg-1.0-cp313-cp313-macosx_11_0_universal2.whl", "linux", "aarch64", host_os="linux"
         )
-        self.assertIsNotNone(error)
+        assert error is not None
         self.assertIn("does not contain target OS 'linux'", error)
 
     def test_bare_linux_arm_tag_fails_armv7l_check(self) -> None:
         error = build_helper._wheel_platform_error(
             "pkg-1.0-cp313-cp313-linux_arm.whl", "linux", "arm", host_os="linux"
         )
-        self.assertIsNotNone(error)
+        assert error is not None
         self.assertIn("target CPU 'armv7l'", error)
 
 
@@ -527,6 +541,15 @@ class CrossCompilerWrapperTest(unittest.TestCase):
             argv = _run_wrapper(wrapper, ["main.o", "-lgcc_s", "-o", "probe"])
             self.assertEqual(["main.o", "-lunwind", "-o", "probe", "-B/sys/lib"], argv)
 
+    def test_lgcc_s_kept_when_toolchain_links_it(self) -> None:
+        # A libstdc++ toolchain links libgcc_s itself and ships no libunwind.
+        with tempfile.TemporaryDirectory() as tmp:
+            link_flags = ["-nostdlib++", "-lstdc++", "-lgcc_s", "--unwindlib=none"]
+            wrapper = self._wrapper(tmp, exe_link_flags=link_flags)
+            argv = _run_wrapper(wrapper, ["a.o", "-shared", "-lgcc_s", "-o", "ext.so"])
+            self.assertNotIn("-lunwind", argv)
+            self.assertEqual(["a.o", "-shared", "-lgcc_s", "-o", "ext.so"] + link_flags, argv)
+
     def test_shared_link_lists_static_runtime_once(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             wrapper = self._wrapper(tmp, static_runtime_archives=["/tc/libunwind.a"], exe_link_flags=["-B/sys/lib"])
@@ -556,10 +579,10 @@ class WrapperFlagExtractionTest(unittest.TestCase):
 
 
 class GenerateCrossSiteTest(unittest.TestCase):
-    def _site(self, target_os: str, target_cpu: str) -> str:
+    def _site(self, target_os: str, target_cpu: str, macos_deployment_target: str | None = None) -> str:
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        site_dir = build_helper._generate_cross_site(self.tmp.name, target_os, target_cpu)
+        site_dir = build_helper._generate_cross_site(self.tmp.name, target_os, target_cpu, macos_deployment_target)
         with open(path.join(site_dir, "sitecustomize.py")) as f:
             return f.read()
 
@@ -575,6 +598,31 @@ class GenerateCrossSiteTest(unittest.TestCase):
         self.assertNotIn("'aarch64'", content)
         self.assertIn("sys.platform = 'darwin'", content)
 
+    def _run_in_site(self, code: str) -> str:
+        env = {k: v for k, v in os.environ.items() if not k.lower().endswith("_proxy")}
+        env["PYTHONPATH"] = path.join(self.tmp.name, ".cross_site")
+        result = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True)
+        self.assertEqual(0, result.returncode, result.stderr)
+        return result.stdout.strip()
+
+    def test_darwin_site_runs_off_macos(self) -> None:
+        # urllib.request imports _scproxy under sys.platform == "darwin" and
+        # consults it for a dotless host; packaging.tags reads the macOS
+        # version and arch from platform.mac_ver(), whose arguments are only
+        # fallbacks for when the version can't be read.
+        for target_cpu, deployment_target, expected in (
+            ("aarch64", None, "11.0 arm64"),
+            ("x86_64", "10.15", "10.15 x86_64"),
+            ("aarch64", "11", "11.0 arm64"),
+        ):
+            with self.subTest(target_cpu=target_cpu, deployment_target=deployment_target):
+                self._site("darwin", target_cpu, deployment_target)
+                out = self._run_in_site(
+                    "import platform, urllib.request; urllib.request.proxy_bypass('localhost'); "
+                    "v = platform.mac_ver('9.9', ('', '', ''), machine='ppc'); print(v[0], v[2])"
+                )
+                self.assertEqual(expected, out)
+
     def test_manylinux_hook_refuses_compatibility(self) -> None:
         self._site("linux", "x86_64")
         with open(path.join(self.tmp.name, ".cross_site", "_manylinux.py")) as f:
@@ -584,13 +632,21 @@ class GenerateCrossSiteTest(unittest.TestCase):
 
 class DarwinKernelReleaseTest(unittest.TestCase):
     def test_known_versions(self) -> None:
-        for deployment, expected_major in (("11.0", 20), ("12.5", 21), ("15.0", 24), ("26.0", 25)):
+        for deployment, expected_major in (
+            ("10.2", 6),
+            ("10.15", 19),
+            ("11.0", 20),
+            ("12.5", 21),
+            ("15.0", 24),
+            ("26.0", 25),
+        ):
             release = build_helper._darwin_kernel_release(deployment)
             self.assertEqual(expected_major, int(release.split(".")[0]))
 
     def test_unknown_falls_back(self) -> None:
         self.assertEqual("20.0.0", build_helper._darwin_kernel_release(None))
         self.assertEqual("20.0.0", build_helper._darwin_kernel_release("bogus"))
+        self.assertEqual("20.0.0", build_helper._darwin_kernel_release("10"))
 
 
 class MacosDeploymentTargetTest(unittest.TestCase):
@@ -793,6 +849,325 @@ class StaticRuntimeArchivesTest(unittest.TestCase):
             wrapper = self._wrapper(tmp, [])
             self.assertEqual(["-shared", "a.o"], _run_wrapper(wrapper, ["-shared", "a.o"]))
 
+
+
+class MsvcCompilerEnvTest(unittest.TestCase):
+    def test_cl_exe_is_driven_by_the_environment(self) -> None:
+        ambient = {
+            "CC": "gcc",
+            "CXX": "g++",
+            "CPP": "cpp",
+            "AR": "ar",
+            "LDSHARED": "gcc -shared",
+            "LDCXXSHARED": "g++ -shared",
+            "INCLUDE": "__EXECROOT__/sdk/include",
+        }
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, ambient):
+            env = build_helper._compiler_env(tmp, "__EXECROOT__", msvc=True)
+        for key in ambient:
+            if key != "INCLUDE":
+                self.assertNotIn(key, env)
+        self.assertEqual("1", env["DISTUTILS_USE_SDK"])
+        self.assertEqual("1", env["MSSdk"])
+        self.assertEqual(os.getcwd() + "/sdk/include", env["INCLUDE"])
+
+    def test_cargo_links_msvc_targets_with_rust_lld(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            env = build_helper._compiler_env(tmp, msvc=True)
+        self.assertEqual("rust-lld", env["CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER"])
+        self.assertEqual("rust-lld", env["CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_LINKER"])
+
+    def test_cargo_linker_set_by_the_environment_is_kept(self) -> None:
+        ambient = {"CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER": "C:/llvm/lld-link.exe"}
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, ambient):
+            env = build_helper._compiler_env(tmp, msvc=True)
+        self.assertEqual("C:/llvm/lld-link.exe", env["CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER"])
+
+    def test_cargo_still_reaches_path(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"CARGO": "/rust/bin/cargo"}):
+            env = build_helper._compiler_env(tmp, msvc=True)
+        self.assertTrue(env["PATH"].startswith("/rust/bin" + os.pathsep))
+        self.assertEqual(path.join(tmp, ".cargo_home"), env["CARGO_HOME"])
+
+    def test_default_keeps_gnu_variables(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"CC": "/usr/bin/cc"}):
+            env = build_helper._compiler_env(tmp)
+        self.assertNotIn("DISTUTILS_USE_SDK", env)
+        self.assertIn("CC", env)
+
+
+class ClangClCompilerEnvTest(unittest.TestCase):
+    _MSVC_MODULES = (
+        "distutils._msvccompiler",
+        "distutils.compilers.C.msvc",
+        "setuptools._distutils._msvccompiler",
+        "setuptools._distutils.compilers.C.msvc",
+    )
+
+    def setUp(self) -> None:
+        # The toolchain hands over execroot-relative paths; run from a fake execroot.
+        self.execroot = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.execroot)
+        cwd = os.getcwd()
+        os.chdir(self.execroot)
+        self.addCleanup(os.chdir, cwd)
+        for directory in ("llvm/bin", "llvm/include", "llvm/libcxx", "llvm/sysroot/lib", "llvm/resource/lib/windows"):
+            makedirs(directory)
+        self.tmp = path.join(self.execroot, "tmp")
+        makedirs(self.tmp)
+
+    def _env(self, flags: dict[str, list[str]] | None = None, extra: dict[str, str] | None = None) -> dict[str, str]:
+        flags_path = path.join(self.execroot, "clang_cl_flags.json")
+        with open(flags_path, "w") as f:
+            json.dump(flags or {}, f)
+        ambient = {
+            "CC": "llvm/bin/clang-cl.exe",
+            "CXX": "llvm/bin/clang-cl.exe",
+            "AR": "llvm/bin/llvm-lib.exe",
+            "CPP": "cpp",
+            "LDSHARED": "gcc -shared",
+            "PYTHONPATH": "/existing",
+        } | (extra or {})
+        with mock.patch.dict(os.environ, ambient):
+            return build_helper._compiler_env(self.tmp, "__EXECROOT__", toolchain_flags=True, clang_cl_flags=flags_path)
+
+    def _abs(self, *parts: str) -> str:
+        return path.abspath(path.join(*parts))
+
+    def test_tells_setuptools_no_visual_studio_is_needed(self) -> None:
+        env = self._env()
+        for key in ("CC", "CXX", "CPP", "AR", "LDSHARED", "LDCXXSHARED"):
+            self.assertNotIn(key, env)
+        self.assertEqual("1", env["DISTUTILS_USE_SDK"])
+        self.assertEqual("1", env["MSSdk"])
+
+    def test_cargo_links_with_the_toolchains_lld_link(self) -> None:
+        env = self._env(extra={"CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER": "link.exe"})
+        lld_link = self._abs("llvm", "bin", "lld-link.exe")
+        self.assertEqual(lld_link, env["CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER"])
+        self.assertEqual(lld_link, env["CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_LINKER"])
+
+    def test_missing_compiler_fails_clearly(self) -> None:
+        stderr = io.StringIO()
+        with mock.patch.dict(os.environ, {}), mock.patch("sys.stderr", stderr), self.assertRaises(SystemExit):
+            os.environ.pop("CC", None)
+            flags_path = path.join(self.execroot, "clang_cl_flags.json")
+            with open(flags_path, "w") as f:
+                json.dump({}, f)
+            build_helper._compiler_env(self.tmp, toolchain_flags=True, clang_cl_flags=flags_path)
+        self.assertIn("has no c_compile tool", stderr.getvalue())
+
+    def test_toolchain_flags_reach_cl_and_link(self) -> None:
+        env = self._env({
+            "cflags": ["/imsvcllvm/include", "-fPIC", "__EXECROOT__/llvm/include/x.h", "/DFOO"],
+            "cxxflags": ["/imsvcllvm/include", "/clang:-isystem", "/clang:llvm/libcxx"],
+            "ldshared_flags": [
+                "/clang:-Xlinker",
+                "/clang:/DLL",
+                "/clang:-Xlinker",
+                "/clang:/LIBPATH:llvm/sysroot/lib",
+                "-resource-dir=__EXECROOT__/llvm/resource",
+            ],
+        })
+        self.assertEqual(
+            subprocess.list2cmdline([
+                "/imsvc" + self._abs("llvm", "include"),
+                os.getcwd() + "/llvm/include/x.h",
+                "/DFOO",
+                "/clang:-isystem",
+                "/clang:" + self._abs("llvm", "libcxx"),
+            ]),
+            env["CL"],
+        )
+        self.assertEqual(
+            subprocess.list2cmdline([
+                "/LIBPATH:" + self._abs("llvm", "sysroot", "lib"),
+                "/LIBPATH:" + self._abs(os.getcwd() + "/llvm/resource", "lib/windows"),
+            ]),
+            env["_LINK_"],
+        )
+
+    def test_flags_with_spaces_stay_one_argument(self) -> None:
+        makedirs("Program Files/LLVM/include")
+        env = self._env({
+            "cflags": ["/imsvcProgram Files/LLVM/include", "/imsvc__EXECROOT__/Program Files/LLVM/include"],
+            "cxxflags": [],
+            "ldshared_flags": ["/clang:-Xlinker", "/clang:/LIBPATH:C:/Program Files/LLVM/lib"],
+        })
+        include = "/imsvc" + self._abs("Program Files", "LLVM", "include")
+        self.assertEqual(
+            '"{}" "/imsvc{}/Program Files/LLVM/include"'.format(include, os.getcwd()),
+            env["CL"],
+        )
+        self.assertEqual('"/LIBPATH:C:/Program Files/LLVM/lib"', env["_LINK_"])
+
+    def test_sitecustomize_points_every_msvc_module_at_the_toolchain(self) -> None:
+        env = self._env()
+        site_dir = path.join(self.tmp, ".clang_cl_site")
+        self.assertEqual([site_dir, "/existing"], env["PYTHONPATH"].split(os.pathsep))
+
+        # Stand-ins for the stdlib, distutils-hack and setuptools layouts;
+        # setuptools >= 75's _msvccompiler is a shim without _find_exe.
+        fakes = path.join(self.execroot, "fakes")
+        find_exe = "def _find_exe(exe, paths=None):\n    return 'searched:' + exe\n"
+        for name in self._MSVC_MODULES:
+            parts = name.split(".")
+            for depth in range(1, len(parts)):
+                package = path.join(fakes, *parts[:depth])
+                makedirs(package, exist_ok=True)
+                open(path.join(package, "__init__.py"), "a").close()
+            shim = name == "setuptools._distutils._msvccompiler"
+            with open(path.join(fakes, *parts) + ".py", "w") as f:
+                f.write("" if shim else find_exe)
+
+        probe = "\n".join([
+            "import importlib",
+            "for name in {!r}:".format(self._MSVC_MODULES),
+            "    module = importlib.import_module(name)",
+            "    if not hasattr(module, '_find_exe'):",
+            "        print(name, 'shim')",
+            "        continue",
+            "    print(name, module._find_exe('CL.exe'), module._find_exe('link.exe', []), module._find_exe('rc.exe'))",
+        ])
+        # sitecustomize is imported only by site, so run a fresh interpreter;
+        # -s keeps a user site-packages from shadowing the fakes.
+        child_env = {"PYTHONPATH": os.pathsep.join([site_dir, fakes]), "SETUPTOOLS_USE_DISTUTILS": "stdlib"}
+        if "SYSTEMROOT" in os.environ:
+            child_env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
+        output = subprocess.check_output([sys.executable, "-s", "-c", probe], env=child_env, cwd=self.execroot, text=True)
+        clang_cl = self._abs("llvm", "bin", "clang-cl.exe")
+        lld_link = self._abs("llvm", "bin", "lld-link.exe")
+        hooked = "{} " + clang_cl + " " + lld_link + " searched:rc.exe"
+        self.assertEqual(
+            [
+                hooked.format("distutils._msvccompiler"),
+                hooked.format("distutils.compilers.C.msvc"),
+                "setuptools._distutils._msvccompiler shim",
+                hooked.format("setuptools._distutils.compilers.C.msvc"),
+            ],
+            output.splitlines(),
+        )
+
+
+@unittest.skipIf(os.name == "nt", "the rustc wrapper is a script")
+class RemapRustPathsTest(unittest.TestCase):
+    def _echo_rustc(self, tmp: str) -> str:
+        return _make_executable(tmp, "rustc", '#!/bin/sh\nprintf \'%s\\n\' "$@"\n')
+
+    def test_rustc_gets_the_remap_before_its_args(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {"RUSTC": self._echo_rustc(tmp), "RUSTFLAGS": "-g"}
+            build_helper._remap_rust_paths(env, tmp, "/sandbox/execroot")
+            argv = _run_wrapper(env["RUSTC"], ["--crate-name", "x"])
+        self.assertEqual(["--remap-path-prefix=/sandbox/execroot=.", "--crate-name", "x"], argv)
+        self.assertEqual("-g", env["RUSTFLAGS"])
+        self.assertNotIn("CARGO_ENCODED_RUSTFLAGS", env)
+        self.assertNotIn("CARGO_BUILD_RUSTFLAGS", env)
+
+    def test_remap_wraps_the_cross_sysroot_wrapper(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            target_rustc = path.join(tmp, "target_tc", "bin", "rustc")
+            makedirs(path.dirname(target_rustc))
+            self._echo_rustc(path.dirname(target_rustc))
+            makedirs(path.join(tmp, "target_tc", "lib", "rustlib"))
+            host_sysroot = path.join(tmp, "host_sysroot")
+            makedirs(path.join(host_sysroot, "lib", "rustlib"))
+            env = {"CC": "/wrap/cc", "RUSTC": target_rustc, "RULES_PY_RUST_HOST_SYSROOT": host_sysroot}
+            # Same order as main().
+            build_helper._configure_cargo_cross_env(env, tmp, "linux", "aarch64", "glibc")
+            build_helper._remap_rust_paths(env, tmp, "/sandbox/execroot")
+            argv = _run_wrapper(env["RUSTC"], ["-vV"])
+            merged = path.join(tmp, ".rust_sysroot")
+        self.assertEqual(["--sysroot", merged, "--remap-path-prefix=/sandbox/execroot=.", "-vV"], argv)
+
+    def test_without_rustc_nothing_is_wrapped(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {}
+            build_helper._remap_rust_paths(env, tmp, "/sandbox/execroot")
+        self.assertEqual({}, env)
+
+
+class RemapRustPathsWindowsTest(unittest.TestCase):
+    def _remap(self, env: dict[str, str]) -> dict[str, str]:
+        with mock.patch.object(os, "name", "nt"):
+            build_helper._remap_rust_paths(env, "unused", "C:/sandbox/execroot")
+        return env
+
+    def test_remap_extends_the_rustflags_the_build_set(self) -> None:
+        env = self._remap({"RUSTFLAGS": "-C target-feature=+crt-static"})
+        self.assertEqual(
+            "-C\x1ftarget-feature=+crt-static\x1f--remap-path-prefix=C:/sandbox/execroot=.",
+            env["CARGO_ENCODED_RUSTFLAGS"],
+        )
+
+    def test_remap_extends_encoded_rustflags(self) -> None:
+        env = self._remap({"CARGO_ENCODED_RUSTFLAGS": "-g"})
+        self.assertEqual("-g\x1f--remap-path-prefix=C:/sandbox/execroot=.", env["CARGO_ENCODED_RUSTFLAGS"])
+
+    def test_without_rustflags_the_package_keeps_its_own(self) -> None:
+        self.assertEqual({"RUSTC": "rustc.exe"}, self._remap({"RUSTC": "rustc.exe"}))
+
+
+class OpenBuildLogTest(unittest.TestCase):
+    def test_backend_output_that_is_not_utf8_is_read_back(self) -> None:
+        with build_helper._open_build_log() as log:
+            subprocess.run(
+                [sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'before \\xff after')"],
+                stdout=log,
+                check=True,
+            )
+            log.seek(0)
+            self.assertEqual("before \ufffd after", log.read())
+
+
+class StabilizeSbomsTest(unittest.TestCase):
+    _SBOM = "pkg-1.0.dist-info/sboms/pkg.cyclonedx.json"
+    _RECORD = "pkg-1.0.dist-info/RECORD"
+
+    def _write_wheel(self, directory: str, source_root: str) -> str:
+        sbom = '{"bom-ref": "path+file://%s#pkg@1.0"}' % source_root
+        wheel = path.join(directory, "pkg-1.0-cp312-cp312-linux_x86_64.whl")
+        with zipfile.ZipFile(wheel, "w") as zf:
+            zf.writestr("pkg/__init__.py", "")
+            zf.writestr(self._SBOM, sbom)
+            zf.writestr(
+                self._RECORD,
+                "pkg/__init__.py,sha256=x,0\n{},sha256=y,{}\n{},,\n".format(self._SBOM, len(sbom), self._RECORD),
+            )
+        return wheel
+
+    def test_source_url_is_percent_encoded_like_cargo(self) -> None:
+        self.assertEqual("file:///s%20b/x%23y", build_helper._sbom_source_url("/s b/x#y"))
+        self.assertEqual("file:///C:/a%20b/pkg", build_helper._sbom_source_url("C:\\a b\\pkg"))
+
+    def test_source_root_becomes_its_basename(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            first = self._write_wheel(tmp, "/sandbox/1/worktree/pkg-1.0")
+            build_helper._stabilize_sboms(first, "/sandbox/1/worktree/pkg-1.0")
+            with zipfile.ZipFile(first) as zf:
+                first_sbom = zf.read(self._SBOM)
+                record = zf.read(self._RECORD).decode()
+                names = zf.namelist()
+            os.remove(first)
+            second = self._write_wheel(tmp, "/sandbox/2/worktree/pkg-1.0")
+            build_helper._stabilize_sboms(second, "/sandbox/2/worktree/pkg-1.0")
+            with zipfile.ZipFile(second) as zf:
+                second_sbom = zf.read(self._SBOM)
+        self.assertEqual(b'{"bom-ref": "path+file:///pkg-1.0#pkg@1.0"}', first_sbom)
+        self.assertEqual(first_sbom, second_sbom)
+        self.assertEqual(["pkg/__init__.py", self._SBOM, self._RECORD], names)
+        digest = base64.urlsafe_b64encode(hashlib.sha256(first_sbom).digest()).rstrip(b"=").decode()
+        self.assertIn("{},sha256={},{}\n".format(self._SBOM, digest, len(first_sbom)), record)
+        self.assertIn("pkg/__init__.py,sha256=x,0\n", record)
+
+    def test_wheel_without_the_source_root_is_untouched(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            wheel = self._write_wheel(tmp, "/elsewhere/pkg-1.0")
+            with open(wheel, "rb") as f:
+                before = f.read()
+            build_helper._stabilize_sboms(wheel, "/sandbox/worktree/pkg-1.0")
+            with open(wheel, "rb") as f:
+                self.assertEqual(before, f.read())
 
 
 if __name__ == "__main__":

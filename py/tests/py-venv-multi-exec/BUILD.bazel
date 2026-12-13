@@ -3,6 +3,7 @@ load("//py:defs.bzl", "py_library", "py_venv")
 load("//py/private/py_venv:defs.bzl", "py_venv_exec_test")
 load("//py/tests:analysis_failure_test.bzl", "analysis_failure_test")
 load(":env_inherit_test.bzl", "contextual_keys_not_inherited_test", "env_inherit_test")
+load(":executable_name_test.bzl", "windows_executable_name_test")
 load(":freethreaded_flag_test.bzl", "freethreaded_flag_test")
 load(":runfiles_mapping.bzl", "runfiles_mapping")
 
@@ -361,12 +362,14 @@ py_venv_exec_test(
 py_venv_exec_test(
     name = "test_wheel_a",
     main = "entry_wheel.py",
+    tags = ["skip-on-windows"],
     venv = ":shared_venv",
 )
 
 py_venv_exec_test(
     name = "test_wheel_b",
     main = "entry_wheel.py",
+    tags = ["skip-on-windows"],
     venv = ":shared_venv",
 )
 
@@ -473,6 +476,27 @@ contextual_keys_not_inherited_test(
     target_under_test = ":_env_inherit_contextual_inner",
 )
 
+# A launcher built for Windows carries the `.exe` that Windows needs to start it.
+platform(
+    name = "windows_x86_64",
+    constraint_values = [
+        "@platforms//os:windows",
+        "@platforms//cpu:x86_64",
+    ],
+)
+
+py_venv_exec_test(
+    name = "_windows_executable_name_inner",
+    main = "entry_a.py",
+    tags = ["manual"],
+    venv = ":shared_venv",
+)
+
+windows_executable_name_test(
+    name = "test_windows_executable_name",
+    target_under_test = ":_windows_executable_name_inner",
+)
+
 # `main` is decoupled from the venv's `srcs` — the launcher attaches
 # `main` to its own runfiles, independent of the venv's source closure.
 # `entry_outside_srcs.py` is intentionally NOT in `:shared_venv.srcs`
@@ -481,6 +505,7 @@ contextual_keys_not_inherited_test(
 py_venv_exec_test(
     name = "test_main_outside_srcs",
     main = "entry_outside_srcs.py",
+    tags = ["skip-on-windows"],
     venv = ":shared_venv",
 )
 

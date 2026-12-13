@@ -1,0 +1,61 @@
+load("@bazel_lib//lib:transitions.bzl", "platform_transition_filegroup")
+load("@rules_py//py:defs.bzl", "py_test")
+load("@rules_py//uv:defs.bzl", "gazelle_python_manifest")
+
+# pywin32 and pywinpty ship wheels only for Windows (pywinpty also an sdist),
+# so off Windows neither has a wheel for the indexing platform. The test pins
+# that both packages are still indexed, from a fallback wheel rather than an
+# sdist build.
+#
+# If pywin32's chain ends at `whl_missing`, the manifest is incompatible, and
+# a wildcard build skips `:test` with it. test.sh names `:test`, which makes
+# that an error.
+gazelle_python_manifest(
+    name = "gazelle_manifest",
+    hub = "pypi_foreign_only_wheel",
+    venvs = ["uv_gazelle_foreign_only_wheel"],
+)
+
+py_test(
+    name = "test",
+    srcs = ["__test__.py"],
+    args = ["$(location :gazelle_manifest)"],
+    data = [":gazelle_manifest"],
+    main = "__test__.py",
+)
+
+genrule(
+    name = "indexing_probe_src",
+    outs = ["indexing_probe.txt"],
+    cmd = select({
+        "@rules_py//uv/private/gazelle_manifest:is_indexing": "echo indexing > $@",
+        "//conditions:default": "echo not-indexing > $@",
+    }),
+)
+
+# The same probe across an exec edge, as the build dependencies of a package
+# built from source while indexing are: those must not take the fallback.
+genrule(
+    name = "exec_probe_src",
+    outs = ["exec_probe.txt"],
+    cmd = "cp $(location :indexing_probe_src) $@",
+    tools = [":indexing_probe_src"],
+)
+
+# Depends on the macro's `_{name}_{hub}_{venv}` platform naming.
+platform_transition_filegroup(
+    name = "probes",
+    srcs = [
+        ":exec_probe_src",
+        ":indexing_probe_src",
+    ],
+    target_platform = ":_gazelle_manifest_pypi_foreign_only_wheel_uv_gazelle_foreign_only_wheel",
+)
+
+py_test(
+    name = "platform_test",
+    srcs = ["platform_test.py"],
+    args = ["$(locations :probes)"],
+    data = [":probes"],
+    main = "platform_test.py",
+)

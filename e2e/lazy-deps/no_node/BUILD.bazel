@@ -1,0 +1,46 @@
+"""Deps without a `.lazy` node, which build without --@rules_py//py:enable_lazy_deps.
+
+test.sh builds them with the flag off; with it on they need the nodes, so they
+are `manual`.
+"""
+
+load("@rules_py//py:defs.bzl", "py_library", "py_test")
+load("@rules_python//python:defs.bzl", rules_python_py_library = "py_library")
+
+py_test(
+    name = "other_package_test",
+    srcs = ["no_node_test.py"],
+    main = "no_node_test.py",
+    tags = ["manual"],
+    deps = ["//no_node/rp"],
+)
+
+py_library(
+    name = "lib",
+    tags = ["manual"],
+    deps = ["//no_node/rp"],
+)
+
+py_test(
+    name = "through_library_test",
+    srcs = ["no_node_test.py"],
+    main = "no_node_test.py",
+    tags = ["manual"],
+    deps = [":lib"],
+)
+
+py_test(
+    name = "declared_later_test",
+    srcs = ["no_node_test.py"],
+    main = "no_node_test.py",
+    tags = ["manual"],
+    deps = [
+        ":later",
+        "//no_node/rp",
+    ],
+)
+
+rules_python_py_library(
+    name = "later",
+    tags = ["manual"],
+)
