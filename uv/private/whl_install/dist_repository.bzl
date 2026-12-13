@@ -41,10 +41,11 @@ def _whl_dist_impl(rctx):
         rctx,
         rctx.path(basename),
         basename,
-        dist_info_name_differs = rctx.attr.dist_info_name_differs,
+        rctx.attr.exclude_glob,
+        rctx.attr.carry_record_paths,
     )
 
-    rctx.file("BUILD.bazel", content = """load("@aspect_rules_py//uv/private/whl_install:rule.bzl", "whl_dist")
+    rctx.file("BUILD.bazel", content = """load("@rules_py//uv/private/whl_install:rule.bzl", "whl_dist")
 
 whl_dist(
     name = "whl",
@@ -70,10 +71,8 @@ exports_files(
         # for every wheel (unlike record_paths): exclude_glob only removes
         # site-packages files, so the prefix data tree is never re-derived.
         data_files = _attr("data_files", meta.data_files),
-        # Only carried when a consuming package applies exclude_glob: whl_install
-        # re-derives the layout from these after exclusion. Kept off every other
-        # wheel so the common case doesn't pay for a full RECORD path list.
-        record_paths = _attr("record_paths", meta.record_paths) if rctx.attr.carry_record_paths else "",
+        # Only carried when consumers disagree on exclude_glob.
+        record_paths = _attr("record_paths", meta.record_paths),
     ))
 
     # Hashless wheels record the discovered checksum so a re-fetch stays
@@ -95,15 +94,11 @@ whl_dist = repository_rule(
             mandatory = True,
             doc = "The wheel's file name; also the on-disk output name.",
         ),
-        "carry_record_paths": attr.bool(
-            doc = "Emit the retained RECORD paths so whl_install can re-derive " +
-                  "the layout after exclude_glob. Set only for wheels of packages " +
-                  "that declare exclude_glob.",
+        "exclude_glob": attr.string_list(
+            doc = "Exclusions shared by every consumer of this wheel.",
         ),
-        "dist_info_name_differs": attr.bool(
-            doc = "Read the `.dist-info` name out of the archive rather than the " +
-                  "filename, for a wheel that spells the two differently. Set from " +
-                  "`uv.package_quirks(dist_info_name_differs = True)`.",
+        "carry_record_paths": attr.bool(
+            doc = "Emit RECORD paths when consumers require different exclusions.",
         ),
     },
     # Match http_file: the URL-derived canonical_id depends on this env var, so

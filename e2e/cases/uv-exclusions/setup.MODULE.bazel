@@ -1,4 +1,4 @@
-uv = use_extension("@aspect_rules_py//uv:extensions.bzl", "uv")
+uv = use_extension("@rules_py//uv:extensions.bzl", "uv")
 uv.declare_hub(hub_name = "pypi_uv_exclusions")
 uv.project(
     hub_name = "pypi_uv_exclusions",
@@ -14,12 +14,14 @@ uv.override_package(
         "cowsay-6.0.dist-info/LICENSE.txt",
     ],
     lock = "//uv-exclusions:uv.lock",
-    post_install_patch_strip = 1,
     post_install_patches = ["//uv-exclusions/patches:nested_test.patch"],
 )
 uv.override_package(
     name = "googleapis-common-protos",
-    exclude_glob = ["google/**/*.proto"],
+    exclude_glob = [
+        "google/**/*.proto",
+        "google/gapic",
+    ],
 )
 
 # charset-normalizer is a native, multi-platform wheel: excluding a sibling
@@ -33,5 +35,6 @@ uv.override_package(
 use_repo(
     uv,
     "pypi_uv_exclusions",
+    "whl__googleapis_common_protos__702216f78610bb51",
     "whl_install__exclusions__cowsay__6_0",
 )

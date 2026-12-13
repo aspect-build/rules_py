@@ -13,7 +13,7 @@ would let one project's install configuration decide another's.
 is normalized and so implies a `.dist-info` the archive contradicts anyway.
 """
 
-uv = use_extension("@aspect_rules_py//uv:extensions.bzl", "uv")
+uv = use_extension("@rules_py//uv:extensions.bzl", "uv")
 uv.declare_hub(hub_name = "pypi_dist_info_case_1394")
 uv.project(
     hub_name = "pypi_dist_info_case_1394",

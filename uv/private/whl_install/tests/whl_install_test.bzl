@@ -5,7 +5,7 @@ load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("//py/private:providers.bzl", "PyWheelsInfo")
 load("//py/tools/unpack:exclude_glob_test_vectors.bzl", "CACHE_SOURCE_VECTORS", "EXCLUDE_GLOB_VECTORS", "RECORD_PATH_EXCLUDE_VECTORS")
 load("//uv/private:source_built_wheel.bzl", "SourceBuiltWheelInfo")
-load("//uv/private/whl_install:metadata.bzl", "cache_source_path", "canonical_version", "data_directory_for", "data_scheme_segments", "data_segments_contained", "exclude_glob_matches", "metadata_directory_hint", "native_roots_for_segments", "parse_console_script", "parse_exclude_glob", "parse_record", "parse_record_path", "record_path_excluded", "site_packages_segments")
+load("//uv/private/whl_install:metadata.bzl", "cache_source_path", "canonical_version", "data_directory_for", "data_scheme_segments", "data_segments_contained", "derive_layout", "exclude_glob_matches", "metadata_directory_hint", "native_roots_for_segments", "parse_console_script", "parse_exclude_glob", "parse_record", "parse_record_path", "record_path_excluded", "site_packages_segments")
 load("//uv/private/whl_install:repository.bzl", "compatible_python_tags", "select_key", "sort_select_arms", "source_specificity")
 load("//uv/private/whl_install:rule.bzl", "pyc_compile_version_compatible", "source_built_wheel", "whl_dist", "whl_install")
 
@@ -316,6 +316,47 @@ def _native_roots_test_impl(ctx):
     return unittest.end(env)
 
 native_roots_test = unittest.make(_native_roots_test_impl)
+
+def _derive_layout_test_impl(ctx):
+    env = unittest.begin(ctx)
+
+    layout = derive_layout([path.split("/") for path in [
+        "regular/__init__.py",
+        "regular/mod.py",
+        "regular/_speedups.so",
+        "single.py",
+        "google/top.py",
+        "google/cloud/storage/__init__.py",
+        "google/cloud/storage/blob.py",
+        "google/cloud/storage/_native.cpython-311-darwin.so",
+        "google/cloud/aux/helper.py",
+        "foo.libs/libbar.so",
+        "pkg-1.0.dist-info/METADATA",
+        "legacy.egg-info/PKG-INFO",
+    ]])
+    asserts.equals(env, ["foo.libs", "google", "legacy.egg-info", "pkg-1.0.dist-info", "regular", "single.py"], layout.top_levels)
+    asserts.equals(env, ["foo.libs", "google", "regular"], layout.top_level_dirs)
+    asserts.equals(env, ["foo.libs", "google"], layout.namespace_top_levels)
+
+    # Each namespace path descends to its shallowest concrete prefix: a
+    # directory with an `__init__.py`, or the file itself.
+    asserts.equals(env, [
+        "foo.libs/libbar.so",
+        "google/cloud/aux/helper.py",
+        "google/cloud/storage",
+        "google/top.py",
+    ], layout.namespace_entries)
+    asserts.equals(env, ["google/cloud", "google/cloud/aux"], layout.namespace_dirs)
+    asserts.equals(env, ["google/cloud/storage"], layout.regular_roots)
+    asserts.equals(env, ["foo.libs", "google", "google/cloud", "google/cloud/storage", "regular"], layout.native_roots)
+
+    empty = derive_layout([])
+    for field in ["top_levels", "top_level_dirs", "namespace_top_levels", "namespace_entries", "namespace_dirs", "regular_roots", "native_roots"]:
+        asserts.equals(env, [], getattr(empty, field), field)
+
+    return unittest.end(env)
+
+derive_layout_test = unittest.make(_derive_layout_test_impl)
 
 def _console_script_test_impl(ctx):
     env = unittest.begin(ctx)
@@ -653,51 +694,16 @@ def _metadata_selection_test_impl(ctx):
             "data file '{}' from an inactive platform wheel leaked into the selected wheel's surface".format(leaked),
         )
 
-    # Shared by the preserve-path and data-file guard assertions below; both are
-    # opt-in per fixture, so the lookup happens once when either is requested.
-    argv = []
-    install_inputs = []
-    if ctx.attr.expected_preserve_paths or ctx.attr.expected_verified_data_files:
+    if ctx.attr.expected_preserve_paths:
         build_actions = [a for a in target.actions if a.mnemonic == "WhlInstall"]
         asserts.equals(env, 1, len(build_actions), "expected exactly one WhlInstall action")
         argv = build_actions[0].argv
-        install_inputs = build_actions[0].inputs.to_list()
-
-    if ctx.attr.expected_preserve_paths:
         preserve_paths = [
             argv[i + 1]
             for i in range(len(argv) - 1)
             if argv[i] == "--preserve-path"
         ]
         asserts.equals(env, ctx.attr.expected_preserve_paths, preserve_paths)
-
-    # The patch guard forwards the pre-patch data set to the unpacker, which
-    # rejects a patch that adds or removes one. The set travels as a manifest
-    # file, not argv, and passing it is what arms the guard — so assert on the
-    # written content and on the install action actually consuming it.
-    if ctx.attr.expected_verified_data_files:
-        manifests = [
-            a
-            for a in target.actions
-            if a.mnemonic == "FileWrite" and a.outputs.to_list()[0].basename.endswith(".data_files.txt")
-        ]
-        asserts.equals(env, 1, len(manifests), "expected exactly one data-file manifest")
-        asserts.equals(
-            env,
-            "".join([path + "\n" for path in ctx.attr.expected_verified_data_files]),
-            manifests[0].content,
-        )
-        manifest = manifests[0].outputs.to_list()[0]
-        asserts.true(
-            env,
-            manifest.path in argv,
-            "expected the install action to read the data-file manifest",
-        )
-        asserts.true(
-            env,
-            manifest in install_inputs,
-            "expected the data-file manifest to be an input of the install action",
-        )
 
     return analysistest.end(env)
 
@@ -715,7 +721,6 @@ _metadata_selection_test = analysistest.make(
         "leaked_console_scripts": attr.string_list(),
         "leaked_data_files": attr.string_list(),
         "expected_preserve_paths": attr.string_list(),
-        "expected_verified_data_files": attr.string_list(),
     },
 )
 
@@ -1008,7 +1013,6 @@ def metadata_selection_test_suite(name):
         expected_namespace_top_levels = _NAMESPACE_TOP_LEVELS[_MACOS_WHL],
         expected_native_roots = _NATIVE_ROOTS[_MACOS_WHL],
         expected_preserve_paths = _PATCHED_PRESERVE_PATHS,
-        expected_verified_data_files = _DATA_FILES[_MACOS_WHL],
         expected_top_levels = _PATCHED_TOP_LEVELS[_MACOS_WHL],
         expected_top_level_dirs = _TOP_LEVEL_DIRS[_MACOS_WHL],
         leaked_console_scripts = [],
@@ -1209,6 +1213,10 @@ def whl_install_suite():
     unittest.suite(
         "native_roots_tests",
         native_roots_test,
+    )
+    unittest.suite(
+        "derive_layout_tests",
+        derive_layout_test,
     )
     unittest.suite(
         "console_script_tests",

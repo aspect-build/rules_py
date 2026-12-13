@@ -1,8 +1,9 @@
 """Unit tests for helpers in defs.bzl"""
 
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
-load("//uv/private/extension:defs.bzl", "dedupe_shared_installs", "parse_declared_console_script", "quirked_bdists", "shared_install_key")
-load("//uv/private/extension:lockfile.bzl", "url_basename")
+load("//uv/private/extension:defs.bzl", "dedupe_shared_installs", "map_scc_installs", "parse_declared_console_script", "shared_bdist_exclusions", "shared_install_key")
+load("//uv/private/extension:graph_utils.bzl", "collect_build_deps")
+load("//uv/private/extension:lockfile.bzl", "DYNAMIC_VERSION", "build_marker_graph", "normalize_deps", "url_basename")
 
 def _url_basename_test_impl(ctx):
     env = unittest.begin(ctx)
@@ -53,6 +54,32 @@ def _url_basename_test_impl(ctx):
 
 url_basename_test = unittest.make(_url_basename_test_impl)
 
+def _dynamic_version_test_impl(ctx):
+    env = unittest.begin(ctx)
+
+    # uv.lock records of source trees with `dynamic = ["version"]` have no `version`.
+    lock = {"package": [
+        {"name": "app", "source": {"editable": "."}, "dependencies": [{"name": "lib"}]},
+        {"name": "lib", "source": {"editable": "lib"}, "dependencies": [{"name": "six"}]},
+        {"name": "six", "version": "1.17.0", "source": {"registry": "https://pypi.org/simple"}},
+    ]}
+
+    default_versions, package_versions, lock = normalize_deps("lock", lock)
+    asserts.equals(env, ("lock", "lib", DYNAMIC_VERSION, "__base__"), default_versions["lib"])
+    asserts.equals(env, {DYNAMIC_VERSION: 1}, package_versions["app"])
+    asserts.equals(env, DYNAMIC_VERSION, lock["package"][0]["dependencies"][0]["version"])
+
+    graph = build_marker_graph("lock", lock)
+    asserts.equals(env, {
+        ("lock", "app", DYNAMIC_VERSION, "__base__"): {("lock", "lib", DYNAMIC_VERSION, "__base__"): {"": 1}},
+        ("lock", "lib", DYNAMIC_VERSION, "__base__"): {("lock", "six", "1.17.0", "__base__"): {"": 1}},
+        ("lock", "six", "1.17.0", "__base__"): {},
+    }, graph)
+
+    return unittest.end(env)
+
+dynamic_version_test = unittest.make(_dynamic_version_test_impl)
+
 def _declared_console_script_test_impl(ctx):
     env = unittest.begin(ctx)
 
@@ -78,7 +105,8 @@ def _install_cfg(
         sbuild = None,
         post_install_patches = [],
         extra_deps = [],
-        extra_data = []):
+        extra_data = [],
+        testonly = False):
     return struct(
         whls = whls,
         exclude_glob = exclude_glob,
@@ -86,6 +114,7 @@ def _install_cfg(
         post_install_patches = post_install_patches,
         extra_deps = extra_deps,
         extra_data = extra_data,
+        testonly = testonly,
     )
 
 def _shared_install_key_test_impl(ctx):
@@ -114,6 +143,9 @@ def _shared_install_key_test_impl(ctx):
         False,
         key == shared_install_key(_install_cfg(ordered, exclude_glob = ["**/*.pyi"])),
     )
+
+    # Test-only installs must never be shared with unrestricted installs.
+    asserts.equals(env, False, key == shared_install_key(_install_cfg(ordered, testonly = True)))
 
     # Project-local inputs are never shareable.
     asserts.equals(env, None, shared_install_key(_install_cfg(ordered, sbuild = "@sdist_build__x//:whl")))
@@ -157,83 +189,88 @@ def _dedupe_shared_installs_test_impl(ctx):
 
 dedupe_shared_installs_test = unittest.make(_dedupe_shared_installs_test_impl)
 
-def _quirk(name, version = "", dist_info_name_differs = False):
-    """One `uv.package_quirks` tag. An unset `version` is the empty string."""
-    return struct(
-        name = name,
-        version = version,
-        dist_info_name_differs = dist_info_name_differs,
-    )
-
-_QUIRK_BDISTS = {
-    "whl__actioneer__aaa": ("actioneer", "0.0.1"),
-    "whl__actioneer__bbb": ("actioneer", "0.0.2"),
-    "whl__cowsay__ccc": ("cowsay", "6.0"),
-}
-
-def _quirked_bdists_test_impl(ctx):
+def _shared_bdist_exclusions_test_impl(ctx):
     env = unittest.begin(ctx)
 
-    # A versioned quirk selects that release's wheels and no others, so a later
-    # release built by conforming tooling stops paying for it.
-    quirks = quirked_bdists(
-        [_quirk("actioneer", version = "0.0.1", dist_info_name_differs = True)],
-        _QUIRK_BDISTS,
-    )
-    asserts.equals(env, ["whl__actioneer__aaa"], sorted(quirks.wheels.keys()))
-    asserts.true(env, quirks.wheels["whl__actioneer__aaa"].dist_info_name_differs)
-    asserts.equals(env, [], quirks.unmatched)
+    def whls(*names):
+        return {name + ".whl": "@{}//:whl".format(name) for name in names}
 
-    # An omitted version applies to every release.
-    quirks = quirked_bdists(
-        [_quirk("actioneer", dist_info_name_differs = True)],
-        _QUIRK_BDISTS,
-    )
-    asserts.equals(
-        env,
-        ["whl__actioneer__aaa", "whl__actioneer__bbb"],
-        sorted(quirks.wheels.keys()),
-    )
+    mapped = shared_bdist_exclusions({
+        # Same globs in a different order, with a duplicate: still agreeing.
+        "a1": _install_cfg(whls("whl__a"), exclude_glob = ["**/*.rst", "**/tests"]),
+        "a2": _install_cfg(whls("whl__a"), exclude_glob = ["**/tests", "**/*.rst", "**/tests"]),
+        # Different globs: conflicting.
+        "b1": _install_cfg(whls("whl__b"), exclude_glob = ["**/tests"]),
+        "b2": _install_cfg(whls("whl__b", "whl__c")),
+        # A missing wheel label (unresolved bdist) is skipped.
+        "c1": _install_cfg({"none.whl": None}),
+    })
 
-    # The tag spells the package however the user does; the lock is normalized.
-    quirks = quirked_bdists([_quirk("Actioneer", dist_info_name_differs = True)], _QUIRK_BDISTS)
-    asserts.equals(env, 2, len(quirks.wheels))
-
-    # Declaring a quirk for a package no lock resolves is inert rather than an
-    # error, so a shared module can record what it knows about the ecosystem.
-    quirks = quirked_bdists(
-        [
-            _quirk("nonesuch", dist_info_name_differs = True),
-            _quirk("actioneer", version = "9.9.9", dist_info_name_differs = True),
-        ],
-        _QUIRK_BDISTS,
-    )
-    asserts.equals(env, {}, quirks.wheels)
-    asserts.equals(env, [("actioneer", "9.9.9"), ("nonesuch", None)], quirks.unmatched)
-
-    # A quirk left at its default selects the wheel but asserts nothing about it.
-    quirks = quirked_bdists([_quirk("cowsay")], _QUIRK_BDISTS)
-    asserts.false(env, quirks.wheels["whl__cowsay__ccc"].dist_info_name_differs)
-
-    # Two modules declaring the same package agree by union, so a build that
-    # pulls in both an internal registry and a public one cannot deadlock on it.
-    quirks = quirked_bdists(
-        [
-            _quirk("actioneer", version = "0.0.1"),
-            _quirk("actioneer", version = "0.0.1", dist_info_name_differs = True),
-        ],
-        _QUIRK_BDISTS,
-    )
-    asserts.true(env, quirks.wheels["whl__actioneer__aaa"].dist_info_name_differs)
+    asserts.equals(env, {
+        "whl__a": ["**/*.rst", "**/tests"],
+        "whl__c": [],
+    }, mapped.exclusions)
+    asserts.equals(env, {"whl__b": True}, mapped.conflicting)
 
     return unittest.end(env)
 
-quirked_bdists_test = unittest.make(_quirked_bdists_test_impl)
+shared_bdist_exclusions_test = unittest.make(_shared_bdist_exclusions_test_impl)
+
+def _map_scc_installs_transitive_cycle_test_impl(ctx):
+    env = unittest.begin(ctx)
+    r, a, b = [("proj", name, "1", "__base__") for name in ["r", "a", "b"]]
+    windows = "sys_platform == 'win32'"
+    shared = "//overrides:shared"
+    entries, members, deps = collect_build_deps({
+        r: {a: {"": 1}},
+        a: {b: {windows: 1}},
+        b: {a: {"": 1}},
+    })
+    mapped = map_scc_installs(members, {r: "@r//:install", a: shared, b: shared})
+
+    # R reaches A through an SCC edge, not A's package root. Its own install
+    # cannot protect the shared override if B overwrites A's no-op marker.
+    asserts.equals(
+        env,
+        {a: {shared: {"": 1, windows: 1}}},
+        {dep: mapped[entries[dep]] for dep in deps[entries[r]]},
+    )
+    return unittest.end(env)
+
+map_scc_installs_transitive_cycle_test = unittest.make(_map_scc_installs_transitive_cycle_test_impl)
+
+def _map_scc_installs_conditional_union_test_impl(ctx):
+    env = unittest.begin(ctx)
+    a, b = [("proj", name, "1", "__base__") for name in ["a", "b"]]
+    extra = ("proj", "a", "1", "extra")
+    linux = "sys_platform == 'linux'"
+    windows = "sys_platform == 'win32'"
+    shared = "//overrides:shared"
+    members = {
+        "cycle": {a: {linux: 1}, b: {windows: 1}, extra: {"": 1}},
+        "extra_only": {extra: {"": 1}},
+    }
+    mapped = map_scc_installs(members, {a: shared, b: shared})
+
+    asserts.equals(env, {
+        "cycle": {shared: {linux: 1, windows: 1}},
+        "extra_only": {},
+    }, mapped)
+
+    # The merge must not add B's markers to A's original marker dictionary.
+    asserts.equals(env, {linux: 1}, members["cycle"][a])
+    return unittest.end(env)
+
+map_scc_installs_conditional_union_test = unittest.make(_map_scc_installs_conditional_union_test_impl)
 
 def defs_test_suite():
     unittest.suite(
         "url_basename_tests",
         url_basename_test,
+    )
+    unittest.suite(
+        "dynamic_version_tests",
+        dynamic_version_test,
     )
     unittest.suite(
         "declared_console_script_tests",
@@ -248,6 +285,11 @@ def defs_test_suite():
         dedupe_shared_installs_test,
     )
     unittest.suite(
-        "quirked_bdists_tests",
-        quirked_bdists_test,
+        "shared_bdist_exclusions_tests",
+        shared_bdist_exclusions_test,
+    )
+    unittest.suite(
+        "map_scc_installs_tests",
+        map_scc_installs_transitive_cycle_test,
+        map_scc_installs_conditional_union_test,
     )

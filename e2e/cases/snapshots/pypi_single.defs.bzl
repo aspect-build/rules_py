@@ -11,7 +11,7 @@ def compatible_with(venvs, extra_constraints = []):
         Label("//dep_group:" + it): extra_constraints
         for it in venvs
     } | {
-        "//conditions:default": ["@platforms//:incompatible"],
+        "//conditions:default": [Label("//dep_group:_unknown_group")],
     }
 
 def incompatible_with(venvs, extra_constraints = []):
@@ -28,8 +28,8 @@ def incompatible_with(venvs, extra_constraints = []):
 
 _DEPS_BY_GROUP = {
     "single_project_hub": [
-        "@@aspect_rules_py++uv+pypi_single//cowsay:pkg",
-        "@@aspect_rules_py++uv+pypi_single//single_project_hub:pkg",
+        "@@rules_py++uv+pypi_single//cowsay:pkg",
+        "@@rules_py++uv+pypi_single//single_project_hub:pkg",
     ],
 }
 

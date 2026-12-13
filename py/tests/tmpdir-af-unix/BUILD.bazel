@@ -12,6 +12,7 @@ py_library(
 py_pytest_test(
     name = "pytest_af_unix_test",
     srcs = ["pytest_af_unix_test.py"],
+    tags = ["skip-on-windows"],
     deps = [
         ":af_unix_probe",
         "@pypi//pytest",
@@ -29,4 +30,13 @@ py_test(
     srcs = ["raw_af_unix_test.py"],
     main = "raw_af_unix_test.py",
     deps = [":af_unix_probe"],
+)
+
+# The driver resolves its test files from runfiles, so a same-named source in
+# the caller's working directory cannot shadow them.
+py_test(
+    name = "unittest_cwd_independence_test",
+    srcs = ["unittest_cwd_independence_test.py"],
+    data = [":unittest_af_unix_test"],
+    env = {"UNITTEST_BIN": "$(rootpath :unittest_af_unix_test)"},
 )

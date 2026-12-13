@@ -1,0 +1,17 @@
+module(name = "local_sha256sums")
+
+bazel_dep(name = "rules_py")
+local_path_override(
+    module_name = "rules_py",
+    path = "../../..",
+)
+
+# The base_url is unreachable: the release index must come from the local file.
+interpreters = use_extension("@rules_py//py:extensions.bzl", "python_interpreters")
+interpreters.configure(
+    base_url = "https://example.invalid/pbs",
+    releases = ["20260303"],
+    sha256sums = {"20260303": "//:SHA256SUMS"},
+)
+interpreters.toolchain(python_version = "3.14")
+use_repo(interpreters, "python_interpreters")

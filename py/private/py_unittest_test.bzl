@@ -3,7 +3,7 @@
 # unittest_main.py, which imports each file exactly once under a unique module
 # name.
 
-load("//py/private:py_library.bzl", "py_library")
+load("//py/private:py_library_macro.bzl", "py_library")
 load(
     "//py/private/py_venv:defs.bzl",
     "py_binary_with_venv",
@@ -24,6 +24,7 @@ def _unittest_main_impl(ctx):
         # the substitution.
         substitutions = {
             "test_files: list[str] = []": "test_files: list[str] = " + repr(sorted(test_files)),
+            'workspace_name: str = ""': "workspace_name: str = " + repr(ctx.workspace_name),
         },
     )
 
@@ -92,6 +93,8 @@ def py_unittest_test(
         testonly = True,
         tags = tags,
         deps = [Label("//py/private/launcher_env")],
+        # Generated code; not the caller's to type check.
+        type_check = False,
     )
 
     py_binary_with_venv(

@@ -16,6 +16,7 @@ py_test(
         ".",
     ],
     main = "test.py",
+    tags = ["skip-on-windows"],
     deps = [
         "@pypi//cowsay",
     ],
@@ -31,6 +32,7 @@ py_test(
     ],
     isolated = False,
     main = "test.py",
+    tags = ["skip-on-windows"],
     deps = [
         "@pypi//cowsay",
     ],

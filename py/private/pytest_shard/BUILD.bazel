@@ -1,4 +1,4 @@
-load("@aspect_rules_py//py:defs.bzl", "py_library")
+load("@rules_py//py:defs.bzl", "py_library")
 
 py_library(
     name = "pytest_shard",
@@ -6,5 +6,7 @@ py_library(
         ":pytest_shard.py",
     ],
     imports = ["."],
+    # This target cannot be type-checked without a hard dependency on pytest.
+    type_check = False,
     visibility = ["//visibility:public"],
 )

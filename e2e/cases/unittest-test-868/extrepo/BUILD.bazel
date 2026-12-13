@@ -1,3 +1,5 @@
+load("@rules_py//py:defs.bzl", "py_pytest_test")
+
 # Test sources consumed by py_pytest_test / py_unittest_test in a *different*
 # repo, so their runfiles short_path begins `../test_driver_extrepo/...`.
 # Regression: both drivers must collect such external-repo sources instead of
@@ -9,4 +11,16 @@ exports_files(
         "ext_unittest_test.py",
     ],
     visibility = ["//visibility:public"],
+)
+
+# A py_pytest_test that is itself defined in this external repo, so its
+# BAZEL_TARGET carries the repo name. Regression for #1679: the driver looked
+# for the .pytest_paths file in the main repo, collected 0 items and exited 5.
+# Run from the main repo through //pytest-main-867:external_target_test.
+py_pytest_test(
+    name = "ext_target_pytest_test",
+    srcs = ["ext_pytest_test.py"],
+    dep_group = "pytest-main-867",
+    visibility = ["//visibility:public"],
+    deps = ["@pypi_pytest_main_867//pytest"],
 )

@@ -1,0 +1,187 @@
+load("@rules_py//py:defs.bzl", "py_binary", "py_library", "py_test")
+load("@rules_python//python:defs.bzl", rules_python_py_library = "py_library")
+load(":graph_test.bzl", "lazy_graph_test")
+
+# a and b import each other inside functions, and a imports c the same way.
+# lazy_deps hold the transitive lazy closure, as a generator would flatten it.
+py_library(
+    name = "a",
+    srcs = ["a.py"],
+    lazy_deps = [
+        ":b",
+        ":c",
+    ],
+    visibility = ["//bin:__pkg__"],
+)
+
+py_library(
+    name = "b",
+    srcs = ["b.py"],
+    lazy_deps = [
+        ":a",
+        ":c",
+    ],
+)
+
+py_library(
+    name = "c",
+    srcs = ["c.py"],
+)
+
+# Reaches a's lazy imports through an eager dep.
+py_library(
+    name = "eager",
+    deps = [":a"],
+)
+
+lazy_graph_test(
+    name = "cycle_test",
+    lazy = [
+        ":b",
+        ":c",
+    ],
+    target_under_test = ":a.lazy",
+)
+
+lazy_graph_test(
+    name = "back_edge_test",
+    lazy = [
+        ":a",
+        ":c",
+    ],
+    target_under_test = ":b.lazy",
+)
+
+lazy_graph_test(
+    name = "through_eager_deps_test",
+    lazy = [
+        ":b",
+        ":c",
+    ],
+    target_under_test = ":eager.lazy",
+)
+
+# A dep of another repository has no node and is left out of the graph.
+py_library(
+    name = "uses_other_repo",
+    deps = [
+        ":a",
+        "@other_repo//:lib",
+    ],
+)
+
+lazy_graph_test(
+    name = "other_repo_test",
+    lazy = [
+        ":b",
+        ":c",
+    ],
+    target_under_test = ":uses_other_repo.lazy",
+)
+
+# A dep of this repository that is not a py_library declares its node beside it.
+rules_python_py_library(
+    name = "rp",
+    srcs = ["rp.py"],
+)
+
+alias(
+    name = "rp.lazy",
+    actual = "@rules_py//py:no_lazy_graph",
+)
+
+py_library(
+    name = "uses_rules_python",
+    deps = [
+        ":a",
+        ":rp",
+    ],
+)
+
+lazy_graph_test(
+    name = "rules_python_test",
+    lazy = [
+        ":b",
+        ":c",
+    ],
+    target_under_test = ":uses_rules_python.lazy",
+)
+
+# A node cannot take a select(), so one in deps leaves the eager graph out.
+py_library(
+    name = "selected",
+    deps = select({"//conditions:default": [":a"]}),
+)
+
+lazy_graph_test(
+    name = "select_test",
+    target_under_test = ":selected.lazy",
+)
+
+# deps may name a binary or a test, so they carry a node too: a library or a
+# test that depends on one, in this package or another, reaches the lazy
+# imports of the binary's deps.
+py_binary(
+    name = "tool",
+    srcs = ["tool.py"],
+    deps = [":a"],
+)
+
+py_library(
+    name = "uses_tool",
+    deps = [
+        ":tool",
+        "//bin:tool",
+    ],
+)
+
+lazy_graph_test(
+    name = "through_binaries_test",
+    lazy = [
+        ":b",
+        ":c",
+    ],
+    target_under_test = ":uses_tool.lazy",
+)
+
+py_test(
+    name = "test_uses_tool",
+    srcs = ["test_uses_tool.py"],
+    deps = [
+        ":tool",
+        "//bin:tool",
+    ],
+)
+
+lazy_graph_test(
+    name = "test_node_test",
+    lazy = [
+        ":b",
+        ":c",
+    ],
+    target_under_test = ":test_uses_tool.lazy",
+)
+
+# A target of this package declared without a node, here a rules_python
+# library, is left out of the graph with no escape hatch needed.
+rules_python_py_library(
+    name = "rp_plain",
+    srcs = ["rp.py"],
+)
+
+py_library(
+    name = "uses_rp_plain",
+    deps = [
+        ":a",
+        ":rp_plain",
+    ],
+)
+
+lazy_graph_test(
+    name = "same_package_without_node_test",
+    lazy = [
+        ":b",
+        ":c",
+    ],
+    target_under_test = ":uses_rp_plain.lazy",
+)

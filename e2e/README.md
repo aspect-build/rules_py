@@ -20,9 +20,12 @@ Every other subdirectory is a self-contained workspace with its own `MODULE.baze
 resolving against a *different* module graph on purpose, driven by its own `test.sh`
 (nested bazel): `interpreter-runtime-metadata` (a pre-release interpreter),
 `interpreter-toolchain-settings` (a conflicting toolchain declaration),
-`interpreter-input-validation` (an intentionally-invalid config). The latter two are
+`interpreter-input-validation` (an intentionally-invalid config),
+`interpreter-build-config` (invalid `build_config` fixtures in sibling `root-*/`
+modules, asserting module-extension evaluation failures). The latter three are
 config-flag / failure-assertion / nested-module checks that `bazel test //...` can't
-express; `interpreter-runtime-metadata` also has ordinary `//...` tests.
+express; `interpreter-runtime-metadata` and `interpreter-build-config` also have
+ordinary `//...` tests.
 
 `rules-python-interop` carries both directions of rules_py ↔ rules_python interop in
 one module, split by Python version so neither side's toolchains shadow the other's
@@ -35,15 +38,37 @@ workspace above must not carry: its `.bazelrc` turns on the rules_python provide
 compatibility layer, so rules_python `py_*` targets can depend on a rules_py `py_library`.
 Its `test.sh` asserts the same dependency is rejected with the flag off.
 
-`crossbuild` hosts the rules_pycross ports (`pycross-*`): suites that force
-packages to build from their sdists — pure-Python backends, setuptools C
-extensions, pre/post-install patch phases, the distutils probe — and assert
-properties of the resulting wheels, including rebuilding them under non-host
-target platforms via `collect_wheels`. They live apart from `cases/` because
-this workspace is where the cross-compilation test matrix grows, and their
-sdist hubs carry package-specific overrides (`default_build_dependencies`,
-patches, `resource_set`) that shouldn't leak onto unrelated cases sharing a
-module — see its `MODULE.bazel` docstring.
+`lazy-deps` is separate because it needs `--experimental_dormant_deps`, which the
+workspace above must not carry: its `.bazelrc` turns it on, so `lazy_deps`
+become dormant dependencies of each library's `.lazy` node. Its
+`test.sh` asserts that the same cycle fails as eager deps and without the flag.
+
+`rules-lint-ty` type-checks rules_py targets with aspect_rules_lint's ty aspect,
+proving that `pyi_deps` resolve for ty while staying out of the runnable
+program. It needs the same compatibility flag, since rules_lint reads
+rules_python's `PyInfo`.
+
+`rules-python-protobuf` contains protobuf's native `py_proto_library` and
+rules_proto_grpc_python consumer tests. Keeping both generators here prevents
+their rules_python/protobuf dependency graph from leaking into the main test module.
+
+`crossbuild` covers `pep517_native_whl`'s cross-compilation path across the
+PEP 517 backends, each with more than one real package so no backend's cross
+support rests on a single case: setuptools/distutils C extensions
+(`pycross-geohash`, `pycross-psutil`, `pycross-msgpack`, `pycross-setuptools`),
+meson-python (`pycross-meson`, `pycross-numpy`), scikit-build-core/CMake
+(`pycross-cmake`, `pycross-jdk` — the latter also needing a JDK and a
+hermetically vendored Apache Ant) and maturin/PyO3 (`pycross-rust`).
+Every case builds for linux/amd64 and linux/arm64; in-suite verification is
+structural (`Tag:` metadata, ELF arch of every bundled `.so`), and the
+non-Rust cases export a wheel bundle that CI installs and runs on NATIVE
+amd64 and arm64 runners — no emulation in the verdict. The suites are isolated from
+`e2e/cases` because their hubs need package-specific configuration
+(`default_build_dependencies`, pre-build patches, a larger `resource_set`)
+that would otherwise leak onto unrelated packages sharing the hub. On a macOS
+host, `test.sh` additionally cross-builds `pycross-geohash` for macOS amd64
+(a manual target: the platform transition always resolves to os:macos, so
+`target_compatible_with` cannot tell hosts apart).
 
 Each isolated workspace points back at repo-root rules_py with
 `local_path_override(path = "../..")`.
@@ -61,3 +86,6 @@ Each job runs `aspect test //...` first, then its `test.sh` (if it has one):
 - `interpreter-toolchain-settings`, `interpreter-input-validation` — `//...` runs a
   dumb `build_test` smoke target, then `test.sh` does the real work (config-flag /
   failure-assertion / nested-module checks that can't be `sh_test`s under `//...`).
+- `interpreter-build-config` — `//...` asserts a valid `build_config` resolves and
+  runs, then `test.sh` asserts the invalid `root-*/` fixtures fail extension
+  evaluation.

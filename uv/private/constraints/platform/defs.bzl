@@ -59,8 +59,10 @@ GENERIC_LINUX_ARCHES = [
 ]
 
 # Supported Windows platform tags and their CPU constraints.
+# win32 is the 32-bit x86 tag; mapping it to x86_64 would make it match
+# alongside win_amd64 on 64-bit Windows.
 WINDOWS_PLATFORMS = {
-    "win32": "x86_64",
+    "win32": "x86_32",
     "win_amd64": "x86_64",
     "win_arm64": "aarch64",
 }
@@ -119,7 +121,7 @@ def supported_platform(platform_tag):
 MAJOR_MINOR_FLAG = Label("//uv/private/constraints/platform:platform_version")
 
 # String label of the platform_libc string_flag (string not Label so it can be a dict key).
-PLATFORM_LIBC_FLAG = "@aspect_rules_py//uv/private/constraints/platform:platform_libc"
+PLATFORM_LIBC_FLAG = "@rules_py//uv/private/constraints/platform:platform_libc"
 
 def _platform_version_at_least_impl(ctx):
     flag_value = ctx.attr._major_minor[BuildSettingInfo].value

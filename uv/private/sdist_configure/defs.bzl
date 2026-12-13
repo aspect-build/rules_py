@@ -39,7 +39,10 @@ the archive:
 
     `available_deps` allows the tool to resolve additional build dependencies
     by normalized package name. Any package in the user's lockfile can be
-    referenced here.
+    referenced here. Each label includes that package's transitive runtime
+    dependencies, independently of the consuming project's dependency group.
+    The package being built is omitted from those transitive dependencies to
+    avoid self-dependency cycles; direct build requirements are preserved.
 
 ## JSON output schema
 
@@ -89,12 +92,21 @@ The JSON object MAY contain any of the following fields:
         attaching this metadata; an explicit console-script override remains
         available for source producers that cannot expose it.
 
+    "reproducible": <bool>
+
+        Opt-in reproducibility declaration for Bazel's repository contents
+        cache (`repo_metadata(reproducible = True)`). Set to True ONLY when
+        the tool's output is a pure function of the archive and context JSON
+        (no host environment, filesystem, time, or untrusted code execution
+        such as evaluating `setup.py`). Omitting this field, or setting it
+        to False, leaves the generated repository non-reproducible.
+
 ## Default implementation
 
 The bundled `detect_native.py` implements this contract. It requires
 Python >= 3.11 (for `tomllib`). It is located at:
 
-    @aspect_rules_py//uv/private/sdist_configure:detect_native.py
+    @rules_py//uv/private/sdist_configure:detect_native.py
 """
 
 # Default configure script bundled with rules_py.

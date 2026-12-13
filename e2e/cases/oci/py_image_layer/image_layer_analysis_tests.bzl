@@ -1,21 +1,11 @@
 """Analysis and validation fixtures for multi-launcher image layers."""
 
-load("@aspect_rules_py//py:defs.bzl", "py_binary", "py_image_layer", "py_layer_tier", "py_library")
 load("@bazel_features//:features.bzl", "bazel_features")
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
+load("@rules_py//py:defs.bzl", "py_binary", "py_image_layer", "py_layer_tier", "py_library")
+load("@rules_py//py/tests:analysis_failure_test.bzl", "analysis_failure_test")
 
 _PY_TOOLCHAIN = "@bazel_tools//tools/python:toolchain_type"
-
-def _expected_failure_impl(ctx):
-    env = analysistest.begin(ctx)
-    asserts.expect_failure(env, ctx.attr.expected_error)
-    return analysistest.end(env)
-
-_expected_failure_test = analysistest.make(
-    _expected_failure_impl,
-    attrs = {"expected_error": attr.string(mandatory = True)},
-    expect_failure = True,
-)
 
 def _opaque_runtime_impl(ctx):
     output = ctx.actions.declare_file(ctx.label.name + ".txt")
@@ -90,7 +80,7 @@ _relative_symlink = rule(
 def _image_layer_failure(name, expected_error, **kwargs):
     target = "_{}_layers".format(name)
     py_image_layer(name = target, **kwargs)
-    _expected_failure_test(
+    analysis_failure_test(
         name = name + "_test",
         expected_error = expected_error,
         target_under_test = ":" + target,
@@ -203,7 +193,7 @@ def image_layer_analysis_test_suite():
         testonly = True,
         tags = ["manual"],
     )
-    _expected_failure_test(
+    analysis_failure_test(
         name = "testonly_tier_test",
         expected_error = "py_layer_tier targets cannot be testonly",
         target_under_test = ":_testonly_tier",
@@ -211,7 +201,7 @@ def image_layer_analysis_test_suite():
 
     native.config_setting(
         name = "_python_3_11",
-        flag_values = {"@aspect_rules_py//py/private/interpreter:python_version": "3.11"},
+        flag_values = {"@rules_py//py/private/interpreter:python_version": "3.11"},
     )
 
     for prefix, package in [("wheel_scripts", "build"), ("pure_wheel", "colorama")]:
@@ -276,7 +266,7 @@ def image_layer_analysis_test_suite():
         root = "/srv",
         strip_prefix = "oci/py_image_layer",
     )
-    external_launcher = Label("@aspect_rules_py//py/tests/internal-deps/adder:external_launcher")
+    external_launcher = Label("@rules_py//py/tests/internal-deps/adder:external_launcher")
     py_layer_tier(
         name = "_external_scalar_tier",
         strip_prefix = "../{}/{}".format(external_launcher.workspace_name, external_launcher.package),
@@ -321,7 +311,7 @@ touch $@
         binaries = [
             ":_repo_mapping_images_bin",
             ":_repo_mapping_venv_bin",
-            "@aspect_rules_py//py/tests/internal-deps/adder:external_launcher",
+            "@rules_py//py/tests/internal-deps/adder:external_launcher",
         ],
         launcher_dir = "/app/bin",
         layer_tier = ":_repo_mapping_tier",
@@ -663,7 +653,7 @@ printf '%s\\n' "$$scalar" > "$@"
         owner = "nobody",
         tags = ["manual"],
     )
-    _expected_failure_test(
+    analysis_failure_test(
         name = "named_owner_test",
         expected_error = "py_layer_tier.owner must be a numeric id, got \"nobody\"",
         target_under_test = ":_named_owner_tier",

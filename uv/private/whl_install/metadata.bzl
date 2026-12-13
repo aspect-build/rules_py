@@ -3,8 +3,9 @@
 Peeks inside a wheel to discover the top-level names it installs AND its
 `[console_scripts]` entry points, then derives the namespace / regular-root /
 native-root layout `PyWheelsInfo` needs. Mirrors the rules_js `npm_import`
-pattern of doing archive extraction at repo-rule time, rather than deferring to
-a build-time action (which would leave the info invisible to analysis).
+pattern of doing partial archive extraction at repo-rule time, rather than
+deferring to a build-time action (which would leave the info invisible to
+analysis).
 
 Runs in the per-wheel `whl_dist` repo, so only the wheel actually selected for
 a configuration is ever fetched and inspected — sibling platform wheels are
@@ -31,6 +32,8 @@ def parse_record_path(line):
     containing an embedded newline (legal but vanishingly rare) is not handled
     -- the same limitation `importlib.metadata` has.
     """
+    if not line.startswith("\""):
+        return line.partition(",")[0]
     path = []
 
     # States mirror csv.reader's field parser:
@@ -185,10 +188,8 @@ def native_roots_for_segments(segments, collision_roots = ()):
 
 # Keep parsing, matching, and cache-to-source matching in sync with
 # py/tools/unpack/{exclude_glob.py,unpack.py} and their shared test vectors.
-# `whl_dist` extraction stays exclude-agnostic (the per-wheel repo never sees
-# a per-package exclude_glob); `whl_install` applies these at analysis time to
-# the selected wheel's layout so the advertised surface matches the install
-# action's filtered tree.
+# Wheel repositories apply exclusions shared by every consumer. Conflicting
+# consumers instead filter the selected wheel's layout during analysis.
 def parse_exclude_glob(value):
     """Return the validated segments of a site-packages-relative glob."""
     parts = value.split("/")
@@ -223,23 +224,23 @@ def _exclude_glob_chunk_matches(value, pattern):
 def exclude_glob_matches(path, pattern):
     """Return whether a parsed glob excludes path or one of its parents."""
     pattern = pattern + ["**"]
-    states = {0: True}
+    states = set([0])
     for segment in path:
         for index in range(len(pattern)):
             if index in states and pattern[index] == "**":
-                states[index + 1] = True
-        next_states = {}
+                states.add(index + 1)
+        next_states = set()
         for index in range(len(pattern)):
             if index not in states:
                 continue
             if pattern[index] == "**":
-                next_states[index] = True
+                next_states.add(index)
             elif _exclude_glob_chunk_matches(segment, pattern[index]):
-                next_states[index + 1] = True
+                next_states.add(index + 1)
         states = next_states
     for index in range(len(pattern)):
         if index in states and pattern[index] == "**":
-            states[index + 1] = True
+            states.add(index + 1)
     return len(pattern) in states
 
 def cache_source_path(path):
@@ -318,7 +319,7 @@ def _namespace_dirs_and_roots(dirs_set, init_dirs, namespace_top_levels_set):
     """
     namespace_dirs = []
     regular_roots = []
-    for d in sorted(dirs_set.keys()):
+    for d in sorted(dirs_set):
         segments = d.split("/")
         if segments[0] not in namespace_top_levels_set:
             continue
@@ -408,12 +409,6 @@ def metadata_directory_hint(basename):
       A struct of the implied `directory` and whether it is `authoritative`:
       an already-normalized filename pins the archive member, anything else is
       a guess a differently-escaping backend can contradict (#1394).
-
-      `authoritative` reads the filename alone, so it cannot see the inverse
-      defect: a normalized filename over an archive that isn't (actioneer
-      ships `Actioneer-0.0.1.dist-info`). Nothing distinguishes those wheels
-      from well-formed ones without opening them, so they are declared with
-      `uv.package_quirks(dist_info_name_differs = True)`.
     """
     whl_name = parse_whl_name(basename)
 
@@ -436,9 +431,8 @@ def data_directory_for(metadata_directory):
     """
     return metadata_directory[:-len(".dist-info")] + ".data"
 
-def _discover_metadata_directory(rctx, root, whl_path, basename):
+def _discover_metadata_directory(rctx, root, whl_path, expected):
     """Pick the `.dist-info` directory out of a fully extracted wheel."""
-    expected = metadata_directory_hint(basename).directory
     candidates = sorted([
         entry.basename
         for entry in root.readdir()
@@ -452,21 +446,9 @@ def _discover_metadata_directory(rctx, root, whl_path, basename):
             ", ".join(candidates) if candidates else "none",
             expected,
         ))
-
-    # The escaping may differ from the filename's, but the project must not:
-    # a `.dist-info` naming some other distribution means the archive isn't the
-    # wheel the lock resolved. Matches uv's check in `find_archive_dist_info`.
-    project = normalize_name(parse_whl_name(basename).project)
-    if not normalize_name(candidates[0][:-len(".dist-info")]).startswith(project):
-        fail("{}: wheel {} carries {}, which does not belong to {}".format(
-            rctx.name,
-            whl_path,
-            candidates[0],
-            project,
-        ))
     return candidates[0]
 
-def _read_dist_info(rctx, whl_path, basename, dist_info_name_differs):
+def _read_dist_info(rctx, whl_path, basename):
     """Read RECORD and entry_points.txt out of the wheel's `.dist-info`.
 
     Returns (record_text, entry_points_text, metadata_directory). The returned
@@ -475,27 +457,24 @@ def _read_dist_info(rctx, whl_path, basename, dist_info_name_differs):
     no `entry_points.txt` (normal for libraries without scripts).
     """
     hint = metadata_directory_hint(basename)
-    strip_directly = hint.authoritative and not dist_info_name_differs
+    metadata_directory = hint.directory
 
     metadata_dir = "_wheel_metadata"
     rctx.delete(metadata_dir)
 
-    # Stripping the implied name leaves only the `.dist-info` on disk, ~200x
-    # cheaper than the alternative: `strip_prefix` hard-fails on a miss, which
-    # Starlark cannot recover from, so a name that might not be there means
-    # inflating the whole wheel (a 30MB SimpleITK wheel writes 141MB) and
-    # reading the real one off the result.
+    # An authoritative name is stripped directly, leaving only the `.dist-info`
+    # on disk. A guess can't be: `strip_prefix` hard-fails on a miss, so the
+    # whole wheel inflates instead (a 53MB SimpleITK wheel writes 278MB) and
+    # `_discover_metadata_directory` reads the real name off the result.
     rctx.extract(
         archive = whl_path,
         output = metadata_dir,
-        strip_prefix = hint.directory if strip_directly else "",
+        strip_prefix = metadata_directory if hint.authoritative else "",
     )
-    root = rctx.path(metadata_dir)
-    metadata_directory = hint.directory
-    metadata_path = root
-    if not strip_directly:
-        metadata_directory = _discover_metadata_directory(rctx, root, whl_path, basename)
-        metadata_path = root.get_child(metadata_directory)
+    metadata_path = rctx.path(metadata_dir)
+    if not hint.authoritative:
+        metadata_directory = _discover_metadata_directory(rctx, metadata_path, whl_path, metadata_directory)
+        metadata_path = metadata_path.get_child(metadata_directory)
     record_path = metadata_path.get_child("RECORD")
     if not record_path.exists:
         fail("{}: wheel {} has no {}/RECORD".format(rctx.name, whl_path, metadata_directory))
@@ -511,48 +490,32 @@ def derive_layout(record_segments):
     """Derive the site-packages layout from filtered RECORD segment lists.
 
     `record_segments` are site-packages-relative paths (install-root escapes
-    already dropped). Run once at extraction, and again at analysis time (in
-    `whl_install`) over the segments that survive `exclude_glob` — so removing
-    an `__init__.py`, or the last file under a top-level, reclassifies
-    namespace/regular and drops stale entries instead of leaving the advertised
-    topology out of sync with the installed tree.
+    already dropped). Run once at extraction, and again at analysis time only
+    when wheel consumers disagree on exclusions. Removing an `__init__.py`, or
+    the last file under a top-level, reclassifies namespace/regular and drops
+    stale entries instead of leaving the advertised topology inconsistent.
     """
 
     # First path segment = top-level name. Track which top-levels have a direct
     # `<toplevel>/__init__.py` (regular packages); the complement are PEP 420
     # namespaces. Also record the directory skeleton, which dirs hold an
     # `__init__.py`, and which files are native.
-    top_levels_set = {}
-    regular_top_levels = {}
-    dirs_set = {}
-    init_dirs = {}
+    top_levels_set = set()
+    regular_top_levels = set()
+    dirs_set = set()
+    init_dirs = set()
     native_segments = []
     for segments in record_segments:
         first_segment = segments[0]
-        top_levels_set[first_segment] = True
-        if len(segments) == 1 or (len(segments) >= 2 and segments[1] == "__init__.py"):
-            regular_top_levels[first_segment] = True
+        top_levels_set.add(first_segment)
+        if len(segments) == 1 or segments[1] == "__init__.py":
+            regular_top_levels.add(first_segment)
         if native_roots_for_segments(segments):
             native_segments.append(segments)
         for i in range(1, len(segments)):
-            dirs_set["/".join(segments[:i])] = True
+            dirs_set.add("/".join(segments[:i]))
         if len(segments) >= 2 and segments[-1] == "__init__.py":
-            init_dirs["/".join(segments[:-1])] = True
-
-    # Namespace entries: for each path under a namespace top-level, descend to
-    # the shallowest concrete prefix — a dir with a direct `__init__.py`, or the
-    # file itself. Nested namespaces (`google/cloud/storage/…`) recurse.
-    namespace_entries_set = {}
-    for segments in record_segments:
-        if segments[0] in regular_top_levels or segments[0].endswith(".dist-info"):
-            continue
-        if len(segments) < 2:
-            continue
-        for depth in range(2, len(segments) + 1):
-            prefix = "/".join(segments[:depth])
-            if depth == len(segments) or prefix in init_dirs:
-                namespace_entries_set[prefix] = True
-                break
+            init_dirs.add("/".join(segments[:-1]))
 
     top_level_dirs = sorted([
         tl
@@ -569,32 +532,41 @@ def derive_layout(record_segments):
             not tl.endswith(".dist-info") and
             not tl.endswith(".egg-info"))
     ])
-    namespace_set = {tl: True for tl in namespaces}
+    namespace_set = set(namespaces)
 
-    namespace_entries = sorted([
-        entry
-        for entry in namespace_entries_set
-        if entry.split("/")[0] in namespace_set
-    ])
+    # Namespace entries: for each path under a namespace top-level, descend to
+    # the shallowest concrete prefix — a dir with a direct `__init__.py`, or the
+    # file itself. Nested namespaces (`google/cloud/storage/…`) recurse.
+    namespace_entries_set = set()
+    for segments in record_segments:
+        if segments[0] not in namespace_set:
+            continue
+        for depth in range(2, len(segments) + 1):
+            prefix = "/".join(segments[:depth])
+            if depth == len(segments) or prefix in init_dirs:
+                namespace_entries_set.add(prefix)
+                break
+
+    namespace_entries = sorted(namespace_entries_set)
 
     namespace_dirs, regular_roots = _namespace_dirs_and_roots(dirs_set, init_dirs, namespace_set)
 
-    native_roots = {}
+    native_roots = set()
     for segments in native_segments:
         for root in native_roots_for_segments(segments, namespace_dirs + regular_roots):
-            native_roots[root] = True
+            native_roots.add(root)
 
     return struct(
-        top_levels = sorted(top_levels_set.keys()),
+        top_levels = sorted(top_levels_set),
         top_level_dirs = top_level_dirs,
         namespace_top_levels = namespaces,
         namespace_entries = namespace_entries,
         namespace_dirs = namespace_dirs,
         regular_roots = regular_roots,
-        native_roots = sorted(native_roots.keys()),
+        native_roots = sorted(native_roots),
     )
 
-def extract_install_metadata(rctx, whl_path, basename, dist_info_name_differs = False):
+def extract_install_metadata(rctx, whl_path, basename, exclude_glob, carry_record_paths):
     """Peek inside a wheel and derive the layout `PyWheelsInfo` consumes.
 
     Reads:
@@ -609,17 +581,23 @@ def extract_install_metadata(rctx, whl_path, basename, dist_info_name_differs = 
       whl_path: A resolved `rctx.path` to the wheel on disk.
       basename: The wheel's file name, which implies the `.dist-info` directory
         holding RECORD/entry_points.txt.
-      dist_info_name_differs: Declared via `uv.package_quirks` for a wheel whose
-        archive spells its `.dist-info` differently from its filename, which no
-        inspection of the filename can detect.
+      exclude_glob: Exclusions shared by every consumer of this wheel. The
+        derived layout fields are computed from the RECORD paths that survive
+        them; `console_scripts` and `data_files` are unaffected.
+      carry_record_paths: Whether conflicting consumers need unfiltered paths.
+        Callers pass an empty `exclude_glob` when this is set, since each
+        consumer then applies its own exclusions at analysis time.
 
     Returns:
       A struct of sorted `list[str]` fields ready to pass straight through as
       the `whl_dist` build rule's attrs: `top_levels`, `top_level_dirs`,
       `namespace_top_levels`, `namespace_entries`, `namespace_dirs`,
-      `regular_roots`, `native_roots`, `console_scripts`, `data_files`.
+      `regular_roots`, `native_roots`, `console_scripts`, `data_files`, and
+      `record_paths`. `record_paths` ignores `exclude_glob`: it holds every
+      site-packages RECORD path when `carry_record_paths` is set, and is
+      empty otherwise.
     """
-    record, entry_points, metadata_directory = _read_dist_info(rctx, whl_path, basename, dist_info_name_differs)
+    record, entry_points, metadata_directory = _read_dist_info(rctx, whl_path, basename)
     data_directory = data_directory_for(metadata_directory)
 
     # RECORD: authoritative list of every installed file, split in one pass into
@@ -627,6 +605,13 @@ def extract_install_metadata(rctx, whl_path, basename, dist_info_name_differs = 
     # paths venv assembly projects.
     parsed = parse_record(record, data_directory)
     record_segments = parsed.record_segments
+    if exclude_glob:
+        patterns = [parse_exclude_glob(pattern) for pattern in exclude_glob]
+        record_segments = [
+            segments
+            for segments in record_segments
+            if not record_path_excluded(segments, patterns)
+        ]
 
     # entry_points.txt: INI-style file. Only `[console_scripts]` interests
     # us — pip/uv synthesize executables under `bin/<name>` from those at
@@ -656,8 +641,7 @@ def extract_install_metadata(rctx, whl_path, basename, dist_info_name_differs = 
 
     # A wheel's RECORD always lists at least its `.dist-info`, so a prebuilt
     # wheel's top_levels is never empty (empty stays reserved for source-built
-    # wheels of unknown layout). `record_paths` is preserved so whl_install can
-    # re-derive the layout after applying exclude_glob.
+    # wheels of unknown layout).
     layout = derive_layout(record_segments)
     return struct(
         top_levels = layout.top_levels,
@@ -668,6 +652,9 @@ def extract_install_metadata(rctx, whl_path, basename, dist_info_name_differs = 
         regular_roots = layout.regular_roots,
         native_roots = layout.native_roots,
         console_scripts = sorted(console_scripts.values()),
-        record_paths = ["/".join(segments) for segments in record_segments],
+        record_paths = [
+            "/".join(segments)
+            for segments in parsed.record_segments
+        ] if carry_record_paths else [],
         data_files = parsed.data_files,
     )

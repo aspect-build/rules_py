@@ -1,4 +1,4 @@
-load("@aspect_rules_py//py:defs.bzl", "py_test")
+load("@rules_py//py:defs.bzl", "py_test")
 
 # Wheel filenames that disagree with the archive's `.dist-info` (#1394). Each
 # subpackage locks such a wheel through a different route and asserts what that

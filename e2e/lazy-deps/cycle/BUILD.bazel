@@ -1,0 +1,16 @@
+load("@rules_py//py:defs.bzl", "py_library")
+
+# The cycle of the root package, as eager deps: test.sh asserts it fails.
+py_library(
+    name = "a",
+    srcs = ["a.py"],
+    tags = ["manual"],
+    deps = [":b"],
+)
+
+py_library(
+    name = "b",
+    srcs = ["b.py"],
+    tags = ["manual"],
+    deps = [":a"],
+)

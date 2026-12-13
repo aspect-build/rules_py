@@ -1,0 +1,15 @@
+load("@rules_py//py:defs.bzl", "py_library", "py_test")
+
+py_library(
+    name = "lib",
+    srcs = ["lib.py"],
+    imports = ["."],
+    lazy_deps = [":helper"],
+    visibility = ["//visibility:public"],
+)
+
+py_library(
+    name = "helper",
+    srcs = ["helper.py"],
+    imports = ["."],
+)

@@ -19,6 +19,7 @@ def _hub_impl(repository_ctx):
 
     # {requirement: {cfg: target}}
     packages = json.decode(repository_ctx.attr.packages)
+    testonly_packages = json.decode(repository_ctx.attr.testonly_packages)
     package_names = sorted(packages.keys())
 
     ################################################################################
@@ -27,12 +28,27 @@ def _hub_impl(repository_ctx):
     # We do this first because everything else hangs off of these config_settings.
     content = [
         """\
+load("@rules_py//uv/private/constraints/dep_group:unknown.bzl", "unknown_dep_group")
+load("@{dep_groups_repo}//:groups.bzl", "DEP_GROUPS")
+
 alias(
     name = "dep_group",
-    actual = "@aspect_rules_py//uv/private/constraints/dep_group:dep_group",
+    actual = "@rules_py//uv/private/constraints/dep_group:dep_group",
     visibility = ["//visibility:public"],
 )
-""",
+
+unknown_dep_group(
+    name = "_unknown_group",
+    hub_name = "{hub_name}",
+    groups = {groups},
+    all_groups = DEP_GROUPS,
+    visibility = ["//visibility:public"],
+)
+""".format(
+            dep_groups_repo = DEP_GROUPS_REPO,
+            hub_name = repository_ctx.original_name,
+            groups = repr(sorted(repository_ctx.attr.configurations)),
+        ),
     ]
 
     # Lay down the dep_group config settings
@@ -42,7 +58,7 @@ alias(
 config_setting(
     name = "{name}",
     flag_values = {{
-        "@aspect_rules_py//uv/private/constraints/dep_group:dep_group": "{name}",
+        "@rules_py//uv/private/constraints/dep_group:dep_group": "{name}",
     }},
     visibility = ["//visibility:public"],
 )
@@ -84,6 +100,7 @@ exports_files(
     ################################################################################
     # Lay down the hub aliases
     for package_name, specs in packages.items():
+        testonly_attr = "\n    testonly = True," if package_name in testonly_packages else ""
         content = [
             """\
 load("//:defs.bzl", "compatible_with")
@@ -99,17 +116,21 @@ load("//:defs.bzl", "compatible_with")
             for cfg, l in specs.items()
         }
 
-        error = "Available only in dep_groups: " + ", ".join(specs.keys())  # Simplified error string
+        # Outside its dep_groups the alias is incompatible and never built, but
+        # cquery's proto and BUILD outputs still resolve `actual` there.
+        default = specs[sorted(specs.keys())[0]]
+        select_spec["//conditions:default"] = default
+        whl_select_spec["//conditions:default"] = default + "_whl"
 
         # When the package itself is named "pkg", the `:{name}` alias below already
         # exposes a `pkg` target — emitting a separate `:pkg` alias would collide.
         pkg_alias = "" if package_name == "pkg" else """\
 alias(
-    name = "pkg",
+    name = "pkg",{testonly}
     actual = "{name}",
     visibility = ["//visibility:public"],
 )
-""".format(name = package_name)
+""".format(name = package_name, testonly = testonly_attr)
 
         # FIXME: Add support for entrypoints?
         content.append(
@@ -122,10 +143,8 @@ alias(
     visibility = ["//visibility:public"],
 )
 alias(
-    name = "{name}",
-    actual = select({lib_select},
-        no_match_error = "{error}",
-    ),
+    name = "{name}",{testonly}
+    actual = select({lib_select}),
     target_compatible_with = select(compatible_with({compat})),
     visibility = ["//visibility:public"],
 )
@@ -140,7 +159,7 @@ exports_files(
                 lib_select = indent(pprint(select_spec), "      ").lstrip(),
                 whl_select = indent(pprint(whl_select_spec), "      ").lstrip(),
                 compat = repr(specs.keys()),
-                error = error,
+                testonly = testonly_attr,
             ),
         )
 
@@ -176,7 +195,7 @@ def compatible_with(venvs, extra_constraints = []):
         Label("//dep_group:" + it): extra_constraints
         for it in venvs
     }} | {{
-        "//conditions:default": ["@platforms//:incompatible"],
+        "//conditions:default": [Label("//dep_group:_unknown_group")],
     }}
 
 def incompatible_with(venvs, extra_constraints = []):
@@ -231,7 +250,7 @@ def group_deps():
     # rules_py-specific additions belong in defs.bzl instead.
     content = []
     content.append("""
-load("@aspect_rules_py//uv/private:normalize_name.bzl", "normalize_name")
+load("@rules_py//uv/private:normalize_name.bzl", "normalize_name")
 
 all_requirements = {all_requirements}
 
@@ -304,5 +323,26 @@ uv_hub = repository_rule(
             JSON blob mapping packages to configurations to projects.
             """,
         ),
+        "testonly_packages": attr.string(default = "{}"),
+    },
+)
+
+# One repo per extension holds every hub's dep_groups. The dep_group flag is
+# global, so a group is only a typo when no hub defines it. Keeping the union
+# out of the hub attrs means adding a group to one hub does not refetch every
+# other hub. A usage made with use_extension(isolate = True) gets its own
+# extension evaluation, so its union covers only that usage's hubs.
+DEP_GROUPS_REPO = "rules_py_dep_groups"
+
+def _dep_groups_impl(repository_ctx):
+    repository_ctx.file("BUILD.bazel", "")
+    repository_ctx.file("groups.bzl", "DEP_GROUPS = {}\n".format(repr(repository_ctx.attr.groups)))
+    return repository_ctx.repo_metadata(reproducible = True)
+
+uv_dep_groups = repository_rule(
+    doc = "Exposes the sorted union of every hub's dep_groups as `DEP_GROUPS` in `groups.bzl`.",
+    implementation = _dep_groups_impl,
+    attrs = {
+        "groups": attr.string_list(),
     },
 )

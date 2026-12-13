@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-"""Default sdist configure tool for aspect_rules_py.
+"""Default sdist configure tool for rules_py.
 
 Inspects a source distribution archive and reports:
 - Whether it contains native/compiled source files
@@ -89,6 +89,7 @@ class DetectionResult(_OptionalDetectionResult):
     setup_py_setup_requires: list[str]
     setup_py_install_requires: list[str]
     console_scripts: list[str]
+    reproducible: bool
 
 
 def _normalize_name(name: str) -> str:
@@ -539,11 +540,13 @@ def detect(archive_path: str, context: ConfigureContext) -> DetectionResult:
         # Parse setup.py for setup_requires / install_requires
         setup_py_path = _find_config_file(members, "setup.py")
         has_setup_py = setup_py_path is not None
+        executed_setup_py = False
         setup_py_setup_requires: list[str] = []
         setup_py_install_requires: list[str] = []
         if setup_py_path:
             setup_py_content = read_fn(setup_py_path)
             if setup_py_content:
+                executed_setup_py = True
                 setup_py_setup_requires, setup_py_install_requires = (
                     _parse_setup_py_requires(setup_py_content)
                 )
@@ -579,6 +582,14 @@ def detect(archive_path: str, context: ConfigureContext) -> DetectionResult:
         and available_deps[name] not in provided_labels
     )
 
+    # Reproducible only when inspection relied solely on static metadata from
+    # the archive: executing setup.py can observe host state (or fail and fall
+    # back to empty lists), and skipping pyproject.toml on Python < 3.11
+    # depends on the host interpreter version.
+    reproducible = not executed_setup_py and not (
+        pyproject_path is not None and tomllib is None
+    )
+
     result: DetectionResult = {
         "is_native": bool(native_files),
         "native_files": native_files,
@@ -592,6 +603,7 @@ def detect(archive_path: str, context: ConfigureContext) -> DetectionResult:
         "setup_py_setup_requires": setup_py_setup_requires,
         "setup_py_install_requires": setup_py_install_requires,
         "console_scripts": console_scripts,
+        "reproducible": reproducible,
     }
     if backend_path is not None:
         result["backend_path"] = backend_path

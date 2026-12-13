@@ -135,9 +135,9 @@ def _whl_install_impl(repository_ctx):
     # The strategy here is to roll through the wheels,
     select_arms = {}
     content = [
-        "load(\"@aspect_rules_py//py:defs.bzl\", \"py_library\")",
-        "load(\"@aspect_rules_py//uv/private/whl_install:defs.bzl\", \"select_chain\")",
-        "load(\"@aspect_rules_py//uv/private/whl_install:rule.bzl\", \"source_built_wheel\", \"whl_install\")",
+        "load(\"@rules_py//py:defs.bzl\", \"py_library\")",
+        "load(\"@rules_py//uv/private/whl_install:defs.bzl\", \"select_chain\")",
+        "load(\"@rules_py//uv/private/whl_install:rule.bzl\", \"source_built_wheel\", \"whl_install\")",
     ]
 
     # During expansion the value is (source_specificity, target). When two
@@ -203,7 +203,7 @@ def _whl_install_impl(repository_ctx):
 
     # Convert triples to conditions
     select_arms = {
-        "@aspect_rules_py_pip_configurations//:{}-{}-{}".format(*k): v
+        "@rules_py_pip_configurations//:{}-{}-{}".format(*k): v
         for k, v in select_arms.items()
     }
 
@@ -243,12 +243,37 @@ py_library(
         )
 
     # Gazelle indexing consumes the platform-SELECTED wheel (the select chain's
-    # `:whl`), not an arbitrary one: an arbitrary choice can pick a non-host
-    # wheel, forcing Gazelle to fetch it — defeating lazy fetching and failing
-    # outright if that wheel is unreachable/incompatible while the host's is
-    # valid.
+    # `:whl`) whenever one matches, not an arbitrary one: an arbitrary choice
+    # can pick a non-host wheel, forcing Gazelle to fetch it — defeating lazy
+    # fetching and failing outright if that wheel is unreachable/incompatible
+    # while the host's is valid.
     if not prebuilds and not default_target:
         fail("Cannot identify a wheel or sbuild of {} to analyze\n{}".format(repository_ctx.name, pprint(repository_ctx.attr)))
+
+    # Only when no wheel matches does indexing take another wheel instead: the
+    # chain would otherwise end at `whl_missing`, making the whole manifest
+    # incompatible (pywin32 off Windows), or at an sdist build the indexing
+    # platform may not be able to run (pywinpty). The names of a wheel's Python
+    # modules do not depend on its platform tag, so a wheel that got no arm
+    # will do as well.
+    chain_default = default_target
+    if prebuilds:
+        chain_default = ":whl_default"
+        content.append(
+            """
+alias(
+    name = "whl_default",
+    actual = select({{
+        "@rules_py//uv/private/gazelle_manifest:is_indexing": {indexing},
+        "//conditions:default": {default_target},
+    }}),
+    visibility = ["//visibility:private"],
+)
+""".format(
+                indexing = repr((select_arms or prebuilds).values()[0]),
+                default_target = repr(default_target),
+            ),
+        )
 
     content.append(
         """
@@ -260,7 +285,7 @@ select_chain(
 )
 """.format(
             arms = indent(pprint(select_arms), "   ").lstrip(),
-            default_target = repr(default_target),
+            default_target = repr(chain_default),
         ),
     )
 
@@ -269,15 +294,16 @@ select_chain(
 
     extra_deps = json.decode(repository_ctx.attr.extra_deps) if repository_ctx.attr.extra_deps else []
     extra_data = json.decode(repository_ctx.attr.extra_data) if repository_ctx.attr.extra_data else []
+    testonly_attr = "\n    testonly = True," if repository_ctx.attr.package_testonly else ""
 
     compile_pyc_select = """select({
-        "@aspect_rules_py//uv/private/pyc:is_precompile": True,
+        "@rules_py//uv/private/pyc:is_precompile": True,
         "//conditions:default": False,
     })"""
 
     whl_install_pyc_invalidation_mode_select = """select({
-        "@aspect_rules_py//uv/private/pyc:is_whl_install_checked_hash": "checked-hash",
-        "@aspect_rules_py//uv/private/pyc:is_whl_install_timestamp": "timestamp",
+        "@rules_py//uv/private/pyc:is_whl_install_checked_hash": "checked-hash",
+        "@rules_py//uv/private/pyc:is_whl_install_timestamp": "timestamp",
         "//conditions:default": "unchecked-hash",
     })"""
 
@@ -310,9 +336,9 @@ select_chain(
     content.append(
         """
 whl_install(
-    name = "actual_install",{attrs}
+    name = "actual_install",{testonly}{attrs}
     visibility = ["//visibility:private"],
-)""".format(attrs = install_attrs),
+)""".format(attrs = install_attrs, testonly = testonly_attr),
     )
 
     if extra_deps or extra_data:
@@ -320,7 +346,7 @@ whl_install(
         content.append(
             """
 py_library(
-    name = "install",
+    name = "install",{testonly}
     srcs = [],
     deps = [":actual_install"] + {extra_deps},
     data = {extra_data},
@@ -329,17 +355,18 @@ py_library(
 """.format(
                 extra_deps = repr(extra_deps),
                 extra_data = repr(extra_data),
+                testonly = testonly_attr,
             ),
         )
     else:
         content.append(
             """
 alias(
-    name = "install",
+    name = "install",{testonly}
     actual = ":actual_install",
     visibility = ["//visibility:public"],
 )
-""",
+""".format(testonly = testonly_attr),
         )
 
     content.append("""
@@ -361,9 +388,10 @@ whl_install = repository_rule(
         "sbuild_console_scripts": attr.string_list(),
         "sbuild_console_scripts_override": attr.bool(),
         "post_install_patches": attr.string(default = ""),
-        "post_install_patch_strip": attr.int(default = 0),
+        "post_install_patch_strip": attr.int(default = 1),
         "exclude_glob": attr.string_list(),
         "extra_deps": attr.string(default = ""),
         "extra_data": attr.string(default = ""),
+        "package_testonly": attr.bool(default = False),
     },
 )

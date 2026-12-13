@@ -1,6 +1,6 @@
 load("@bazel_lib//:bzl_library.bzl", "bzl_library")
 load("@bazel_lib//lib:write_source_files.bzl", "write_source_files")
-load("//py:defs.bzl", "py_test")
+load("//py:defs.bzl", "py_binary", "py_test")
 load("//py/private/py_venv:defs.bzl", "py_venv", "py_venv_exec")
 load(":venv_tree.bzl", "venv_tree")
 load(":virtuals_resolvers_test.bzl", "virtuals_resolvers_test_suite")
@@ -55,12 +55,76 @@ venv_tree(
     venv = ":venv",
 )
 
+platform(
+    name = "snapshot_platform_windows",
+    constraint_values = [
+        "@platforms//os:windows",
+        "@platforms//cpu:x86_64",
+    ],
+)
+
+venv_tree(
+    name = "venv_windows_tree_snap",
+    platform = ":snapshot_platform_windows",
+    tags = ["manual"],
+    venv = ":venv",
+)
+
+_MANY_SCRIPTS_DEPS = [
+    "@pypi//build",
+    "@pypi//coverage",
+    "@pypi//cowsay",
+    "@pypi//django",
+    "@pypi//future",
+    "@pypi//jsonschema",
+    "@pypi//pytest",
+]
+
+py_binary(
+    name = "many_scripts_bin",
+    srcs = ["main.py"],
+    main = "main.py",
+    tags = ["manual"],
+    deps = _MANY_SCRIPTS_DEPS,
+)
+
+venv_tree(
+    name = "many_scripts_bin_tree_snap",
+    tags = ["manual"],
+    venv = ":_many_scripts_bin.venv",
+)
+
+py_venv(
+    name = "many_scripts_venv",
+    srcs = ["main.py"],
+    tags = ["manual"],
+    deps = _MANY_SCRIPTS_DEPS,
+)
+
+venv_tree(
+    name = "many_scripts_venv_tree_snap",
+    tags = ["manual"],
+    venv = ":many_scripts_venv",
+)
+
+venv_tree(
+    name = "many_scripts_venv_runtime_tree_snap",
+    runtime = True,
+    tags = ["manual"],
+    venv = ":many_scripts_venv",
+)
+
 write_source_files(
     name = "snapshots",
     files = {
+        "snapshots/many_scripts.bin.tree.snap": ":many_scripts_bin_tree_snap",
+        "snapshots/many_scripts.venv.runtime.tree.snap": ":many_scripts_venv_runtime_tree_snap",
+        "snapshots/many_scripts.venv.tree.snap": ":many_scripts_venv_tree_snap",
         "snapshots/venv.launcher.snap": ":venv_launcher_snap",
         "snapshots/venv.tree.snap": ":venv_tree_snap",
+        "snapshots/venv.windows.tree.snap": ":venv_windows_tree_snap",
     },
+    tags = ["skip-on-windows"],
 )
 
 py_test(
@@ -71,6 +135,26 @@ py_test(
     ],
     imports = ["../templates"],
     main = "//py/private/py_venv/tests:test_link.py",
+)
+
+py_test(
+    name = "test_windows_long_paths",
+    srcs = [
+        "//py/private/py_venv:templates/windows_long_paths.py",
+        "//py/private/py_venv/tests:test_windows_long_paths.py",
+    ],
+    imports = ["../templates"],
+    main = "//py/private/py_venv/tests:test_windows_long_paths.py",
+)
+
+py_test(
+    name = "import_index_test",
+    srcs = [
+        "import_index_test.py",
+        "//py/private/py_venv:import_index.py",
+    ],
+    imports = [".."],
+    main = "import_index_test.py",
 )
 
 virtuals_resolvers_test_suite(name = "virtuals_resolvers_tests")

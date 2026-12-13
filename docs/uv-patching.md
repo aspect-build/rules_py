@@ -14,7 +14,9 @@ Additionally, `extra_deps` and `extra_data` allow adding dependencies or data
 files to the generated `py_library` target for a package.
 `console_scripts` overrides the complete script map for a wheel built from an
 sdist when its egg-info metadata is absent or unsuitable. An explicit
-empty map suppresses all detected scripts.
+empty map suppresses all detected scripts. For a native
+extension built from an sdist, `cc_deps` wires Bazel `cc_library` targets
+(their headers and static archives) into the build.
 
 ## Prerequisites
 
@@ -27,27 +29,30 @@ The patching features require a `patch` binary (from diffutils) available on the
 The most common case is fixing an installed package. For example, many NVIDIA packages ship a conflicting `nvidia/__init__.py` that causes import errors when multiple NVIDIA packages are installed together:
 
 ```starlark
-uv = use_extension("@aspect_rules_py//uv:extension.bzl", "uv")
+uv = use_extension("@rules_py//uv:extensions.bzl", "uv")
 
 uv.override_package(
     lock = "//:uv.lock",
     name = "nvidia-cublas-cu12",
     post_install_patches = ["//patches:nvidia-strip-init.patch"],
-    post_install_patch_strip = 1,
 )
 ```
 
 Where `patches/nvidia-strip-init.patch` might look like:
 
 ```diff
---- a/install/lib/python3.12/site-packages/nvidia/__init__.py
-+++ b/install/lib/python3.12/site-packages/nvidia/__init__.py
+--- a/nvidia/__init__.py
++++ b/nvidia/__init__.py
 @@ -1,5 +1 @@
 -# Some conflicting namespace init
 -from nvidia._init import *
 -__all__ = [...]
-+# Stripped by aspect_rules_py override
++# Stripped by rules_py override
 ```
+
+Post-install patch paths are site-packages-relative, like `exclude_glob`. A
+diff taken inside a real venv (`a/lib/python3.12/site-packages/...`) applies
+unchanged with `post_install_patch_strip = 4`.
 
 The file remains in place, so `nvidia` stays a regular package. Post-install
 patches may not remove retained package roots or change retained packages
@@ -63,7 +68,6 @@ Use a Starlark list comprehension:
     lock = "//:uv.lock",
     name = pkg,
     post_install_patches = ["//patches:nvidia-strip-init.patch"],
-    post_install_patch_strip = 1,
 ) for pkg in [
     "nvidia-cublas-cu12",
     "nvidia-cuda-runtime-cu12",
@@ -82,7 +86,6 @@ Omit `lock` to apply a modification wherever a package is present in the
 uv.override_package(
     name = "nvidia-cublas-cu12",
     post_install_patches = ["//patches:nvidia-strip-init.patch"],
-    post_install_patch_strip = 1,
 )
 ```
 
@@ -99,7 +102,6 @@ uv.override_package(
     lock = "//:uv.lock",
     name = "legacy-package",
     pre_build_patches = ["//patches:legacy-fix-setup.patch"],
-    pre_build_patch_strip = 1,
 )
 ```
 
@@ -108,6 +110,24 @@ Pre-build patches are applied to the extracted source tree after archive extract
 - Fixing `setup.py` or `pyproject.toml` issues
 - Removing problematic native build dependencies
 - Patching source code that affects the build output
+
+### Pre-build versus post-install paths
+
+Pre-build patch paths are relative to the sdist root; post-install paths are
+relative to site-packages. Both strip counts default to 1, matching `git diff`
+output. For a flat-layout sdist the two trees agree on package files, so one
+patch can serve as `pre_build_patches` when the package builds from source and
+as `post_install_patches` when it resolves to a wheel:
+
+```text
+sdist root:     foo/__init__.py   setup.py
+site-packages:  foo/__init__.py   foo-1.0.dist-info/
+```
+
+A `src/` layout breaks the overlap: the pre-build path is `src/foo/__init__.py`
+while the post-install path stays `foo/__init__.py`. Build files such as
+`setup.py` exist only pre-build, and `.dist-info/` and compiled extensions only
+post-install.
 
 ### Adding extra dependencies or data
 
@@ -125,6 +145,54 @@ uv.override_package(
     ],
 )
 ```
+
+### Linking native C/C++ dependencies
+
+A package with a native extension often needs a C/C++ library: its headers to
+compile against and its static archive to link. `cc_deps` wires a Bazel target
+that provides `CcInfo` (a `cc_library`, `cc_import`, or similar) directly into
+the sdist build: the dependency's transitive headers, include paths, defines,
+and Apple framework search paths become compile flags (appended to `CPPFLAGS`),
+and its static archives are placed in the linker's post-object slot. The
+transitive closure and link order come from `CcInfo`, so you name only the
+top-level target.
+
+`cc_deps` is the declarative counterpart to the `env` / `toolchains` escape hatch
+(see [the constraints below](#constraints)): reach for `cc_deps` to _declare_ the
+native dependency, and keep `env` for _tweaking_ the build: package-specific
+defines, exotic linker flags, or anything `cc_deps` cannot model. The two
+compose; `cc_deps` flags are appended after any you set in `env`.
+
+For example, building a package's native extension against an in-repo C
+library. Before, with the raw `env` / `toolchains` escape hatch, the include
+and archive paths are anchored by hand with `$(EXECROOT)` and fed through
+make-variables a toolchain exports:
+
+```starlark
+uv.override_package(
+    name = "native-package",
+    toolchains = ["//third_party/mylib:make_vars"],  # exports $(MYLIB_INC), $(MYLIB_LIB_A)
+    env = {
+        "CPPFLAGS": "-I$(EXECROOT)/$(MYLIB_INC)",
+        "LDFLAGS": "$(EXECROOT)/$(MYLIB_LIB_A)",
+    },
+)
+```
+
+After, with `cc_deps`, the include path, the archive, and their transitive
+closure are read from the target's `CcInfo`, and no path anchoring is needed:
+
+```starlark
+uv.override_package(
+    name = "native-package",
+    cc_deps = ["//third_party/mylib"],  # a cc_library / cc_import
+)
+```
+
+The dependency target must be visible to the generated build repository, so mark
+it `//visibility:public` (or grant that repository's package visibility). See the
+[constraints below](#constraints) for the supported-library and setuptools
+requirements.
 
 ### Reserving wheel build resources
 
@@ -208,8 +276,8 @@ uv.override_package(
   package in the lockfile. Without `lock`, it must match at least one lock.
 - Modification attributes cannot apply to virtual packages or the project's
   editable workspace package because neither produces an installed wheel.
-- `pre_build_patch_strip` requires `pre_build_patches`, and
-  `post_install_patch_strip` requires `post_install_patches`.
+- `pre_build_patch_strip` and `post_install_patch_strip` default to 1. A
+  non-default value requires the matching patches attribute.
 - `exclude_glob` removes site-packages-relative paths after installation and
   patching. `*` matches within one path segment, and `**` matches zero or more
   path segments. Matching a directory removes its subtree. Exclusions must
@@ -217,11 +285,11 @@ uv.override_package(
   removes NumPy's bundled tests without retaining their compiled bytecode.
   Removing the complete `.dist-info` directory, `METADATA`, or `RECORD` is
   unsupported.
-- `pre_build_patches`, `toolchains`, `env`, `monitor_memory`, and non-default
-  `resource_set` values require a source distribution. An override that applies
-  them to a wheel-only lock record is rejected.
-- Generated pure-Python builds reject `toolchains` and `env`; those attributes
-  augment the native build toolchain and environment.
+- `pre_build_patches`, `toolchains`, `env`, `cc_deps`, `monitor_memory`, and
+  non-default `resource_set` values require a source distribution. An override
+  that applies them to a wheel-only lock record is rejected.
+- Generated pure-Python builds reject `toolchains`, `env`, and `cc_deps`; those
+  attributes augment the native build toolchain, environment, and link inputs.
 - Native build `env` values can use `$(EXECROOT)/` to anchor paths supplied by
   a toolchain, for example `CPPFLAGS = "-I$(EXECROOT)/$(DEP_INC)"` and
   `LDFLAGS = "$(EXECROOT)/$(DEP_LIB_A)"`. The anchor remains valid after the
@@ -229,19 +297,80 @@ uv.override_package(
 - Native builds select the configured C++ compiler, archiver, linker, and strip
   tools by default. Explicit `CC`, `CXX`, `AR`, `LD`, and `STRIP` values in
   `env` override those selections.
+- `cc_deps` is not supported with MSVC (`cl.exe`) toolchains and fails at
+  analysis time rather than silently dropping GNU-style flags. On Windows MSVC
+  builds, pass header and library directories via `env` (`INCLUDE`/`LIB`) or
+  `pre_build_patches`.
+- `cc_deps` applies only to sdists built by the setuptools backend. A package
+  that declares any other `[build-system].build-backend` is rejected when the
+  wheel is built (`cc_deps is only supported with the setuptools build backend`)
+  rather than having its inputs silently dropped.
+- The build environment's setuptools must be `>= 65.4.0`, the release that
+  added `DIST_EXTRA_CONFIG`, the channel `cc_deps` routes the link inputs
+  through. An older or missing setuptools fails the build with
+  `cc_deps requires setuptools >= 65.4.0`; bump it in the lock that supplies your
+  build dependencies (`uv.lock` / `default_build_dependencies`).
+- Only static (or PIC-static) archives are linked. A dependency that provides
+  only a shared/dynamic library fails at analysis time, as does an `alwayslink`
+  (whole-archive) library; neither is supported.
+- The linked archives must contain position-independent (PIC) objects, because
+  they are folded into the extension's shared object. A toolchain that emits
+  non-PIC objects into its static archives (some GCC configurations) fails the
+  final link with relocation errors such as `relocation R_X86_64_32 against ...
+can not be used when making a shared object; recompile with -fPIC`. Remedies:
+  use a toolchain that compiles PIC objects (the default on macOS, and clang/LLVM
+  on Linux), build with `--force_pic`, or add `copts = ["-fPIC"]` to the
+  `cc_library`.
+- Each `cc_deps` label is referenced from the generated external build
+  repository, so the target must be visible to it: use `//visibility:public` or
+  grant that repository's package visibility.
+- Link flags that reference a file the dependency declares via
+  `additional_linker_inputs` (for example a `-Wl,--version-script,...` linker
+  script) are path-anchored automatically so they survive the backend changing
+  directory. A relative path written directly into `linkopts` without declaring
+  the file there is not anchored and will not resolve after the change.
+- `cc_deps` flattens a dependency's link inputs into setuptools' two link slots:
+  full-path static archives go to the post-object `[build_ext] link_objects`
+  slot in topological order; bare `-l<name>` entries go to the post-object
+  `[build_ext] libraries` slot preserving their relative order; and every other
+  link flag is appended to `LDFLAGS` ahead of the objects. Because the archives
+  and `-l` entries land in separate slots, the order between an `-l<name>` entry
+  and a non-`-l` flag cannot be preserved, so only flags whose effect does not
+  depend on that relative order are passed through. `cc_deps` accepts a fixed set
+  of link-flag shapes: `-L<dir>` search paths; `-pthread`; and `-Wl,` tokens
+  built from these directives: the rpath family (`-rpath`, `-rpath=`, and
+  `-rpath-link`), `--version-script` (comma and `=` argument forms), `-z` with
+  one of the reviewed keywords `relro`, `now`, `noexecstack`, or `origin` (each
+  a global link mode; the wider `-z` namespace includes position-sensitive
+  keywords, so others are rejected), and `--enable-new-dtags`. A comma-joined
+  `-Wl,` token is validated directive by directive, so an accepted leading
+  directive cannot smuggle a rejected one behind it (`-Wl,-rpath,/x,--as-needed`
+  fails, naming `--as-needed`), while benign compounds such as
+  `-Wl,-z,relro,-z,now` and `-Wl,-rpath,$ORIGIN,--enable-new-dtags` pass. Any
+  other link flag, including grouping and linker-state toggles such as
+  `--start-group`/`--end-group` or `--as-needed`, is rejected at analysis time
+  rather than silently reordered. The split `-L <dir>` form is rejected too;
+  write the glued `-L<dir>`. Apple `-framework` linking is not supported in v1:
+  ld64 resolves frameworks in command-line order alongside `-l` entries, so the
+  two-slot split cannot hold one; set the framework in the override's `env`
+  `LDFLAGS` or patch it in with `pre_build_patches`. Three escape hatches cover
+  what the allowlist does not: to resolve an archive cycle that would otherwise
+  need `--start-group`, repeat the library name (for example `-la -lb -la`),
+  since `-l` order is preserved within the libraries slot; to apply a global
+  toggle such as `--as-needed` to the whole link, set it in the override's
+  `env` `LDFLAGS`, which lands ahead of the objects; and for anything else,
+  patch it in with `pre_build_patches` on the sdist. The accepted set can be
+  extended upstream on request.
 - Post-install patches to prebuilt wheels must preserve every retained original
   path used for collision and regular-package merge planning, including its
   file-or-directory kind and package classification. Ordinary added paths are
   not enumerated by this validation and may not be visible to venv consumers.
   Source-built wheel topology is unavailable during analysis and remains
   unvalidated.
-- Post-install patches to prebuilt wheels must not change the set of PEP 427
-  `.data/data/` files a wheel installs into the venv prefix (`share/`, `etc/`,
-  ...). Venv assembly settles that set during analysis from the wheel's
-  `RECORD`, and nothing re-reads the tree afterwards, so an added file would be
-  missing from `sys.prefix` and a removed or renamed one would leave a dangling
-  symlink; either is rejected. Editing the contents of an existing data file is
-  supported.
+- Post-install patches reach only site-packages. Files a wheel installs into
+  the venv prefix (`share/`, `etc/`, `bin/`, ...) are settled during analysis
+  from the wheel's `RECORD`; a patch that escapes site-packages and adds or
+  removes one is rejected.
 - Gazelle indexes the raw wheel as an unfiltered superset. Preserving top-level
   import roots keeps ordinary mappings valid, but precise mappings for shared
   namespaces or excluded submodules can remain in the generated manifest.

@@ -7,12 +7,13 @@ py_test(
     srcs = [
         "__test__.py",
         "test.py",
-        "//uv/private/gazelle_manifest:generate.py",
+        "//uv/private/gazelle_manifest/tools:generate.py",
     ],
     args = ["$(location :test.py)"],
     data = ["test.py"],
-    imports = [".."],
+    imports = ["../tools"],
     main = "__test__.py",
+    tags = ["skip-on-windows"],
     deps = [
         "@pypi//pytest",
     ],

@@ -7,7 +7,7 @@ The `python_version` attribute must refer to a python toolchain version
 which has been registered in the `MODULE.bazel` file, e.g.:
 
 ```starlark
-interpreters = use_extension("@aspect_rules_py//py:extensions.bzl", "python_interpreters")
+interpreters = use_extension("@rules_py//py:extensions.bzl", "python_interpreters")
 interpreters.toolchain(python_version = "3.10")
 interpreters.toolchain(python_version = "3.12")
 use_repo(interpreters, "python_interpreters")
@@ -20,6 +20,11 @@ load("@rules_python//python:packaging.bzl", _py_wheel = "py_wheel")
 load("@rules_python//python:pip.bzl", _whl_filegroup = "whl_filegroup")
 load("@rules_python//python:py_runtime.bzl", _py_runtime = "py_runtime")
 load("@rules_python//python:py_runtime_pair.bzl", _py_runtime_pair = "py_runtime_pair")
+load(
+    "//py/private:compression.bzl",
+    _PyLayerCompressorInfo = "PyLayerCompressorInfo",
+    _py_layer_compressor = "py_layer_compressor",
+)
 load("//py/private:providers.bzl", _PyWheelsInfo = "PyWheelsInfo")
 load(
     "//py/private:py_image_layer.bzl",
@@ -28,8 +33,8 @@ load(
     _py_layer_tier = "py_layer_tier",
 )
 load("//py/private:py_info.bzl", _PyInfo = "PyInfo")
-load("//py/private:py_library.bzl", _py_library = "py_library")
-load("//py/private:py_pex_binary.bzl", _py_pex_binary = "py_pex_binary")
+load("//py/private:py_library_macro.bzl", _py_library = "py_library")
+load("//py/private:py_pex_binary_macro.bzl", _py_pex_binary = "py_pex_binary")
 load("//py/private:py_pytest_main.bzl", _py_pytest_main = "py_pytest_main")
 load("//py/private:py_pytest_test.bzl", _py_pytest_test = "py_pytest_test")
 load("//py/private:py_unittest_test.bzl", _py_unittest_test = "py_unittest_test")
@@ -63,7 +68,9 @@ py_unpacked_wheel = _py_unpacked_wheel
 
 py_image_layer = _py_image_layer
 py_layer_tier = _py_layer_tier
+py_layer_compressor = _py_layer_compressor
 PyLayerTierInfo = _PyLayerTierInfo
+PyLayerCompressorInfo = _PyLayerCompressorInfo
 
 # The PyInfo provider used by rules_py
 PyInfo = _PyInfo
@@ -101,8 +108,8 @@ def py_binary(name, srcs = [], main = None, **kwargs):
     """Build and run a Python binary.
 
     Splits the call into a sibling `py_venv` (which carries srcs / deps
-    / imports / virtual_deps / resolutions / package_collisions /
-    include_*_site_packages / interpreter_options) plus a thin launcher
+    / pyi_deps / imports / virtual_deps / resolutions / package_collisions /
+    include_*_site_packages / indexed_imports / interpreter_options) plus a thin launcher
     rule that exec's that venv's interpreter. Set `expose_venv = True`
     to make the sibling a first-class `:{name}.venv` target — runnable
     (`bazel run :{name}.venv` drops into the hermetic interpreter) and
@@ -125,9 +132,16 @@ def py_binary(name, srcs = [], main = None, **kwargs):
             output happens to be `<name>.py`), the macro can't see that
             and you must pass `main =` explicitly.
         **kwargs: additional named parameters forwarded to the
-            underlying rule and the sibling py_venv. Two extras are
+            underlying rule and the sibling py_venv. Three extras are
             handled by this macro:
 
+            * `include_console_scripts` (bool, default `False`) — when
+              `True`, the binary's runfiles include the venv's
+              wheel-declared `bin/<name>` console-script wrappers so
+              subprocesses can invoke them by name via `PATH`.
+              Independent of `expose_venv`: the `.venv` target always
+              carries wrappers for `bazel run`, the binary only with
+              this flag.
             * `expose_venv` (bool, default `False`) — when `True`, emit
               a sibling `:{name}.venv` py_venv carrying all venv-shaping
               attrs (deps, imports, package_collisions,
