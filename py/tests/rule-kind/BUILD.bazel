@@ -13,6 +13,17 @@ py_library(
     srcs = ["stub.py"],
 )
 
+config_setting(
+    name = "is_custom_group",
+    flag_values = {
+        "//uv/private/constraints/dep_group:dep_group": "custom_group",
+    },
+)
+
+config_probe_library(
+    name = "probe_data",
+)
+
 config_probe_library(
     name = "probe_dep",
 )
@@ -34,13 +45,35 @@ py_binary(
 py_binary(
     name = "_bin_transitioned",
     srcs = ["main.py"],
+    data = [":probe_data"],
     dep_group = "custom_group",
     freethreaded = True,
     main = "main.py",
-    pyi_deps = [":probe_pyi_dep"],
+    pyi_deps = select({
+        ":is_custom_group": [":probe_pyi_dep"],
+    }),
     python_version = "3.13",
     tags = ["manual"],
-    deps = [":probe_dep"],
+    deps = select({
+        ":is_custom_group": [":probe_dep"],
+    }),
+)
+
+py_test(
+    name = "_test_transitioned",
+    srcs = ["main.py"],
+    data = [":probe_data"],
+    dep_group = "custom_group",
+    freethreaded = True,
+    main = "main.py",
+    pyi_deps = select({
+        ":is_custom_group": [":probe_pyi_dep"],
+    }),
+    python_version = "3.13",
+    tags = ["manual"],
+    deps = select({
+        ":is_custom_group": [":probe_dep"],
+    }),
 )
 
 py_test(
@@ -76,12 +109,24 @@ rule_kind_test(
 
 rule_kind_test(
     name = "py_binary_transitioned_deps_test",
+    expect_data_matches_caller = True,
     expected_dep_config = "3.13:True:custom_group",
     expected_deps = ["probe_dep"],
     expected_kind = "py_binary",
     expected_pyi_dep_config = "3.13:True:custom_group",
     expected_pyi_deps = ["probe_pyi_dep"],
     target_under_test = ":_bin_transitioned",
+)
+
+rule_kind_test(
+    name = "py_test_transitioned_deps_test",
+    expect_data_matches_caller = True,
+    expected_dep_config = "3.13:True:custom_group",
+    expected_deps = ["probe_dep"],
+    expected_kind = "py_test",
+    expected_pyi_dep_config = "3.13:True:custom_group",
+    expected_pyi_deps = ["probe_pyi_dep"],
+    target_under_test = ":_test_transitioned",
 )
 
 rule_kind_test(
