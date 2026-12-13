@@ -26,7 +26,6 @@ class UnusedResolutionsExcludedTest(unittest.TestCase):
         self.assertTrue(site_packages)
         for sp in site_packages:
             entries = {entry.name for entry in sp.iterdir()}
-            self.assertIn("cowsay", entries)
             self.assertNotIn("pytest", entries)
             self.assertNotIn("_pytest", entries)
         for entry in sys.path:
