@@ -9,7 +9,8 @@ Mostly exists to allow debugging.
 from __future__ import annotations
 
 from argparse import ArgumentParser
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+import atexit
 import base64
 import csv
 import hashlib
@@ -20,12 +21,13 @@ import platform as _platform
 import re
 import shlex
 import shutil
+import stat
 import sys
 import textwrap
 import zipfile
 from os import chmod, defpath, listdir, makedirs, path, pathsep
 from subprocess import CalledProcessError, check_call, check_output, list2cmdline, STDOUT, run
-from tempfile import TemporaryFile
+from tempfile import TemporaryFile, gettempdir
 from urllib.parse import quote
 
 try:
@@ -1785,6 +1787,56 @@ def _open_build_log() -> io.TextIOWrapper:
     return TemporaryFile(mode="w+", encoding="utf-8", errors="replace")
 
 
+def _short_worktree_root(output: str) -> str:
+    """A per-output directory short enough for Windows MAX_PATH.
+
+    Outside the execroot, whose Cargo.toml cargo would otherwise claim as the
+    workspace of the unpacked package.
+    """
+    digest = hashlib.sha256(path.abspath(output).encode()).hexdigest()[:10]
+    return path.join(gettempdir(), "_pep517", digest)
+
+
+def _shorten_bin_dirs(env: dict[str, str], short_root: str) -> None:
+    """Copy the whl_install bin/ dirs on PATH under short_root.
+
+    They sit deep in the runfiles tree and hold maturin.exe and friends, which
+    CreateProcess cannot start past MAX_PATH (WinError 206).
+    """
+    entries = env.get("PATH", "").split(pathsep)
+    for i, entry in enumerate(entries):
+        if entry.endswith("actual_install.install" + os.sep + "bin") and path.isdir(entry):
+            entries[i] = path.join(short_root, "bin", str(i))
+            shutil.copytree(entry, entries[i])
+    env["PATH"] = pathsep.join(entries)
+
+
+def _remove_tree(root: str) -> None:
+    """Remove root, best effort, including read-only entries.
+
+    copytree and unpack_archive keep the read-only modes of Bazel inputs and
+    archive members. Windows refuses to delete a read-only file, so clear the
+    mode and retry rather than leave a stale tree that the next copytree
+    into the same short root trips over.
+    """
+
+    def make_writable_and_retry(function: Callable[[str], object], failed_path: str, _exc: object) -> None:
+        try:
+            # The parent too: POSIX needs a writable directory to unlink from.
+            for p in (path.dirname(failed_path), failed_path):
+                chmod(p, os.lstat(p).st_mode | stat.S_IWRITE)
+            function(failed_path)
+        except OSError:
+            pass
+
+    if not path.lexists(root):
+        return
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(root, onexc=make_writable_and_retry)
+    else:
+        shutil.rmtree(root, onerror=make_writable_and_retry)
+
+
 def main() -> None:
     opts, _ = PARSER.parse_known_args()
 
@@ -1793,6 +1845,14 @@ def main() -> None:
     makedirs(tmp_root, exist_ok=False)
 
     t = path.join(tmp_root, "worktree")
+    short_root = None
+    if os.name == "nt":
+        # Unpacked deep under the execroot, sdist paths overflow MAX_PATH
+        # (LNK1104, WinError 206).
+        short_root = _short_worktree_root(opts.output)
+        _remove_tree(short_root)
+        atexit.register(_remove_tree, short_root)
+        t = path.join(short_root, "w")
 
     shutil.unpack_archive(opts.srcarchive, t)
 
@@ -1841,6 +1901,8 @@ def main() -> None:
         toolchain_flags=opts.toolchain_flags,
         clang_cl_flags=opts.clang_cl_flags,
     )
+    if short_root:
+        _shorten_bin_dirs(build_env, short_root)
 
     # cc_deps rides the same execroot cwd as _compiler_env: substitute the marker
     # and inject the setuptools [build_ext] config before the backend chdirs.
