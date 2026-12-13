@@ -1,10 +1,11 @@
 load("@rules_python//python:defs.bzl", "py_library")
-load("//py:defs.bzl", "py_library", "py_venv")
+load("//py:defs.bzl", "py_binary", "py_library", "py_test", "py_venv")
 load("//py/private/py_venv:defs.bzl", "py_venv_exec_test")
 load("//py/tests:analysis_failure_test.bzl", "analysis_failure_test")
 load(":env_inherit_test.bzl", "contextual_keys_not_inherited_test", "env_inherit_test")
 load(":executable_name_test.bzl", "windows_executable_name_test")
 load(":freethreaded_flag_test.bzl", "freethreaded_flag_test")
+load(":interpreter_options_test.bzl", "interpreter_options_test_suite")
 load(":runfiles_mapping.bzl", "runfiles_mapping")
 
 package(default_testonly = True)
@@ -122,33 +123,89 @@ py_venv_exec_test(
     venv = ":shared_venv",
 )
 
-# A capital S inside another option's argument does not disable site.
-py_venv_exec_test(
-    name = "test_warning_option_with_s",
-    interpreter_options = ["-Wignore::SyntaxWarning"],
-    main = "entry_a.py",
-    venv = ":shared_venv",
-)
+interpreter_options_test_suite()
 
-# `-S` skips the site processing that puts the venv on sys.path.
+[
+    py_venv_exec_test(
+        name = "test_" + name,
+        interpreter_options = opts,
+        main = "entry_a.py",
+        venv = ":shared_venv",
+    )
+    for name, opts in [
+        (
+            "warning_option_with_s",
+            ["-Wignore::SyntaxWarning"],
+        ),
+        (
+            "bundled_warning_option_with_s",
+            ["-bWS"],
+        ),
+        (
+            "x_option_with_s",
+            ["-X S"],
+        ),
+        (
+            "two_token_warning_option_with_s",
+            [
+                "-W",
+                "-S",
+            ],
+        ),
+        (
+            "two_token_x_option_with_s",
+            [
+                "-X",
+                "-S",
+            ],
+        ),
+    ]
+]
+
 [
     [
         py_venv_exec_test(
             name = "_test_no_site_" + name,
-            interpreter_options = [opt],
+            interpreter_options = opts,
             main = "entry_a.py",
             tags = ["manual"],
             venv = ":shared_venv",
         ),
         analysis_failure_test(
             name = "test_no_site_{}_failure".format(name),
-            expected_error = "interpreter_options {} disables site initialization".format(opt),
+            expected_error = "interpreter_options {} disables site initialization".format(offending),
             target_under_test = ":_test_no_site_" + name,
         ),
     ]
-    for name, opt in [
-        ("plain", "-S"),
-        ("bundled", "-bS"),
+    for name, opts, offending in [
+        (
+            "plain",
+            ["-S"],
+            "-S",
+        ),
+        (
+            "bundled",
+            ["-bS"],
+            "-bS",
+        ),
+        (
+            "after_two_token_w",
+            [
+                "-W",
+                "ignore",
+                "-S",
+            ],
+            "-S",
+        ),
+        (
+            "after_two_token_x",
+            [
+                "-X",
+                "dev",
+                "-S",
+            ],
+            "-S",
+        ),
     ]
 ]
 
@@ -163,6 +220,34 @@ analysis_failure_test(
     name = "test_no_site_venv_failure",
     expected_error = "interpreter_options -S disables site initialization",
     target_under_test = ":_no_site_venv",
+)
+
+py_binary(
+    name = "_no_site_py_binary",
+    srcs = ["entry_a.py"],
+    interpreter_options = ["-S"],
+    main = "entry_a.py",
+    tags = ["manual"],
+)
+
+analysis_failure_test(
+    name = "test_no_site_py_binary_failure",
+    expected_error = "interpreter_options -S disables site initialization",
+    target_under_test = ":_no_site_py_binary",
+)
+
+py_test(
+    name = "_no_site_py_test",
+    srcs = ["entry_a.py"],
+    interpreter_options = ["-bS"],
+    main = "entry_a.py",
+    tags = ["manual"],
+)
+
+analysis_failure_test(
+    name = "test_no_site_py_test_failure",
+    expected_error = "interpreter_options -bS disables site initialization",
+    target_under_test = ":_no_site_py_test",
 )
 
 py_venv_exec_test(

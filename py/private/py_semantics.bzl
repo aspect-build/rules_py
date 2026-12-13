@@ -25,16 +25,36 @@ file. rules_py requires a registered (hermetic) interpreter toolchain; system in
 (a py_runtime with `interpreter_path`) are not supported.
 """
 
-def _bundles(opt, flag):
-    """Whether a single-dash option bundles `-<flag>`; `-W`/`-X`/`-c`/`-m` take the rest as argument."""
-    if not opt.startswith("-") or opt.startswith("--"):
-        return False
-    for letter in opt[1:].elems():
-        if not letter.isalpha() or letter in "WXcm":
-            return False
-        if letter == flag:
-            return True
-    return False
+def _find_bundled_flag(options, flag):
+    """Returns the first option in `options` enabling single-dash `-<flag>`, or None.
+
+    Follows CPython's short-option parsing: `-W` and `-X` take the rest of the
+    token as their argument (or the next element when they end the token), while
+    `-c`, `-m`, and `--` stop option scanning.
+    """
+    expect_arg = False
+    for opt in options:
+        if expect_arg:
+            expect_arg = False
+            continue
+        if opt == "--":
+            break
+        if not opt.startswith("-") or opt.startswith("--"):
+            continue
+        chars = opt[1:]
+        for i in range(len(chars)):
+            letter = chars[i]
+            if not letter.isalpha():
+                break
+            if letter in "WX":
+                if i == len(chars) - 1:
+                    expect_arg = True
+                break
+            if letter in "cm":
+                return None
+            if letter == flag:
+                return opt
+    return None
 
 def _check_interpreter_options(ctx):
     """Fails on options a venv launcher cannot run under.
@@ -42,9 +62,9 @@ def _check_interpreter_options(ctx):
     `-S` skips the site processing that puts the venv's import paths and
     site-packages on `sys.path`.
     """
-    for opt in ctx.attr.interpreter_options:
-        if _bundles(opt, "S"):
-            fail("{}: interpreter_options {} disables site initialization, so the venv's dependencies cannot be imported".format(ctx.label, opt))
+    opt = _find_bundled_flag(ctx.attr.interpreter_options, "S")
+    if opt != None:
+        fail("{}: interpreter_options {} disables site initialization, which breaks venv imports (first-party .pth and site-packages)".format(ctx.label, opt))
 
 def _resolve_toolchain(ctx):
     """Resolves the Python toolchain to a simple struct.
@@ -94,6 +114,7 @@ def _resolve_toolchain(ctx):
 
 semantics = struct(
     check_interpreter_options = _check_interpreter_options,
+    find_bundled_flag = _find_bundled_flag,
     interpreter_flags = _INTERPRETER_FLAGS,
     resolve_toolchain = _resolve_toolchain,
 )
