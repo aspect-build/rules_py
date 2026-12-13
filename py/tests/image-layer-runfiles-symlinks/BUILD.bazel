@@ -1,0 +1,139 @@
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
+load("//py:defs.bzl", "py_binary", "py_image_layer", "py_layer_tier", "py_test")
+load(":defs.bzl", "conflicting_runfiles_symlinks", "exe_conflicting_runfiles_symlinks", "runfiles_symlinks_fixture")
+load(":tests.bzl", "conflict_validates_mtree_test", "no_conflict_skips_mtree_test")
+
+py_layer_tier(
+    name = "uncompressed_tier",
+    default_compression = ["none"],
+    interpreter_group = "interpreter",
+)
+
+filegroup(
+    name = "grouped_data",
+    srcs = ["grouped.txt"],
+)
+
+runfiles_symlinks_fixture(
+    name = "runfiles_entries",
+    canonical_file = "dup.txt",
+    grouped_file = ":grouped_data",
+)
+
+sh_binary(
+    name = "helper",
+    srcs = ["helper.sh"],
+    data = [":runfiles_entries"],
+    deps = ["@bazel_tools//tools/bash/runfiles"],
+)
+
+py_binary(
+    name = "app",
+    srcs = ["main.py"],
+    data = [
+        ":grouped_data",
+        ":helper",
+    ],
+    main = "main.py",
+    tags = ["manual"],
+)
+
+py_binary(
+    name = "peer",
+    srcs = ["main.py"],
+    data = [":helper"],
+    main = "main.py",
+    tags = ["manual"],
+)
+
+py_image_layer(
+    name = "single_layers",
+    binary = ":app",
+    groups = {":grouped_data": "grouped"},
+    layer_tier = ":uncompressed_tier",
+)
+
+py_image_layer(
+    name = "multi_layers",
+    binaries = [
+        ":app",
+        ":peer",
+    ],
+    layer_tier = ":uncompressed_tier",
+)
+
+py_test(
+    name = "single_layers_test",
+    srcs = ["assert_runfiles_symlinks.py"],
+    args = [
+        "--mode=single",
+        "$(rootpaths :single_layers)",
+    ],
+    data = [":single_layers"],
+    main = "assert_runfiles_symlinks.py",
+    tags = ["skip-on-windows"],
+)
+
+py_test(
+    name = "multi_layers_test",
+    srcs = ["assert_runfiles_symlinks.py"],
+    args = [
+        "--mode=multi",
+        "$(rootpaths :multi_layers)",
+    ],
+    data = [":multi_layers"],
+    main = "assert_runfiles_symlinks.py",
+    tags = ["skip-on-windows"],
+)
+
+conflicting_runfiles_symlinks(
+    name = "conflicting_entries",
+)
+
+py_binary(
+    name = "conflicting_app",
+    srcs = ["main.py"],
+    data = [":conflicting_entries"],
+    main = "main.py",
+    tags = ["manual"],
+)
+
+py_image_layer(
+    name = "conflicting_layers",
+    binary = ":conflicting_app",
+    layer_tier = ":uncompressed_tier",
+)
+
+no_conflict_skips_mtree_test(
+    name = "no_conflict_skips_mtree_test",
+    target_under_test = ":single_layers",
+)
+
+conflict_validates_mtree_test(
+    name = "conflict_validates_mtree_test",
+    target_under_test = ":conflicting_layers",
+)
+
+exe_conflicting_runfiles_symlinks(
+    name = "exe_conflicting_entries",
+    launcher_short_path = "py/tests/image-layer-runfiles-symlinks/exe_conflicting_app",
+)
+
+py_binary(
+    name = "exe_conflicting_app",
+    srcs = ["main.py"],
+    data = [":exe_conflicting_entries"],
+    main = "main.py",
+    tags = ["manual"],
+)
+
+py_image_layer(
+    name = "exe_conflicting_layers",
+    binary = ":exe_conflicting_app",
+    layer_tier = ":uncompressed_tier",
+)
+
+conflict_validates_mtree_test(
+    name = "exe_conflict_validates_mtree_test",
+    target_under_test = ":exe_conflicting_layers",
+)
