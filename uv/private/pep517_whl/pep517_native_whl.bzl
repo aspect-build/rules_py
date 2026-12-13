@@ -318,7 +318,12 @@ def _pep517_native_whl(ctx):
     cc_toolchain = cc_toolchain_raw
     if hasattr(cc_toolchain, "cc_provider_in_toolchain") and hasattr(cc_toolchain, "cc"):
         cc_toolchain = cc_toolchain.cc
-    msvc = getattr(cc_toolchain, "compiler", None) in _MSVC_COMPILERS
+    compiler = getattr(cc_toolchain, "compiler", None)
+    msvc = compiler in _MSVC_COMPILERS
+
+    # clang-cl takes the toolchain-flags path below; the helper then points
+    # setuptools' MSVC compiler, which ignores CC, at the toolchain's tools.
+    clang_cl = compiler == "clang-cl"
 
     cc_files, cc_tools, infer_cxx = _cc_toolchain_inputs_and_tools(ctx)
     if cc_files:
@@ -401,15 +406,17 @@ def _pep517_native_whl(ctx):
         # additions must survive, and trailing position lets them override.
         # Values inherited from the ambient shell env stay excluded — only
         # an explicit `env` entry merges.
+        package_flag_lists = {}
         for key, toolchain_flags in (
             ("CFLAGS", cc_layer.cflags),
             ("CXXFLAGS", cc_layer.cxxflags),
             ("LDFLAGS", cc_layer.ldflags),
             ("LDSHAREDFLAGS", cc_layer.ldshared_flags),
         ):
+            package_flags = env.get(key) if key in ctx.attr.env else None
+            package_flag_lists[key] = [flag for flag in package_flags.split(" ") if flag] if package_flags else []
             if not toolchain_flags:
                 continue
-            package_flags = env.get(key) if key in ctx.attr.env else None
             env[key] = toolchain_flags + " " + package_flags if package_flags else toolchain_flags
 
         # The toolchain's env (Xcode's XCODE_VERSION_OVERRIDE and
@@ -431,6 +438,19 @@ def _pep517_native_whl(ctx):
 
         if not cross:
             cross_args = ["--toolchain-flags"]
+            if clang_cl:
+                # The toolchain's flags go to the helper unjoined: CL and
+                # _LINK_ must quote a flag whose path has a space. Package
+                # flags from `env` split on spaces, as backends split
+                # CFLAGS.
+                clang_cl_flags = ctx.actions.declare_file(ctx.label.name + ".clang_cl_flags.json")
+                ctx.actions.write(clang_cl_flags, json.encode({
+                    "cflags": cc_layer.flag_lists.cflags + package_flag_lists["CFLAGS"],
+                    "cxxflags": cc_layer.flag_lists.cxxflags + package_flag_lists["CXXFLAGS"],
+                    "ldshared_flags": cc_layer.flag_lists.ldshared_flags + package_flag_lists["LDSHAREDFLAGS"],
+                }))
+                extra_inputs.append(depset([clang_cl_flags]))
+                cross_args += ["--clang-cl-flags", clang_cl_flags.path]
         else:
             cross_args = [
                 "--cross",

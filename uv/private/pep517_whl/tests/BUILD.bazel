@@ -32,6 +32,7 @@ load(
     "absolutize_msvc_entries_test",
     "cc_layer_execution_requirements_test",
     "cc_layer_probe",
+    "clang_cl_toolchain_config",
     "config_settings_args_test",
     "cross_decision_test",
     "execroot_collision_toolchain",
@@ -39,6 +40,8 @@ load(
     "interpreter_platform_triple_test",
     "msvc_toolchain_config",
     "pep517_native_whl_cc_action_env_test",
+    "pep517_native_whl_clang_cl_cross_test",
+    "pep517_native_whl_clang_cl_test",
     "pep517_native_whl_cross_cc_action_env_test",
     "pep517_native_whl_cross_mode_test",
     "pep517_native_whl_derived_env_test",
@@ -50,6 +53,7 @@ load(
     "pep517_native_whl_msvc_path_lists_test",
     "pep517_native_whl_msvc_system_runtime_test",
     "pep517_native_whl_msvc_test",
+    "pep517_native_whl_no_clang_cl_test",
     "pep517_native_whl_toolchain_env_test",
     "pep517_native_whl_toolchain_flags_test",
     "pep517_whl_console_scripts_test",
@@ -843,4 +847,70 @@ pep517_native_whl(
 pep517_native_whl_msvc_cc_deps_test(
     name = "msvc_cc_deps_test",
     target_under_test = ":__msvc_cc_deps_fixture",
+)
+
+# --- clang-cl sdist builds ------------------------------------------------
+#
+# A stub toolchain that reports compiler "clang-cl", on the MSVC platform and
+# interpreter above.
+
+clang_cl_toolchain_config(
+    name = "__clang_cl_toolchain_config",
+    testonly = False,
+)
+
+cc_toolchain(
+    name = "__clang_cl_cc_toolchain",
+    testonly = False,
+    all_files = ":__msvc_empty",
+    compiler_files = ":__msvc_empty",
+    dwp_files = ":__msvc_empty",
+    linker_files = ":__msvc_empty",
+    objcopy_files = ":__msvc_empty",
+    strip_files = ":__msvc_empty",
+    toolchain_config = ":__clang_cl_toolchain_config",
+)
+
+toolchain(
+    name = "clang_cl_cc_toolchain",
+    target_compatible_with = [
+        "@platforms//os:windows",
+        "@platforms//cpu:x86_64",
+    ],
+    toolchain = ":__clang_cl_cc_toolchain",
+    toolchain_type = "@bazel_tools//tools/cpp:toolchain_type",
+)
+
+pep517_native_whl(
+    name = "__clang_cl_fixture",
+    src = ":__stub_sdist",
+    env = {"CFLAGS": "-DPKG"},
+    tags = ["manual"],
+    tool = ":__stub_tool",
+    version = "0.0.1",
+)
+
+pep517_native_whl_clang_cl_test(
+    name = "clang_cl_windows_exec_test",
+    target_under_test = ":__clang_cl_fixture",
+)
+
+pep517_native_whl_clang_cl_cross_test(
+    name = "clang_cl_linux_exec_test",
+    tags = ["skip-on-windows"],
+    target_under_test = ":__msvc_fixture",
+)
+
+pep517_native_whl(
+    name = "__clang_cl_env_cc_fixture",
+    src = ":__stub_sdist",
+    env = {"CC": "C:/tools/clang-cl.exe"},
+    tags = ["manual"],
+    tool = ":__stub_tool",
+    version = "0.0.1",
+)
+
+pep517_native_whl_no_clang_cl_test(
+    name = "clang_cl_env_cc_test",
+    target_under_test = ":__clang_cl_env_cc_fixture",
 )
