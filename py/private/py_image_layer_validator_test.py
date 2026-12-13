@@ -364,6 +364,30 @@ def test_mtree_disjoint_children_succeed() -> None:
     ]) is None
 
 
+def test_mtree_remapped_symlink_shadows_source_and_grouped_layers() -> None:
+    source_collision = _mtree_collision(
+        [
+            _mtree_row("./app.runfiles/_main/pkg/shadow.txt", "regular/shadow.txt"),
+            "#end-source",
+            _mtree_row("./app.runfiles/_main/pkg/shadow.txt", "override/shadow.txt"),
+        ],
+    )
+    assert source_collision is not None
+    assert "py_image_layer runfile collision at ./app.runfiles/_main/pkg/shadow.txt:" in source_collision
+
+    grouped_collision = _mtree_collision(
+        [
+            _mtree_row("./app.runfiles/_main/pkg/grouped.txt", "grouped/grouped.txt"),
+            "#end-source",
+            _mtree_row("./app.runfiles/_main/pkg/grouped.txt", "override/grouped.txt"),
+            _mtree_row("./app.runfiles/_main/pkg/grouped.txt", "grouped/grouped.txt"),
+        ],
+        skip_paths=frozenset({"grouped/grouped.txt"}),
+    )
+    assert grouped_collision is not None
+    assert "py_image_layer runfile collision at ./app.runfiles/_main/pkg/grouped.txt:" in grouped_collision
+
+
 # ---------------------------------------------------------------------------
 # _pkg_name_from_label
 # ---------------------------------------------------------------------------

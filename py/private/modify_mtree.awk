@@ -152,6 +152,11 @@ function replace_metadata_field(row, pattern, replacement) {
         next
     }
 
+    if ($0 == "#end-source") {
+        skip_ended = 1
+        next
+    }
+
     # A link Starlark already knows (an interpreter symlink its repository
     # rule recorded): the target is literal, not an exec path to readlink.
     if (match($0, /[[:space:]]rules_py_literal_link=1/)) {
@@ -159,7 +164,7 @@ function replace_metadata_field(row, pattern, replacement) {
         next
     }
 
-    if (skip_argind && source_path != "" && path_in_set(source_path, skip_set, skip_dirs)) {
+    if (skip_argind && !skip_ended && source_path != "" && path_in_set(source_path, skip_set, skip_dirs)) {
         next
     }
 
@@ -306,6 +311,8 @@ END {
     }
     asort(out_lines)
     for (i = 1; i <= n; i++) {
-        print out_lines[i] > outfile
+        if (i == 1 || out_lines[i] != out_lines[i - 1]) {
+            print out_lines[i] > outfile
+        }
     }
 }
