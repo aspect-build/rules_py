@@ -43,6 +43,7 @@ def _whl_dist_impl(rctx):
         basename,
         rctx.attr.exclude_glob,
         rctx.attr.carry_record_paths,
+        dist_info_name_differs = rctx.attr.dist_info_name_differs,
     )
 
     rctx.file("BUILD.bazel", content = """load("@rules_py//uv/private/whl_install:rule.bzl", "whl_dist")
@@ -99,6 +100,11 @@ whl_dist = repository_rule(
         ),
         "carry_record_paths": attr.bool(
             doc = "Emit RECORD paths when consumers require different exclusions.",
+        ),
+        "dist_info_name_differs": attr.bool(
+            doc = "Read the `.dist-info` name out of the archive rather than the " +
+                  "filename, for a wheel that spells the two differently. Set from " +
+                  "`uv.override_package(dist_info_name_differs = True)`.",
         ),
     },
     # Match http_file: the URL-derived canonical_id depends on this env var, so

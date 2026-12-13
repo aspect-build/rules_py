@@ -503,6 +503,38 @@ that fall back to `setup.py bdist_wheel` (a `pyproject.toml` without the
 dynamic metadata setuptools still reads from `setup.py`) cannot take config
 settings and fail the build with an explicit error.
 
+### Wheels whose `.dist-info` directory differs from the filename
+
+A wheel normally names its metadata directory `<project>-<version>.dist-info`
+using the same spelling as its filename, so rules_py reads only that directory
+without inflating the rest of the archive. When the filename is not normalized
+(`InquirerPy-0.3.4-py3-none-any.whl`), rules_py automatically discovers the
+actual `.dist-info` directory from the archive. When the filename *is*
+normalized, it is treated as authoritative, and a wheel whose archive ships a
+differently cased or spelled `.dist-info` fails at fetch time:
+
+```
+Error in extract: java.io.IOException: ...
+Prefix "actioneer-0.0.1.dist-info" was given, but not found in the archive.
+Here are possible prefixes for this archive: "Actioneer-0.0.1.dist-info".
+```
+
+Set `dist_info_name_differs = True` on `uv.override_package` to discover the
+`.dist-info` directory from the archive instead:
+
+```starlark
+uv.override_package(
+    lock = "//:uv.lock",
+    name = "actioneer",
+    version = "0.0.1",
+    dist_info_name_differs = True,
+)
+```
+
+Omit `lock` to apply the override across every lock in the module, and prefer
+pinning `version` so a later release built by conforming tooling stops paying
+for full wheel extraction at fetch time.
+
 ## Best practices
 
 **Consolidate your hubs**. In `rules_python`, environments with multiple depsets

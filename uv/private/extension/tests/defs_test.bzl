@@ -1,7 +1,7 @@
 """Unit tests for helpers in defs.bzl"""
 
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
-load("//uv/private/extension:defs.bzl", "dedupe_shared_installs", "map_scc_installs", "parse_declared_console_script", "shared_bdist_exclusions", "shared_install_key")
+load("//uv/private/extension:defs.bzl", "bdist_dist_info_differs", "dedupe_shared_installs", "map_scc_installs", "parse_declared_console_script", "shared_bdist_exclusions", "shared_install_key")
 load("//uv/private/extension:graph_utils.bzl", "collect_build_deps")
 load("//uv/private/extension:lockfile.bzl", "DYNAMIC_VERSION", "build_marker_graph", "normalize_deps", "url_basename")
 
@@ -106,7 +106,8 @@ def _install_cfg(
         post_install_patches = [],
         extra_deps = [],
         extra_data = [],
-        testonly = False):
+        testonly = False,
+        dist_info_name_differs = False):
     return struct(
         whls = whls,
         exclude_glob = exclude_glob,
@@ -115,6 +116,7 @@ def _install_cfg(
         extra_deps = extra_deps,
         extra_data = extra_data,
         testonly = testonly,
+        dist_info_name_differs = dist_info_name_differs,
     )
 
 def _shared_install_key_test_impl(ctx):
@@ -216,6 +218,64 @@ def _shared_bdist_exclusions_test_impl(ctx):
 
 shared_bdist_exclusions_test = unittest.make(_shared_bdist_exclusions_test_impl)
 
+def _bdist_dist_info_differs_unions_consumers_test_impl(ctx):
+    env = unittest.begin(ctx)
+
+    actioneer = {"actioneer-0.0.1-py3-none-any.whl": "@whl__actioneer__aaa//:whl"}
+    cowsay = {"cowsay-6.0-py3-none-any.whl": "@whl__cowsay__bbb//:whl"}
+
+    install_cfgs = {
+        "whl_install__alpha__actioneer__0_0_1": _install_cfg(actioneer),
+        "whl_install__beta__actioneer__0_0_1": _install_cfg(actioneer, dist_info_name_differs = True),
+        "whl_install__alpha__cowsay__6_0": _install_cfg(cowsay),
+        "whl_install__sdist_only__pkg__1_0": _install_cfg({}, sbuild = "@sdist_build__pkg//:whl", dist_info_name_differs = True),
+        "whl_install__missing__pkg__1_0": _install_cfg({"none.whl": None}, dist_info_name_differs = True),
+    }
+
+    asserts.equals(
+        env,
+        ["whl__actioneer__aaa"],
+        sorted(bdist_dist_info_differs(install_cfgs)),
+        "any consumer setting dist_info_name_differs must opt the shared wheel in, ignoring sdist-only and unresolved entries",
+    )
+
+    return unittest.end(env)
+
+bdist_dist_info_differs_unions_consumers_test = unittest.make(
+    _bdist_dist_info_differs_unions_consumers_test_impl,
+)
+
+def _bdist_dist_info_differs_survives_dedupe_test_impl(ctx):
+    env = unittest.begin(ctx)
+
+    actioneer = {"actioneer-0.0.1-py3-none-any.whl": "@whl__actioneer__aaa//:whl"}
+    install_cfgs = {
+        "whl_install__alpha__actioneer__0_0_1": _install_cfg(actioneer),
+        "whl_install__beta__actioneer__0_0_1": _install_cfg(actioneer, dist_info_name_differs = True),
+    }
+
+    differs = bdist_dist_info_differs(install_cfgs)
+    remap = dedupe_shared_installs(install_cfgs)
+
+    asserts.equals(
+        env,
+        {"whl_install__beta__actioneer__0_0_1": "whl_install__alpha__actioneer__0_0_1"},
+        remap,
+        "identical wheel installs across locks must still collapse onto one whl_install repo",
+    )
+    asserts.equals(
+        env,
+        ["whl__actioneer__aaa"],
+        sorted(differs),
+        "collecting dist_info_name_differs before dedupe must preserve the flag when the flagged install is dropped",
+    )
+
+    return unittest.end(env)
+
+bdist_dist_info_differs_survives_dedupe_test = unittest.make(
+    _bdist_dist_info_differs_survives_dedupe_test_impl,
+)
+
 def _map_scc_installs_transitive_cycle_test_impl(ctx):
     env = unittest.begin(ctx)
     r, a, b = [("proj", name, "1", "__base__") for name in ["r", "a", "b"]]
@@ -287,6 +347,11 @@ def defs_test_suite():
     unittest.suite(
         "shared_bdist_exclusions_tests",
         shared_bdist_exclusions_test,
+    )
+    unittest.suite(
+        "bdist_dist_info_differs_tests",
+        bdist_dist_info_differs_unions_consumers_test,
+        bdist_dist_info_differs_survives_dedupe_test,
     )
     unittest.suite(
         "map_scc_installs_tests",

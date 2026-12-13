@@ -150,6 +150,30 @@ def shared_bdist_exclusions(install_cfgs):
                 conflicting[bdist_name] = True
     return struct(exclusions = exclusions, conflicting = conflicting)
 
+def bdist_dist_info_differs(install_cfgs):
+    """Collect wheel repo names whose consumers declared `dist_info_name_differs`.
+
+    Called before `dedupe_shared_installs` so two locks pinning the same wheel
+    still collapse into one `whl_install` repo while any single consumer setting
+    `dist_info_name_differs = True` opts the shared `whl_dist` repo into full
+    archive `.dist-info` discovery.
+
+    Args:
+        install_cfgs: Mapping of install repo id to its configuration struct.
+
+    Returns:
+        A set of `bdist_name` strings whose wheels need archive `.dist-info` discovery.
+    """
+    differs = set()
+    for install_cfg in install_cfgs.values():
+        if not install_cfg.dist_info_name_differs:
+            continue
+        for whl_label in install_cfg.whls.values():
+            if not whl_label:
+                continue
+            differs.add(whl_label.split("//", 1)[0].lstrip("@"))
+    return differs
+
 def map_scc_installs(scc_graph, install_table):
     """Map SCC members to install labels, merging markers for shared targets.
 
@@ -298,6 +322,7 @@ def _parse_projects(module_ctx, hub_specs):
             has_modifications = (
                 override.testonly or
                 override.console_scripts != _CONSOLE_SCRIPTS_UNSET or
+                override.dist_info_name_differs or
                 override.pre_build_patches or
                 override.post_install_patches or
                 override.exclude_glob or
@@ -313,7 +338,7 @@ def _parse_projects(module_ctx, hub_specs):
             if has_target and has_modifications:
                 fail("uv.override_package() for '{}': `target` is mutually exclusive with modification attributes. Use `target` for full replacement OR build, patch, and data attributes for modifications, not both.".format(override.name))
             if not has_target and not has_modifications:
-                fail("uv.override_package() for '{}': must specify either `target` for full replacement or at least one modification attribute (testonly, console_scripts, pre_build_patches, post_install_patches, exclude_glob, extra_deps, extra_data, toolchains, env, config_settings, cc_deps, monitor_memory, resource_set).".format(override.name))
+                fail("uv.override_package() for '{}': must specify either `target` for full replacement or at least one modification attribute (testonly, console_scripts, dist_info_name_differs, pre_build_patches, post_install_patches, exclude_glob, extra_deps, extra_data, toolchains, env, config_settings, cc_deps, monitor_memory, resource_set).".format(override.name))
 
         unscoped_matches = {i: 0 for i, override in enumerate(mod.tags.override_package) if override.lock == None}
 
@@ -713,6 +738,7 @@ def _parse_projects(module_ctx, hub_specs):
                     extra_deps = extra_deps,
                     extra_data = extra_data,
                     testonly = pkg_override.testonly if pkg_override else False,
+                    dist_info_name_differs = pkg_override.dist_info_name_differs if pkg_override else False,
                 )
 
             # Build requirements need their runtime dependencies even when
@@ -797,6 +823,8 @@ def _parse_projects(module_ctx, hub_specs):
                     fail("uv.override_package() for '{}=={}' matches no uv.project() locks in module '{}'.".format(override.name, override.version, mod.name))
                 fail("uv.override_package() for '{}' matches no uv.project() locks in module '{}'.".format(override.name, mod.name))
 
+    dist_info_differs_bdists_before_dedupe = bdist_dist_info_differs(install_cfgs)
+
     # Collapse installs that resolve identically across lock universes into one
     # repo, then rewrite install labels in the runtime and build-dependency
     # graphs so dropped ids leave no dangling references.
@@ -850,6 +878,7 @@ def _parse_projects(module_ctx, hub_specs):
         whl_cfgs = whl_configurations,
         sdist_cfgs = sdist_specs,
         bdist_cfgs = bdist_specs,
+        dist_info_differs_bdists = dist_info_differs_bdists_before_dedupe,
     )
 
 def _uv_impl(module_ctx):
@@ -913,6 +942,7 @@ def _uv_impl(module_ctx):
             downloaded_file_path = url_basename(bdist_cfg["url"]),
             exclude_glob = bdist_exclusions.exclusions.get(bdist_name, []),
             carry_record_paths = bdist_name in bdist_exclusions.conflicting,
+            dist_info_name_differs = bdist_name in cfg.dist_info_differs_bdists,
         )
 
     # Resolve the sdist configure tool. The default is our bundled
@@ -1091,6 +1121,16 @@ _override_package_tag = tag_class(
         "console_scripts": attr.string_dict(
             default = _CONSOLE_SCRIPTS_UNSET,
             doc = "Complete console scripts for a source-built wheel, mapping script names to module:object entry points. An explicit empty map suppresses all detected scripts.",
+        ),
+        "dist_info_name_differs": attr.bool(
+            default = False,
+            doc = "Read the `.dist-info` directory name out of the extracted wheel archive " +
+                  "instead of deriving it from the wheel filename. Needed for wheels whose " +
+                  "normalized filename disagrees with the `.dist-info` spelling inside the " +
+                  "archive (for example `actioneer-0.0.1-py3-none-any.whl` shipping " +
+                  "`Actioneer-0.0.1.dist-info`), which otherwise fail at fetch time with " +
+                  "`Prefix \"...\" was given, but not found in the archive`. Forces full " +
+                  "extraction of this package's wheels at fetch time.",
         ),
         "monitor_memory": attr.bool(
             default = False,
