@@ -77,4 +77,14 @@ expect_success "${PKG}:ill_typed" "--@rules_py//py:type_check_config=${PKG}:over
 expect_success "${PKG}:ill_typed" "--@rules_py//py:type_check_config=${PKG}:exclude_ill_typed.ty.toml"
 echo "PASS"
 
+echo "== a checker built with rules_py's py_binary type checks a target =="
+custom_checker="--extra_toolchains=${PKG}/custom_checker:toolchain"
+expect_success "${PKG}/custom_checker:checked" "$custom_checker"
+if ! "$BAZEL" aquery "$ON" "$custom_checker" \
+    "mnemonic(\"PyTypeCheck\", ${PKG}/custom_checker:checked)" 2>/dev/null |
+    grep -q "Command Line: (exec bazel-out/[^ ]*/bin/type-check/custom_checker/checker"; then
+    fail "expected the custom checker to run the type check of ${PKG}/custom_checker:checked"
+fi
+echo "PASS"
+
 echo "ALL PASS: type errors fail the build"
