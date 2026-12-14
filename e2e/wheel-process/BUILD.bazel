@@ -1,18 +1,20 @@
 load("@rules_py//py:defs.bzl", "py_library", "py_unittest_test")
-load("@rules_py//py:experimental.bzl", "WHEEL_PROCESSOR_TOOLCHAIN_TYPE", "py_wheel_process")
+load("@rules_py//py:experimental.bzl", _exp_py_wheel_process = "py_wheel_process")
+load("@rules_py//py:wheel_process.bzl", "WHEEL_PROCESSOR_TOOLCHAIN_TYPE", "py_wheel_process", "wheel_processor_toolchain")
 load("@rules_python//python:packaging.bzl", "py_wheel", "py_wheel_dist")
 load(":processor.bzl", "copy_processor")
-load(":toolchain.bzl", "toy_toolchain")
 
 copy_processor(
     name = "processor",
     data = "processor_marker.txt",
 )
 
-toy_toolchain(
+wheel_processor_toolchain(
     name = "processor_impl",
-    processor = ":processor",
-    python = "@rules_py//py:python",
+    tools = {
+        ":processor": "wheel_processor",
+        "@rules_py//py:python": "python",
+    },
 )
 
 toolchain(
@@ -47,17 +49,40 @@ py_wheel_process(
     wheel = ":wheel",
 )
 
+_exp_py_wheel_process(
+    name = "processed_experimental",
+    platform = "@platforms//host",
+    platform_tag = "any",
+    processor_args = [
+        "{wheel}",
+        "{output_dir}",
+    ],
+    wheel = ":wheel",
+)
+
 py_wheel_dist(
     name = "dist",
     out = "dist",
     wheel = ":processed",
 )
 
+py_wheel_dist(
+    name = "dist_experimental",
+    out = "dist_experimental",
+    wheel = ":processed_experimental",
+)
+
 py_unittest_test(
     name = "wheel_test",
     size = "small",
     srcs = ["test_wheel.py"],
-    data = [":dist"],
-    env = {"WHEEL_DIST": "$(rlocationpath :dist)"},
+    data = [
+        ":dist",
+        ":dist_experimental",
+    ],
+    env = {
+        "WHEEL_DIST": "$(rlocationpath :dist)",
+        "WHEEL_DIST_EXPERIMENTAL": "$(rlocationpath :dist_experimental)",
+    },
     deps = ["@rules_python//python/runfiles"],
 )

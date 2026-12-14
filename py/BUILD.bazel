@@ -5,10 +5,14 @@ load("//py/private:lazy_graph.bzl", "py_lazy_graph_leaf")
 load("//py/private:pyc.bzl", "PRECOMPILE_MODES", "PYC_MODES")
 load("//py/private/interpreter:launcher.bzl", "py_interpreter_launcher")
 
-# Consumed by //docs:py_api (stardoc). exports_files gives the implicit .bzl file
-# target cross-package visibility; scoped to the docs package only.
+# Consumed by //docs:py_api and //docs:wheel_process_api (stardoc).
+# exports_files gives the implicit .bzl file targets cross-package visibility;
+# scoped to the docs package only.
 exports_files(
-    ["defs.bzl"],
+    [
+        "defs.bzl",
+        "wheel_process.bzl",
+    ],
     visibility = ["//docs:__pkg__"],
 )
 
@@ -79,6 +83,13 @@ alias(
 alias(
     name = "py_cc_toolchain_type",
     actual = "@rules_python//python/cc:toolchain_type",
+    visibility = ["//visibility:public"],
+)
+
+# Toolchain type resolved by py_wheel_process for caller-registered wheel
+# processing executables (defined with wheel_processor_toolchain).
+toolchain_type(
+    name = "wheel_processor_toolchain_type",
     visibility = ["//visibility:public"],
 )
 
@@ -225,12 +236,19 @@ bzl_library(
 )
 
 bzl_library(
+    name = "wheel_process",
+    srcs = ["wheel_process.bzl"],
+    visibility = ["//visibility:public"],
+    deps = ["//py/private/wheel_process:wheel"],
+)
+
+bzl_library(
     name = "experimental",
     srcs = ["experimental.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        ":wheel_process",
         "//py/private/experimental:manylinux",
-        "//py/private/experimental:wheel",
     ],
 )
 
