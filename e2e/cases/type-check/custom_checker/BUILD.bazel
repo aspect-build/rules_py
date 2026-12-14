@@ -1,0 +1,26 @@
+load("@rules_py//py:defs.bzl", "py_binary", "py_library")
+load("@rules_py//py/private/toolchain:type_checker.bzl", "py_type_checker_toolchain")
+
+py_binary(
+    name = "checker",
+    srcs = ["checker.py"],
+    main = "checker.py",
+)
+
+py_type_checker_toolchain(
+    name = "checker_toolchain",
+    checker = ":checker",
+)
+
+toolchain(
+    name = "toolchain",
+    target_settings = ["@rules_py//py/private/type_check:enabled"],
+    toolchain = ":checker_toolchain",
+    toolchain_type = "@rules_py//py/private/toolchain:type_checker_toolchain_type",
+)
+
+py_library(
+    name = "checked",
+    srcs = ["checked.py"],
+    tags = ["manual"],
+)
