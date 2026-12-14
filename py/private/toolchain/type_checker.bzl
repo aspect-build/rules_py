@@ -12,6 +12,15 @@ PyTypeCheckerInfo = provider(
     },
 )
 
+def _no_type_check_impl(_settings, _attr):
+    return {"@rules_py//py/private/type_check:type_check_flag": False}
+
+_no_type_check = transition(
+    implementation = _no_type_check_impl,
+    inputs = [],
+    outputs = ["@rules_py//py/private/type_check:type_check_flag"],
+)
+
 def _py_type_checker_toolchain_impl(ctx):
     return [platform_common.ToolchainInfo(
         type_checker = PyTypeCheckerInfo(
@@ -21,10 +30,11 @@ def _py_type_checker_toolchain_impl(ctx):
 
 py_type_checker_toolchain = rule(
     implementation = _py_type_checker_toolchain_impl,
-    doc = "Defines the ty binary for rules_py's type checking.",
+    cfg = _no_type_check,
+    doc = "Defines the type checker that rules_py's type checking runs. The checker is analyzed with type checking off.",
     attrs = {
         "checker": attr.label(
-            doc = "The ty executable.",
+            doc = "The type checker executable.",
             mandatory = True,
             executable = True,
             allow_files = True,
