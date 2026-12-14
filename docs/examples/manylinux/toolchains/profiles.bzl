@@ -1,7 +1,7 @@
 """Example image profiles; GCC layout and runtime policy belong to the caller."""
 
-load("@rules_py//py:experimental.bzl", "WHEEL_PROCESSOR_TOOLCHAIN_TYPE")
-load("//:container_tools.bzl", "container_cc_toolchain", "container_toolchain")
+load("@rules_py//py:wheel_process.bzl", "WHEEL_PROCESSOR_TOOLCHAIN_TYPE", "wheel_processor_toolchain")
+load("//:container_tools.bzl", "container_cc_toolchain")
 
 def profile_toolchains(name, compiler_root):
     constraints = ["@platforms//os:linux", "@platforms//cpu:x86_64", "//:env_" + name]
@@ -27,7 +27,7 @@ def profile_toolchains(name, compiler_root):
         unfiltered_compile_flags = ["-no-canonical-prefixes"],
         supports_start_end_lib = False,
     )
-    container_toolchain(
+    wheel_processor_toolchain(
         name = "processor_" + name + "_impl",
         tools = {"@tools_" + name + "//:python": "python", "@tools_" + name + "//:wheel_processor": "wheel_processor", "//:copy_processor": "copy"},
     )

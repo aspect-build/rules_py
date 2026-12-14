@@ -61,39 +61,6 @@ The caller retains compiler flags and registration constraints.
     },
 )
 
-def _toolchain_impl(ctx):
-    tools = {}
-    files = []
-    runfiles = []
-    for target, role in ctx.attr.tools.items():
-        if role in tools:
-            fail("Duplicate tool role: " + role)
-        info = target[DefaultInfo]
-        executable = info.files_to_run.executable
-        if executable == None:
-            candidates = info.files.to_list()
-            if len(candidates) != 1:
-                fail("Tool %s must provide an executable or a single file" % target.label)
-            executable = candidates[0]
-        tools[role] = executable
-        files.extend([info.files, info.default_runfiles.files, info.data_runfiles.files])
-
-        # FilesToRunProvider stages runfiles trees and manifests for executable
-        # rules, in addition to plain source shims.
-        if info.files_to_run.executable != None:
-            runfiles.append(info.files_to_run)
-    return [platform_common.ToolchainInfo(
-        tools = tools,
-        files = depset(transitive = files),
-        runfiles = runfiles,
-    )]
-
-container_toolchain = rule(
-    implementation = _toolchain_impl,
-    attrs = {"tools": attr.label_keyed_string_dict(allow_files = True, cfg = "exec", mandatory = True)},
-    doc = "Map executable labels to tool roles for //py/private/experimental:wheel_processor_toolchain_type.",
-)
-
 def container_cc_toolchain(name, tools, target_compatible_with = [], exec_compatible_with = [], target_settings = [], **cc_config_options):
     """Register a Unix C++ toolchain backed by source-file image shims.
 

@@ -1,10 +1,13 @@
-# Experimental wheel processing
+# Wheel processing
 
-`@rules_py//py:experimental.bzl` exposes an experimental, toolchain-agnostic
-wheel processor and an optional auditwheel adapter. Callers register the
-Python interpreter and processor executables through
-`WHEEL_PROCESSOR_TOOLCHAIN_TYPE`. The API does not prescribe an execution
-image, compiler, or container runtime.
+`@rules_py//py:wheel_process.bzl` exposes the toolchain-agnostic wheel
+processor (`py_wheel_process`), its typed toolchain constructor
+(`wheel_processor_toolchain`, `WheelProcessorToolchainInfo`), and
+`WHEEL_PROCESSOR_TOOLCHAIN_TYPE` (`//py:wheel_processor_toolchain_type`).
+`@rules_py//py:experimental.bzl` re-exports `py_wheel_process` and
+`WHEEL_PROCESSOR_TOOLCHAIN_TYPE` alongside the experimental `py_auditwheel`
+adapter. The API does not prescribe an execution image, compiler, or container
+runtime.
 
 This page demonstrates an unsupported user-side container configuration in
 `docs/examples/manylinux/`. Its helpers and platform setup are example code,
@@ -60,11 +63,13 @@ must come from the same `container_tools` repository. No architecture,
 compiler installation, or static-runtime policy is built into this macro.
 See [the complete example](examples/manylinux/toolchains/profiles.bzl).
 
-For other actions, `container_toolchain(name, tools = {label: role})` produces
-`ToolchainInfo` with executable files by role. Register it using
-`WHEEL_PROCESSOR_TOOLCHAIN_TYPE` from the experimental API and the desired
-execution constraints. Source shims and executable rules with data/runfiles are both
-supported; those files and runfiles trees are declared action inputs.
+For wheel processing actions, use `wheel_processor_toolchain(name, tools = {label: role})`
+from `@rules_py//py:wheel_process.bzl` to produce `WheelProcessorToolchainInfo` on
+`ToolchainInfo.wheel_processor`. Register it using
+`WHEEL_PROCESSOR_TOOLCHAIN_TYPE` (`//py:wheel_processor_toolchain_type`) and
+the desired execution constraints. Source shims and executable rules with
+data/runfiles are both supported; those files and runfiles trees are declared
+action inputs.
 
 ## Wheel processor contract
 

@@ -1,5 +1,6 @@
 load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
-load("@rules_py//py:experimental.bzl", "py_auditwheel", "py_wheel_process")
+load("@rules_py//py:experimental.bzl", "py_auditwheel")
+load("@rules_py//py:wheel_process.bzl", "py_wheel_process")
 load("@rules_python//python:packaging.bzl", "py_wheel", "py_wheel_dist")
 load(":processor.bzl", "copy_processor")
 

@@ -7,7 +7,7 @@ aliases, etc., and stardoc is a dev_dependency, invisible outside the root
 module). The cost is exports_files() in py/ and uv/, scoped to this package.
 
 Usage:
-    bazel run //docs:update_docs   # regenerate docs/api/py.md and docs/api/uv.md
+    bazel run //docs:update_docs   # regenerate docs/api/*.md
     bazel test //docs:all          # diff tests fail if committed docs are stale
 """
 
@@ -28,11 +28,19 @@ stardoc(
     deps = ["//uv:defs"],
 )
 
+stardoc(
+    name = "wheel_process_api",
+    out = "wheel_process_api.md",
+    input = "//py:wheel_process.bzl",
+    deps = ["//py:wheel_process"],
+)
+
 write_source_files(
     name = "update_docs",
     files = {
         "api/py.md": ":py_api",
         "api/uv.md": ":uv_api",
+        "api/wheel_process.md": ":wheel_process_api",
     },
     # The output is specific to the version in .bazelversion: a symbolic macro's
     # inherited attributes include every common attribute of that Bazel version.

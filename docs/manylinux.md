@@ -1,7 +1,9 @@
 # Building manylinux wheels
 
-`@rules_py//py:experimental.bzl` provides an experimental, toolchain-agnostic
-wheel-processing API. Its `py_auditwheel` adapter supplies
+`@rules_py//py:wheel_process.bzl` provides the toolchain-agnostic
+wheel-processing API (`py_wheel_process`, `wheel_processor_toolchain`,
+`WHEEL_PROCESSOR_TOOLCHAIN_TYPE`). `@rules_py//py:experimental.bzl` re-exports
+it and provides the experimental `py_auditwheel` adapter, which supplies
 `auditwheel repair --plat <policy> --only-plat --wheel-dir {output_dir} {wheel}`
 to `py_wheel_process`. Callers provide Python and auditwheel executables
 through the registered execution toolchain. A wheel requiring newer glibc

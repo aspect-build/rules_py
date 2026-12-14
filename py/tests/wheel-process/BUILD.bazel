@@ -1,0 +1,170 @@
+load("//py:wheel_process.bzl", "WHEEL_PROCESSOR_TOOLCHAIN_TYPE", "py_wheel_process", "wheel_processor_toolchain")
+load("//py/tests:analysis_failure_test.bzl", "analysis_failure_test")
+load(
+    ":wheel_process_test.bzl",
+    "legacy_untyped_toolchain",
+    "missing_role_failure_test",
+    "stub_executable",
+    "stub_single_file",
+    "stub_wheel",
+    "toolchain_info_test",
+    "wheel_process_legacy_test",
+    "wheel_process_typed_test",
+)
+
+package(default_testonly = True)
+
+stub_executable(name = "stub_python")
+
+stub_executable(name = "stub_processor")
+
+stub_wheel(name = "pkg")
+
+stub_single_file(name = "single_shim")
+
+filegroup(
+    name = "empty_files",
+    srcs = [],
+)
+
+filegroup(
+    name = "multi_files",
+    srcs = [
+        "extra.txt",
+        "shim.sh",
+    ],
+)
+
+wheel_processor_toolchain(
+    name = "typed_toolchain_impl",
+    tools = {
+        ":single_shim": "wheel_processor",
+        ":stub_python": "python",
+    },
+)
+
+toolchain(
+    name = "typed_toolchain",
+    toolchain = ":typed_toolchain_impl",
+    toolchain_type = WHEEL_PROCESSOR_TOOLCHAIN_TYPE,
+)
+
+legacy_untyped_toolchain(
+    name = "legacy_toolchain_impl",
+    processor = ":stub_processor",
+    python = ":stub_python",
+)
+
+toolchain(
+    name = "legacy_toolchain",
+    toolchain = ":legacy_toolchain_impl",
+    toolchain_type = "//py/private/experimental:wheel_processor_toolchain_type",
+)
+
+wheel_processor_toolchain(
+    name = "incomplete_toolchain_impl",
+    tools = {
+        ":stub_python": "python",
+    },
+)
+
+toolchain(
+    name = "incomplete_toolchain",
+    toolchain = ":incomplete_toolchain_impl",
+    toolchain_type = WHEEL_PROCESSOR_TOOLCHAIN_TYPE,
+)
+
+wheel_processor_toolchain(
+    name = "dup_role_toolchain",
+    tags = ["manual"],
+    tools = {
+        ":stub_processor": "wheel_processor",
+        "shim.sh": "wheel_processor",
+    },
+)
+
+wheel_processor_toolchain(
+    name = "empty_tool_toolchain",
+    tags = ["manual"],
+    tools = {
+        ":empty_files": "wheel_processor",
+    },
+)
+
+wheel_processor_toolchain(
+    name = "multi_file_tool_toolchain",
+    tags = ["manual"],
+    tools = {
+        ":multi_files": "wheel_processor",
+    },
+)
+
+py_wheel_process(
+    name = "processed",
+    platform = "@platforms//host",
+    platform_tag = "any",
+    processor_args = [
+        "{wheel}",
+        "{output_dir}",
+    ],
+    tags = ["manual"],
+    wheel = ":pkg",
+)
+
+py_wheel_process(
+    name = "processed_custom_python",
+    platform = "@platforms//host",
+    platform_tag = "any",
+    processor_args = [
+        "{wheel}",
+        "{output_dir}",
+    ],
+    python_tool = "missing_python",
+    tags = ["manual"],
+    wheel = ":pkg",
+)
+
+toolchain_info_test(
+    name = "toolchain_info_test",
+    target_under_test = ":typed_toolchain_impl",
+)
+
+wheel_process_typed_test(
+    name = "wheel_process_typed_test",
+    target_under_test = ":processed",
+)
+
+wheel_process_legacy_test(
+    name = "wheel_process_legacy_test",
+    target_under_test = ":processed",
+)
+
+analysis_failure_test(
+    name = "duplicate_role_failure_test",
+    expected_error = "Duplicate tool role: wheel_processor",
+    target_under_test = ":dup_role_toolchain",
+)
+
+analysis_failure_test(
+    name = "empty_tool_failure_test",
+    expected_error = "must provide an executable or a single file",
+    target_under_test = ":empty_tool_toolchain",
+)
+
+analysis_failure_test(
+    name = "multi_file_tool_failure_test",
+    expected_error = "must provide an executable or a single file",
+    target_under_test = ":multi_file_tool_toolchain",
+)
+
+missing_role_failure_test(
+    name = "missing_processor_role_failure_test",
+    expected_error = "Wheel processor toolchain is missing tool role: wheel_processor",
+    target_under_test = ":processed",
+)
+
+missing_role_failure_test(
+    name = "missing_python_role_failure_test",
+    expected_error = "Wheel processor toolchain is missing tool role: missing_python",
+    target_under_test = ":processed_custom_python",
+)
