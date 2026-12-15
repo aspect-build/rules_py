@@ -375,14 +375,16 @@ def assemble_venv(
         arguments.add(site_merge_script_py)
         arguments.add_all([merged_dir], expand_directories = False, before_each = "--into")
         arguments.add("--collision-policy", package_collisions)
+        symlink_sps = getattr(group, "symlink_site_packages", ())
         trees = []
         for sp in group.site_packages_list:
             tree = wheel_by_site_packages[sp].install_tree
             trees.append(tree)
+            flag = "--symlink-src" if (not is_windows and sp in symlink_sps) else "--src"
             arguments.add_all(
                 [tree],
                 expand_directories = False,
-                before_each = "--src",
+                before_each = flag,
                 format_each = "%s/lib/{}/site-packages/{}".format(wheel_py_ver, group.root),
             )
         ctx.actions.run(

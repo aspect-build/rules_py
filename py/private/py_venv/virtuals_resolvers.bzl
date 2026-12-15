@@ -493,6 +493,7 @@ def _resolve_directory_collision(
         state.merge_groups.append(struct(
             root = tl,
             site_packages_list = sps,
+            symlink_site_packages = (),
         ))
 
 def _resolve_top_level(
@@ -537,9 +538,18 @@ def _resolve_top_level(
                     tl_conflicted_roots.add(merge_root)
 
             if whole_tl_candidates and not unresolved_native:
+                symlink_sps = tuple([
+                    sp
+                    for sp in distinct_sp.keys()
+                    if _wheel_has_native_under_root(wheel_by_sp[sp], tl) or not any([
+                        _wheel_overlaps_root(wheel_by_sp[sp], distinct_sp[sp], root, tl)
+                        for root in tl_conflicted_roots
+                    ])
+                ])
                 state.merge_groups.append(struct(
                     root = tl,
                     site_packages_list = distinct_sp.keys(),
+                    symlink_site_packages = symlink_sps,
                 ))
                 return
 
@@ -606,9 +616,15 @@ def _fold_merge_groups(wheel_by_sp, state):
             )
         ]
         if len(group_sps) >= 2:
+            symlink_sps = tuple([
+                sp
+                for sp in group_sps
+                if _wheel_has_native_under_root(wheel_by_sp[sp], root)
+            ])
             state.merge_groups.append(struct(
                 root = root,
                 site_packages_list = group_sps,
+                symlink_site_packages = symlink_sps,
             ))
 
 def _resolve_console_scripts(cs_claimants, complain):
