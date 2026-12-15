@@ -67,6 +67,7 @@ load("//uv/private/uv_hub:repository.bzl", "uv_hub")
 load("//uv/private/uv_project:repository.bzl", "uv_project")
 load("//uv/private/whl_install:repository.bzl", "whl_install")
 load(":graph_utils.bzl", "activate_extras", "collect_sccs")
+load(":hashes.bzl", "lock_hash_to_checksum")
 load(":lockfile.bzl", "build_marker_graph", "collect_bdists", "collect_configurations", "collect_markers", "collect_sdists", "normalize_deps")
 load(":projectfile.bzl", "collate_versions_by_name", "collect_activated_extras", "extract_requirement_marker_pairs")
 
@@ -527,15 +528,11 @@ def _uv_impl(module_ctx):
     for sdist_name, sdist_cfg in cfg.sdist_cfgs.items():
         if "file" in sdist_cfg:
             sdist_cfg = sdist_cfg["file"]
-            sha256 = None
-            if "hash" in sdist_cfg:
-                sha256 = sdist_cfg["hash"][len("sha256:"):]
-
             http_file(
                 name = sdist_name,
                 url = sdist_cfg["url"],
-                sha256 = sha256,
                 downloaded_file_path = sdist_cfg["url"].split("/")[-1].split("?")[0].split("#")[0],
+                **lock_hash_to_checksum(sdist_cfg.get("hash"))
             )
 
         elif "git" in sdist_cfg:
@@ -551,15 +548,11 @@ def _uv_impl(module_ctx):
             fail("Unsupported archive! {}".format(repr(sdist_cfg)))
 
     for bdist_name, bdist_cfg in cfg.bdist_cfgs.items():
-        sha256 = None
-        if "hash" in bdist_cfg and bdist_cfg["hash"].startswith("sha256:"):
-            sha256 = bdist_cfg["hash"][len("sha256:"):]
-
         http_file(
             name = bdist_name,
             url = bdist_cfg["url"],
-            sha256 = sha256,
             downloaded_file_path = bdist_cfg["url"].split("/")[-1].split("?")[0].split("#")[0],
+            **lock_hash_to_checksum(bdist_cfg.get("hash"))
         )
 
     # Resolve the sdist configure tool. The default is our bundled
