@@ -23,6 +23,13 @@ def _own_files(target):
     # modules.
     return files or target[DefaultInfo].files.to_list()
 
+def _target_list_attr(rule_attr, attr_name):
+    """Target elements of a list-valued dependency attribute, ignoring non-label values."""
+    value = getattr(rule_attr, attr_name, None)
+    if type(value) != "list":
+        return []
+    return [dep for dep in value if type(dep) == "Target"]
+
 def _forwarded_actual_target(rule_attr):
     """Single Target forwarded via `actual` (scalar label or 1:1 transition).
 
@@ -53,7 +60,11 @@ def _foreign_import_dirs_aspect_impl(target, ctx):
     # another repository than the target, as a proto_library's do.
     import_paths += [f.owner.repo_name for f in files if f.owner and f.owner.repo_name]
 
-    deps = getattr(ctx.rule.attr, "deps", []) + getattr(ctx.rule.attr, "pyi_deps", []) + _forwarded_actual_target(ctx.rule.attr)
+    deps = (
+        _target_list_attr(ctx.rule.attr, "deps") +
+        _target_list_attr(ctx.rule.attr, "pyi_deps") +
+        _forwarded_actual_target(ctx.rule.attr)
+    )
     dep_dirs = depset(transitive = [get_import_dirs(dep) for dep in deps])
     import_dirs = own_import_dirs(import_paths, files, ctx.workspace_name)
     if imports:
