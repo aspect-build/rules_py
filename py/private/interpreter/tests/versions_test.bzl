@@ -2,6 +2,7 @@
 
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
 load("//py/private/interpreter:versions.bzl", "PLATFORMS", "parse_build_config")
+load("//py/private/toolchain:tools.bzl", "TOOLCHAIN_PLATFORMS")
 
 def _parse_build_config_install_only_test_impl(ctx):
     env = unittest.begin(ctx)
@@ -116,6 +117,27 @@ def _parse_build_config_platform_suffixes_test_impl(ctx):
 
 parse_build_config_platform_suffixes_test = unittest.make(_parse_build_config_platform_suffixes_test_impl)
 
+def _compatible_with_aliases_test_impl(ctx):
+    env = unittest.begin(ctx)
+
+    # A toolchain() that names an alias such as os:macos or cpu:arm64 is
+    # analyzed once per configuration, so name the constraint_value itself.
+    aliases = [
+        "@platforms//os:macos",
+        "@platforms//cpu:arm",
+        "@platforms//cpu:arm64",
+    ]
+    for platform, info in PLATFORMS.items():
+        for constraint in info["compatible_with"]:
+            asserts.false(env, constraint in aliases, "%s: %s is an alias" % (platform, constraint))
+    for platform, info in TOOLCHAIN_PLATFORMS.items():
+        for constraint in info.compatible_with:
+            asserts.false(env, constraint in aliases, "%s: %s is an alias" % (platform, constraint))
+
+    return unittest.end(env)
+
+compatible_with_aliases_test = unittest.make(_compatible_with_aliases_test_impl)
+
 def versions_test_suite():
     unittest.suite(
         "versions_tests",
@@ -125,4 +147,5 @@ def versions_test_suite():
         parse_build_config_static_test,
         parse_build_config_invalid_test,
         parse_build_config_platform_suffixes_test,
+        compatible_with_aliases_test,
     )
