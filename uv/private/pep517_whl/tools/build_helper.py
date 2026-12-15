@@ -768,6 +768,58 @@ def _clang_cl_env(env: dict[str, str], tmpdir: str, flags: dict[str, list[str]])
         env["CARGO_TARGET_{}_PC_WINDOWS_MSVC_LINKER".format(arch)] = tools["link.exe"]
 
 
+# CreateProcess fails with WinError 206 for a command line whose program path
+# reaches MAX_PATH (260); stay clear of it with some room for the extension.
+_WINDOWS_EXECUTABLE_LIMIT = 250
+
+# PYTHONPATH gives the base interpreter the venv's sys.path, but not the code
+# lines of the venv's .pth files, such as rules_py's Windows long path finder
+# or setuptools' distutils-precedence.pth. Run them once site has set up
+# sys.path, with the venv's sys.prefix and sys.executable they resolve
+# against. usercustomize rather than sitecustomize, which the clang-cl
+# toolchain and the venv itself may provide.
+_VENV_PTH_USERCUSTOMIZE = """\
+import site
+import sys
+
+_saved = sys.prefix, sys.exec_prefix, sys.executable
+sys.prefix = sys.exec_prefix = {prefix!r}
+sys.executable = {executable!r}
+try:
+    for _site_dir in site.getsitepackages([sys.prefix]):
+        site.addsitedir(_site_dir)
+finally:
+    sys.prefix, sys.exec_prefix, sys.executable = _saved
+"""
+
+
+def _short_interpreter(
+    env: dict[str, str],
+    tmpdir: str,
+    executable: str,
+    base_executable: str,
+    prefix: str,
+    sys_path: list[str],
+) -> str:
+    """Return the interpreter to launch build tools with.
+
+    The venv interpreter sits under a deep runfiles tree on Windows and can be
+    too long for CreateProcess. The base interpreter is short, but does not see
+    the venv's packages, so hand it the helper's own sys.path and .pth files.
+    """
+    if len(executable) < _WINDOWS_EXECUTABLE_LIMIT or not base_executable or len(base_executable) >= len(executable):
+        return executable
+    site_dir = path.join(tmpdir, ".venv_pth_site")
+    _write_generated_file(
+        path.join(site_dir, "usercustomize.py"),
+        _VENV_PTH_USERCUSTOMIZE.format(prefix=prefix, executable=executable),
+    )
+    # It would keep site from importing usercustomize.
+    env.pop("PYTHONNOUSERSITE", None)
+    env["PYTHONPATH"] = pathsep.join(entry for entry in (site_dir, *sys_path, env.get("PYTHONPATH")) if entry)
+    return base_executable
+
+
 def _compiler_env(
     tmpdir: str,
     execroot_marker: str | None = None,
@@ -823,6 +875,8 @@ def _compiler_env(
     # helper still runs there; bare tool names deliberately remain on PATH.
     _absolutize_tool_paths(env)
 
+    if os.name == "nt":
+        sys.executable = _short_interpreter(env, tmpdir, sys.executable, sys._base_executable, sys.prefix, sys.path)
     if clang_cl_flags:
         _clang_cl_env(env, tmpdir, _load_clang_cl_flags(clang_cl_flags, execroot_marker))
         msvc = True
