@@ -237,6 +237,51 @@ class SiteMergeTest(unittest.TestCase):
                 if policy != "error":
                     self.assertEqual((output / "entry/child.py").read_text(), "second")
 
+    def test_symlink_source_links_files_and_handles_overlays(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            copied = root / "copied"
+            linked = root / "linked"
+            output = root / "output"
+
+            _write(copied / "pkg/pure.py", "pure")
+            _write(copied / "pkg/same.py", "same", 0o644)
+            _write(copied / "pkg/replaced.py", "old", 0o444)
+
+            _write(linked / "pkg/native.so", "binary", 0o755)
+            _write(linked / "pkg/same.py", "same", 0o644)
+            _write(linked / "pkg/replaced.py", "new", 0o644)
+
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(Path(__file__).with_name("site_merge.py")),
+                    "--into",
+                    str(output),
+                    "--collision-policy",
+                    "warning",
+                    "--src",
+                    str(copied),
+                    "--symlink-src",
+                    str(linked),
+                ],
+                capture_output=True,
+                text=True,
+            )
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("replaced.py", result.stderr)
+            self.assertFalse((output / "pkg/pure.py").is_symlink())
+            self.assertTrue((output / "pkg/native.so").is_symlink())
+            self.assertEqual(
+                (output / "pkg/native.so").resolve(),
+                (linked / "pkg/native.so").resolve(),
+            )
+            self.assertTrue((output / "pkg/same.py").is_symlink())
+            self.assertTrue((output / "pkg/replaced.py").is_symlink())
+            self.assertEqual((output / "pkg/replaced.py").read_text(), "new")
+            self.assertEqual((copied / "pkg/replaced.py").read_text(), "old")
+
 
 if __name__ == "__main__":
     unittest.main()

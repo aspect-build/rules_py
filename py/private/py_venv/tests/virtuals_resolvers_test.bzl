@@ -696,6 +696,7 @@ def _self_contained_native_span_widens_to_top_level_test_impl(ctx):
     sp_core = "external/pypi_core/site-packages"
     sp_base = "external/pypi_base/site-packages"
     sp_native = "external/pypi_native/site-packages"
+    sp_unrelated = "external/pypi_unrelated/site-packages"
     wheels = [
         _make_wheel(
             site_packages_rfpath = sp_core,
@@ -791,16 +792,32 @@ def _self_contained_native_span_widens_to_top_level_test_impl(ctx):
             ],
             top_levels = ["dsl_ns"],
         ),
+        _make_wheel(
+            site_packages_rfpath = sp_unrelated,
+            tl_claims = [(
+                "dsl_ns",
+                _claim(
+                    sp_unrelated,
+                    is_ns = True,
+                    is_dir = True,
+                    ns_entries = ["dsl_ns/unrelated/mod.py"],
+                    ns_dirs = ["dsl_ns/unrelated"],
+                ),
+            )],
+            ns_entries = ["dsl_ns/unrelated/mod.py"],
+            namespace_dirs = ["dsl_ns/unrelated"],
+            top_levels = ["dsl_ns"],
+        ),
     ]
     result = resolve_wheel_collisions(mock_ctx, wheels, console_scripts = True)
     asserts.equals(env, {}, result.top_level_to_site_pkgs)
     asserts.equals(env, [], result.collisions)
     asserts.equals(
         env,
-        [("dsl_ns", [sp_core, sp_base, sp_native])],
-        [(g.root, g.site_packages_list) for g in result.merge_groups],
+        [("dsl_ns", [sp_core, sp_base, sp_native, sp_unrelated], (sp_native, sp_unrelated))],
+        [(g.root, g.site_packages_list, g.symlink_site_packages) for g in result.merge_groups],
     )
-    asserts.equals(env, [sp_base, sp_core, sp_native], sorted([sp for sp in result.fully_covered]))
+    asserts.equals(env, [sp_base, sp_core, sp_native, sp_unrelated], sorted([sp for sp in result.fully_covered]))
     return unittest.end(env)
 
 def _self_contained_native_span_stays_scoped_test_impl(ctx):
@@ -865,8 +882,8 @@ def _self_contained_native_span_stays_scoped_test_impl(ctx):
     asserts.equals(env, [], result.collisions)
     asserts.equals(
         env,
-        [("ns/sub", [sp_reg, sp_native])],
-        [(g.root, g.site_packages_list) for g in result.merge_groups],
+        [("ns/sub", [sp_reg, sp_native], (sp_native,))],
+        [(g.root, g.site_packages_list, g.symlink_site_packages) for g in result.merge_groups],
     )
     asserts.equals(env, [sp_native, sp_other, sp_reg], sorted([sp for sp in result.fully_covered]))
     return unittest.end(env)
