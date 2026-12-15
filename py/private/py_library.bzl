@@ -60,10 +60,10 @@ def _direct_type_stubs(ctx):
 def _make_pyi_depset(ctx, extra_depsets = []):
     # Stubs are partitioned out of `transitive_sources` to match rules_python's
     # PyInfo shape, where `.pyi` files never count as runtime sources.
-    # `pyi_deps` contribute their whole closure here and nowhere else, so a
+    # `type_deps` contribute their whole closure here and nowhere else, so a
     # type checker sees them while runfiles, imports and wheels do not. An
-    # executable's materialized `type_deps` count as `pyi_deps`.
-    pyi_deps = getattr(ctx.attr, "pyi_deps", []) + [target for target in type_deps_of(ctx) if has_py_info(target)]
+    # executable's materialized `type_deps` join its direct ones.
+    type_deps = getattr(ctx.attr, "type_deps", []) + [target for target in type_deps_of(ctx) if has_py_info(target)]
     return depset(
         order = "postorder",
         direct = _direct_type_stubs(ctx),
@@ -72,19 +72,19 @@ def _make_pyi_depset(ctx, extra_depsets = []):
             for target in _runtime_deps(ctx)
         ] + [
             depset(transitive = [get_transitive_sources(target), get_transitive_pyi_files(target)])
-            for target in pyi_deps
+            for target in type_deps
         ] + extra_depsets,
     )
 
 def _make_pyi_imports_depset(ctx, extra_depsets = []):
     """Import roots only type checkers need; never written to a `.pth`."""
-    pyi_deps = getattr(ctx.attr, "pyi_deps", []) + [target for target in type_deps_of(ctx) if has_py_info(target)]
+    type_deps = getattr(ctx.attr, "type_deps", []) + [target for target in type_deps_of(ctx) if has_py_info(target)]
     return depset(transitive = extra_depsets + [
         get_pyi_imports(target)
         for target in _runtime_deps(ctx)
     ] + [
         depset(transitive = [get_py_info(target).imports, get_pyi_imports(target)])
-        for target in pyi_deps
+        for target in type_deps
     ])
 
 def _make_import_dirs_depset(ctx, extra_depsets = []):
@@ -102,13 +102,13 @@ def _make_import_dirs_depset(ctx, extra_depsets = []):
 
 def _make_pyi_import_dirs_depset(ctx, extra_depsets = []):
     """The `import_dirs` counterpart of `_make_pyi_imports_depset`."""
-    pyi_deps = getattr(ctx.attr, "pyi_deps", []) + [target for target in type_deps_of(ctx) if has_py_info(target)]
+    type_deps = getattr(ctx.attr, "type_deps", []) + [target for target in type_deps_of(ctx) if has_py_info(target)]
     return depset(transitive = extra_depsets + [
         get_pyi_import_dirs(target)
         for target in _runtime_deps(ctx)
     ] + [
         depset(transitive = [get_import_dirs(target), get_pyi_import_dirs(target)])
-        for target in pyi_deps
+        for target in type_deps
     ])
 
 def _make_virtual_depset(ctx):
@@ -307,8 +307,8 @@ def _py_library_impl(ctx):
         # @rules_python py_* targets able to depend on this library.
         # Only the fields rules_py models are populated; virtual deps are
         # unrepresentable, so a @rules_python consumer never sees them.
-        # `pyi_deps` import roots are merged in as rules_python does, so a
-        # type-check aspect reading this provider resolves them.
+        # `type_deps` import roots are merged in as rules_python does for
+        # `pyi_deps`, so a type-check aspect reading this provider resolves them.
         providers.append(RulesPythonPyInfo(
             imports = depset(transitive = [imports, pyi_imports]),
             transitive_sources = transitive_srcs,
@@ -346,14 +346,14 @@ _attrs = dict({
         providers = [[PyInfo], [RulesPythonPyInfo], [CcInfo]],
         aspects = [foreign_import_dirs_aspect],
     ),
-    "pyi_deps": attr.label_list(
+    "type_deps": attr.label_list(
         doc = """Dependencies needed only for type checking.
 
-        These satisfy imports guarded by `typing.TYPE_CHECKING`. Their sources,
-        stubs and wheels are carried in `PyInfo.transitive_pyi_files` for type
-        checkers, but never become part of a runnable program: they are left
-        out of runfiles, `sys.path`, the venv's site-packages, image layers, and
-        pex files.""",
+        These satisfy imports guarded by `typing.TYPE_CHECKING` and custom stub
+        packages. Their sources, stubs and wheels are carried in
+        `PyInfo.transitive_pyi_files` for type checkers, but never become part
+        of a runnable program: they are left out of runfiles, `sys.path`, the
+        venv's site-packages, image layers, and pex files.""",
         providers = [[PyInfo], [RulesPythonPyInfo]],
         aspects = [foreign_import_dirs_aspect],
     ),

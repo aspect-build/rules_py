@@ -236,8 +236,7 @@ def type_deps_of(ctx):
     """The libraries an executable materialized from the `type_deps` of its closure.
 
     They feed only the type-checking fields (`transitive_pyi_files`,
-    `pyi_imports`, `pyi_import_dirs`), the way `pyi_deps` do, never runfiles
-    or imports.
+    `pyi_imports`, `pyi_import_dirs`), never runfiles or imports.
 
     Args:
         ctx: rule context.
@@ -321,7 +320,10 @@ def is_select(deps):
     """Whether a macro received `deps` as a `select()`, which no node can follow."""
     return deps != None and type(deps) not in ("list", "tuple")
 
-def lazy_executable_kwargs(name, deps, visibility = None, testonly = None, declare_node = False):
+def _resolution_deps(resolutions):
+    return list(resolutions.values()) if type(resolutions) == "dict" else []
+
+def lazy_executable_kwargs(name, deps, resolutions = None, visibility = None, testonly = None, declare_node = False):
     """The lazy-graph attributes a macro hands an executable rule.
 
     `lazy_graph` is the target's own `<name>.lazy` node with
@@ -334,6 +336,8 @@ def lazy_executable_kwargs(name, deps, visibility = None, testonly = None, decla
     Args:
         name: name of the node's owner, which locates its repository.
         deps: its `deps`: a list of labels, a `select()`, or None.
+        resolutions: its `resolutions` dict, a `select()`, or None; literal
+            dict values are also traced in the lazy graph.
         visibility: visibility of the owner, given to a node declared here.
         testonly: testonly of the owner.
         declare_node: whether to declare `<name>.lazy` too, for an owner
@@ -347,19 +351,20 @@ def lazy_executable_kwargs(name, deps, visibility = None, testonly = None, decla
     if is_select(deps):
         return {"lazy_untraced": True}
     labels = {"dep_labels": dep_labels(deps)}
+    graph_inputs = list(deps or []) + _resolution_deps(resolutions)
     if not lazy_graph_deps(
-        [native.package_relative_label(dep) for dep in deps or []],
+        [native.package_relative_label(dep) for dep in graph_inputs],
         native.package_relative_label(":" + name).repo_name,
     ):
         return labels
     if declare_node:
-        declare_lazy_node(name, deps, visibility = visibility, testonly = testonly)
+        declare_lazy_node(name, deps, resolutions = resolutions, visibility = visibility, testonly = testonly)
     return labels | {"lazy_graph": select({
         LAZY_DEPS_ENABLED: [":" + name + LAZY_NODE_SUFFIX],
         "//conditions:default": [],
     })}
 
-def declare_lazy_node(name, deps, lazy_deps = [], type_deps = [], visibility = None, testonly = None):
+def declare_lazy_node(name, deps, lazy_deps = [], type_deps = [], resolutions = None, visibility = None, testonly = None):
     """Declares the `<name>.lazy` node of a target that may appear in `deps`.
 
     A `py_library` records its own `lazy_deps` and `type_deps`; a `py_binary`
@@ -372,16 +377,18 @@ def declare_lazy_node(name, deps, lazy_deps = [], type_deps = [], visibility = N
         deps: the target's `deps`: a list of labels, a `select()`, or None.
         lazy_deps: the target's own `lazy_deps`.
         type_deps: the target's own `type_deps`.
+        resolutions: the target's `resolutions` dict, a `select()`, or None.
         visibility: visibility of the target.
         testonly: testonly of the target.
     """
     if not HAS_DORMANT_DEPS:
         return
+    graph_inputs = (list(deps) if type(deps) in ("list", "tuple") else []) + _resolution_deps(resolutions)
     py_lazy_node(
         name = name + LAZY_NODE_SUFFIX,
         visibility = visibility,
         deps = lazy_graph_deps(
-            [native.package_relative_label(dep) for dep in deps] if type(deps) in ("list", "tuple") else None,
+            [native.package_relative_label(dep) for dep in graph_inputs] if graph_inputs else None,
             native.package_relative_label(":" + name).repo_name,
         ),
         lazy_deps = lazy_deps,

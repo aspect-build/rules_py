@@ -471,6 +471,7 @@ def _wrap_with_debug(rule):
             kwargs.update(lazy_executable_kwargs(
                 kwargs["name"],
                 kwargs.get("deps"),
+                resolutions = kwargs.get("resolutions"),
                 visibility = kwargs.get("visibility"),
                 testonly = kwargs.get("testonly"),
                 declare_node = True,
@@ -486,7 +487,7 @@ py_venv = _wrap_with_debug(_py_venv)
 # shared (copied into venv kwargs but kept in kwargs so they also reach
 # the launcher rule).
 _VENV_ONLY_ATTRS = [
-    "pyi_deps",
+    "type_deps",
     "type_check",
     "resolutions",
     "virtual_deps",
@@ -570,7 +571,7 @@ def py_binary_with_venv(py_rule, name, main, srcs = [], pyi_srcs = [], deps = []
     venv_kwargs["srcs"] = srcs
     venv_kwargs["pyi_srcs"] = pyi_srcs
     venv_kwargs["deps"] = deps
-    venv_kwargs.update(lazy_executable_kwargs(name, deps, testonly = testonly))
+    venv_kwargs.update(lazy_executable_kwargs(name, deps, resolutions = venv_kwargs.get("resolutions"), testonly = testonly))
     venv_kwargs["imports"] = imports
     venv_kwargs["data"] = data
     venv_kwargs["isolated"] = isolated
@@ -608,7 +609,7 @@ def py_binary_with_venv(py_rule, name, main, srcs = [], pyi_srcs = [], deps = []
 
     # `deps` may name a binary or test, so it summarizes the lazy graph of
     # its own deps the way a library does.
-    declare_lazy_node(name, deps, visibility = visibility, testonly = testonly)
+    declare_lazy_node(name, deps, resolutions = venv_kwargs.get("resolutions"), visibility = visibility, testonly = testonly)
 
     py_rule(
         name = name,

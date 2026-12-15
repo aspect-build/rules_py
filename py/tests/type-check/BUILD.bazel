@@ -25,7 +25,7 @@ py_library(
     name = "lib",
     srcs = ["lib.py"],
     imports = ["."],
-    pyi_deps = ["@pypi//cowsay"],
+    type_deps = ["@pypi//cowsay"],
     deps = [":dep"],
 )
 
@@ -225,7 +225,7 @@ py_library(
 py_library(
     name = "uses_pyi_srcs",
     srcs = ["uses_pyi_srcs.py"],
-    pyi_deps = [":pyi_srcs_only"],
+    type_deps = [":pyi_srcs_only"],
 )
 
 py_library(
@@ -254,7 +254,7 @@ py_binary(
 )
 
 # The library's own source is checked by ty against the target Python version,
-# with the directories behind its first-party, pyi_deps and wheel import roots
+# with the directories behind its first-party, type_deps and wheel import roots
 # as search paths. ty always gets a configuration file, so it never discovers
 # one from the execroot, and an empty environment, so it never uses a .venv
 # there. The execroot is the project, but not a first-party root.
@@ -281,7 +281,7 @@ checked_test(
         "cowsay__6_1/actual_install.install/lib/python3.13/site-packages",
         "py/private/type_check/empty.ty.toml",
     ],
-    # pyi_deps roots come first, so stubs take precedence over runtime packages.
+    # type_deps roots come first, so stubs take precedence over runtime packages.
     argv_order = [
         "cowsay__6_1/actual_install.install/lib/python3.13/site-packages",
         "--extra-search-path=py/tests/type-check/dep",

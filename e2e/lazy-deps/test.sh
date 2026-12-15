@@ -31,6 +31,8 @@ expect_cycle() {
 expect_cycle -- //cycle:a
 expect_cycle --noexperimental_dormant_deps -- //:a
 expect_cycle --no@rules_py//py:enable_lazy_deps -- //:a
+expect_cycle --noexperimental_dormant_deps -- //typeonly:x
+expect_cycle --no@rules_py//py:enable_lazy_deps -- //typeonly:x
 
 # Without --@rules_py//py:enable_lazy_deps no executable resolves a `.lazy`
 # node, so deps that have none build with --experimental_dormant_deps alone.
