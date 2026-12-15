@@ -1,5 +1,6 @@
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("//py:defs.bzl", "py_library", "py_test", "py_venv")
+load("//py/tests/indexed-imports:defs.bzl", "fixture_wheel", "indexed_imports_test")
 load("//py/tests/py_venv_conflict:collision_order_test.bzl", "collision_order_test_suite")
 load("//py/tests/py_venv_conflict:site_merge_order_test.bzl", "site_merge_order_test_suite")
 
@@ -86,4 +87,65 @@ py_test(
         "//py/tests/py_venv_conflict/a",
         "//py/tests/py_venv_conflict/b",
     ],
+)
+
+fixture_wheel(
+    name = "_dsl_pth_wheel",
+    distribution = "dsl_pkg",
+    files = {
+        "dsl_pkg_paths.pth": "import sys, os, dsl_ns; sys.path.insert(0, os.path.join(dsl_ns.__path__[0], 'dsl_packages'))\n",
+    },
+    tags = ["manual"],
+)
+
+fixture_wheel(
+    name = "_dsl_core_wheel",
+    distribution = "dsl_pkg_core",
+    files = {
+        "dsl_ns/dsl_packages/dsl_pkg/__init__.py": "from ._backend._backend_libs import load_native\n",
+        "dsl_ns/dsl_packages/dsl_pkg/runtime.py": "from pathlib import Path\n\ndef find_runtime_lib():\n    for ancestor in Path(__file__).resolve().parents:\n        candidate = ancestor / 'rt13' / 'lib' / 'libruntime.so'\n        if candidate.is_file():\n            return candidate\n    return None\n",
+    },
+    tags = ["manual"],
+)
+
+fixture_wheel(
+    name = "_dsl_base_wheel",
+    distribution = "dsl_pkg_base",
+    files = {
+        "dsl_ns/dsl_packages/dsl_pkg/_backend/ir.py": "IR_VERSION = 1\n",
+        "dsl_ns/dsl_packages/dsl_pkg/_backend/_backend_libs/__init__.py": "from pathlib import Path\n\ndef load_native():\n    this_dir = Path(__file__).parent\n    natives = sorted(p.name for p in this_dir.iterdir() if p.name.startswith('_ext.') and p.name.endswith('.so'))\n    if not natives:\n        raise RuntimeError('missing native extension in ' + str(this_dir))\n    return natives\n",
+    },
+    tags = ["manual"],
+)
+
+fixture_wheel(
+    name = "_dsl_native_wheel",
+    distribution = "dsl_pkg_native",
+    files = {
+        "dsl_ns/rt13/lib/libruntime.so": "native-runtime\n",
+        "dsl_ns/dsl_packages/dsl_pkg/_backend/_backend_libs/_ext.rt13.so": "native-ext\n",
+        "dsl_ns/dsl_packages/dsl_pkg/_backend/_backend_libs/_ext_version.py": "VERSION = 13\n",
+    },
+    tags = ["manual"],
+)
+
+py_test(
+    name = "native_namespace_span_test",
+    srcs = ["test_native_namespace_span.py"],
+    main = "test_native_namespace_span.py",
+    package_collisions = "error",
+    tags = ["skip-on-windows"],
+    type_check = False,
+    deps = [
+        ":_dsl_base_wheel",
+        ":_dsl_core_wheel",
+        ":_dsl_native_wheel",
+        ":_dsl_pth_wheel",
+    ],
+)
+
+indexed_imports_test(
+    name = "native_namespace_span_test_indexed",
+    binary = ":native_namespace_span_test",
+    tags = ["skip-on-windows"],
 )

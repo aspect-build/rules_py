@@ -689,6 +689,242 @@ def _directory_collision_reporting_test_impl(ctx):
     asserts.equals(env, sp_b, result.top_level_to_site_pkgs["pkg"])
     return unittest.end(env)
 
+def _self_contained_native_span_widens_to_top_level_test_impl(ctx):
+    """A self-contained native wheel with sibling subtrees under the namespace merges at the top level."""
+    env = unittest.begin(ctx)
+    mock_ctx = _mock_ctx(ctx.label)
+    sp_core = "external/pypi_core/site-packages"
+    sp_base = "external/pypi_base/site-packages"
+    sp_native = "external/pypi_native/site-packages"
+    wheels = [
+        _make_wheel(
+            site_packages_rfpath = sp_core,
+            tl_claims = [(
+                "dsl_ns",
+                _claim(
+                    sp_core,
+                    is_ns = True,
+                    is_dir = True,
+                    ns_entries = ["dsl_ns/dsl_packages/dsl_pkg"],
+                    ns_dirs = ["dsl_ns/dsl_packages"],
+                ),
+            )],
+            ns_entries = ["dsl_ns/dsl_packages/dsl_pkg"],
+            namespace_dirs = ["dsl_ns/dsl_packages"],
+            regular_roots = ["dsl_ns/dsl_packages/dsl_pkg"],
+            top_levels = ["dsl_ns"],
+        ),
+        _make_wheel(
+            site_packages_rfpath = sp_base,
+            tl_claims = [(
+                "dsl_ns",
+                _claim(
+                    sp_base,
+                    is_ns = True,
+                    is_dir = True,
+                    ns_entries = [
+                        "dsl_ns/dsl_packages/dsl_pkg/_backend/ir.py",
+                        "dsl_ns/dsl_packages/dsl_pkg/_backend/_backend_libs",
+                    ],
+                    ns_dirs = [
+                        "dsl_ns/dsl_packages",
+                        "dsl_ns/dsl_packages/dsl_pkg",
+                        "dsl_ns/dsl_packages/dsl_pkg/_backend",
+                    ],
+                ),
+            )],
+            ns_entries = [
+                "dsl_ns/dsl_packages/dsl_pkg/_backend/ir.py",
+                "dsl_ns/dsl_packages/dsl_pkg/_backend/_backend_libs",
+            ],
+            namespace_dirs = [
+                "dsl_ns/dsl_packages",
+                "dsl_ns/dsl_packages/dsl_pkg",
+                "dsl_ns/dsl_packages/dsl_pkg/_backend",
+            ],
+            regular_roots = ["dsl_ns/dsl_packages/dsl_pkg/_backend/_backend_libs"],
+            top_levels = ["dsl_ns"],
+        ),
+        _make_wheel(
+            site_packages_rfpath = sp_native,
+            tl_claims = [(
+                "dsl_ns",
+                _claim(
+                    sp_native,
+                    is_ns = True,
+                    is_dir = True,
+                    is_native = True,
+                    ns_entries = [
+                        "dsl_ns/rt13/lib/libruntime.so",
+                        "dsl_ns/dsl_packages/dsl_pkg/_backend/_backend_libs/_ext.rt13.so",
+                    ],
+                    ns_dirs = [
+                        "dsl_ns/rt13",
+                        "dsl_ns/rt13/lib",
+                        "dsl_ns/dsl_packages",
+                        "dsl_ns/dsl_packages/dsl_pkg",
+                        "dsl_ns/dsl_packages/dsl_pkg/_backend",
+                        "dsl_ns/dsl_packages/dsl_pkg/_backend/_backend_libs",
+                    ],
+                ),
+            )],
+            ns_entries = [
+                "dsl_ns/rt13/lib/libruntime.so",
+                "dsl_ns/dsl_packages/dsl_pkg/_backend/_backend_libs/_ext.rt13.so",
+            ],
+            namespace_dirs = [
+                "dsl_ns/rt13",
+                "dsl_ns/rt13/lib",
+                "dsl_ns/dsl_packages",
+                "dsl_ns/dsl_packages/dsl_pkg",
+                "dsl_ns/dsl_packages/dsl_pkg/_backend",
+                "dsl_ns/dsl_packages/dsl_pkg/_backend/_backend_libs",
+            ],
+            native_roots = [
+                "dsl_ns",
+                "dsl_ns/rt13",
+                "dsl_ns/rt13/lib",
+                "dsl_ns/dsl_packages",
+                "dsl_ns/dsl_packages/dsl_pkg",
+                "dsl_ns/dsl_packages/dsl_pkg/_backend",
+                "dsl_ns/dsl_packages/dsl_pkg/_backend/_backend_libs",
+            ],
+            top_levels = ["dsl_ns"],
+        ),
+    ]
+    result = resolve_wheel_collisions(mock_ctx, wheels, console_scripts = True)
+    asserts.equals(env, {}, result.top_level_to_site_pkgs)
+    asserts.equals(env, [], result.collisions)
+    asserts.equals(
+        env,
+        [("dsl_ns", [sp_core, sp_base, sp_native])],
+        [(g.root, g.site_packages_list) for g in result.merge_groups],
+    )
+    asserts.equals(env, [sp_base, sp_core, sp_native], sorted([sp for sp in result.fully_covered]))
+    return unittest.end(env)
+
+def _self_contained_native_span_stays_scoped_test_impl(ctx):
+    """A native wheel contained inside one regular root merges only that root, leaving sibling wheels projected."""
+    env = unittest.begin(ctx)
+    mock_ctx = _mock_ctx(ctx.label)
+    sp_reg = "external/pypi_reg/site-packages"
+    sp_native = "external/pypi_native/site-packages"
+    sp_other = "external/pypi_other/site-packages"
+    wheels = [
+        _make_wheel(
+            site_packages_rfpath = sp_reg,
+            tl_claims = [(
+                "ns",
+                _claim(
+                    sp_reg,
+                    is_ns = True,
+                    is_dir = True,
+                    ns_entries = ["ns/sub"],
+                ),
+            )],
+            ns_entries = ["ns/sub"],
+            regular_roots = ["ns/sub"],
+            top_levels = ["ns"],
+        ),
+        _make_wheel(
+            site_packages_rfpath = sp_native,
+            tl_claims = [(
+                "ns",
+                _claim(
+                    sp_native,
+                    is_ns = True,
+                    is_dir = True,
+                    is_native = True,
+                    ns_entries = ["ns/sub/_ext.so"],
+                    ns_dirs = ["ns/sub"],
+                ),
+            )],
+            ns_entries = ["ns/sub/_ext.so"],
+            namespace_dirs = ["ns/sub"],
+            native_roots = ["ns", "ns/sub"],
+            top_levels = ["ns"],
+        ),
+        _make_wheel(
+            site_packages_rfpath = sp_other,
+            tl_claims = [(
+                "ns",
+                _claim(
+                    sp_other,
+                    is_ns = True,
+                    is_dir = True,
+                    ns_entries = ["ns/other"],
+                ),
+            )],
+            ns_entries = ["ns/other"],
+            regular_roots = ["ns/other"],
+            top_levels = ["ns"],
+        ),
+    ]
+    result = resolve_wheel_collisions(mock_ctx, wheels, console_scripts = True)
+    asserts.equals(env, {"ns/other": sp_other}, result.top_level_to_site_pkgs)
+    asserts.equals(env, [], result.collisions)
+    asserts.equals(
+        env,
+        [("ns/sub", [sp_reg, sp_native])],
+        [(g.root, g.site_packages_list) for g in result.merge_groups],
+    )
+    asserts.equals(env, [sp_native, sp_other, sp_reg], sorted([sp for sp in result.fully_covered]))
+    return unittest.end(env)
+
+def _external_libs_native_span_keeps_direct_projection_test_impl(ctx):
+    """A native wheel with a sibling top-level libs directory stays unmerged to preserve origin lookup."""
+    env = unittest.begin(ctx)
+    mock_ctx = _mock_ctx(ctx.label)
+    sp_reg = "external/pypi_reg/site-packages"
+    sp_native = "external/pypi_native/site-packages"
+    wheels = [
+        _make_wheel(
+            site_packages_rfpath = sp_reg,
+            tl_claims = [(
+                "ns",
+                _claim(
+                    sp_reg,
+                    is_ns = True,
+                    is_dir = True,
+                    ns_entries = ["ns/sub"],
+                ),
+            )],
+            ns_entries = ["ns/sub"],
+            regular_roots = ["ns/sub"],
+            top_levels = ["ns"],
+        ),
+        _make_wheel(
+            site_packages_rfpath = sp_native,
+            tl_claims = [
+                (
+                    "ns",
+                    _claim(
+                        sp_native,
+                        is_ns = True,
+                        is_dir = True,
+                        is_native = True,
+                        ns_entries = ["ns/sub/_ext.so"],
+                        ns_dirs = ["ns/sub"],
+                    ),
+                ),
+                (
+                    "ns.libs",
+                    _claim(sp_native, is_dir = True),
+                ),
+            ],
+            ns_entries = ["ns/sub/_ext.so"],
+            namespace_dirs = ["ns/sub"],
+            native_roots = ["ns", "ns/sub"],
+            top_levels = ["ns", "ns.libs"],
+        ),
+    ]
+    result = resolve_wheel_collisions(mock_ctx, wheels, console_scripts = True)
+    asserts.equals(env, {"ns/sub": sp_reg, "ns.libs": sp_native}, result.top_level_to_site_pkgs)
+    asserts.equals(env, [], result.merge_groups)
+    asserts.false(env, sp_native in result.fully_covered)
+    asserts.true(env, sp_reg in result.fully_covered)
+    return unittest.end(env)
+
 _single_wheel_test = unittest.make(_single_wheel_test_impl)
 _metadata_duplicates_test = unittest.make(_metadata_duplicates_test_impl)
 _namespace_merge_test = unittest.make(_namespace_merge_test_impl)
@@ -706,6 +942,15 @@ _namespace_entry_collapse_respects_losers_test = unittest.make(
 )
 _namespace_entry_collapse_skips_entryless_dirs_test = unittest.make(
     _namespace_entry_collapse_skips_entryless_dirs_test_impl,
+)
+_self_contained_native_span_widens_to_top_level_test = unittest.make(
+    _self_contained_native_span_widens_to_top_level_test_impl,
+)
+_self_contained_native_span_stays_scoped_test = unittest.make(
+    _self_contained_native_span_stays_scoped_test_impl,
+)
+_external_libs_native_span_keeps_direct_projection_test = unittest.make(
+    _external_libs_native_span_keeps_direct_projection_test_impl,
 )
 
 def virtuals_resolvers_test_suite(name):
@@ -725,4 +970,7 @@ def virtuals_resolvers_test_suite(name):
         _namespace_entry_collapse_test,
         _namespace_entry_collapse_respects_losers_test,
         _namespace_entry_collapse_skips_entryless_dirs_test,
+        _self_contained_native_span_widens_to_top_level_test,
+        _self_contained_native_span_stays_scoped_test,
+        _external_libs_native_span_keeps_direct_projection_test,
     )
