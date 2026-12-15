@@ -123,13 +123,15 @@ Some imports work at runtime but cannot be resolved statically:
 
 - **rules_python's `venvs_site_packages` layout**: wheels installed with it reach the venv through
   `venv_symlinks` rather than import roots, so the checker doesn't see them.
-- **`virtual_deps`, `lazy_deps` and `type_deps`**: a `py_library` that declares `virtual_deps`, or
-  dormant `lazy_deps` / `type_deps` with both `--experimental_dormant_deps` and
-  `--@rules_py//py:enable_lazy_deps`, skips its own library-level check by default because those
-  targets only materialize on terminal targets (`py_binary`, `py_test`, `py_venv`); type checking
-  runs on those terminal targets instead (or pass `type_check = True` explicitly). Without
-  `--@rules_py//py:enable_lazy_deps` (or when `type_deps` is a `select()`), `type_deps` stays eager
-  and library-level type checking runs as usual.
+- **`virtual_deps`, `lazy_deps` and `type_deps`**: a `py_library` with `virtual_deps`, or with
+  literal-list `lazy_deps` / `type_deps` under both `--experimental_dormant_deps` and
+  `--@rules_py//py:enable_lazy_deps`, skips its own type check by default because those targets are
+  not in its dependency graph. Terminal targets (`py_binary`, `py_test`, `py_venv`) materialize the
+  dormant edges onto their own search paths, so their own `srcs` resolve them, but they do not
+  re-check the skipped libraries' `srcs` (and setting `type_check = True` on a library with dormant
+  `type_deps` fails with `unresolved-import` for those modules). That is a known limitation of the
+  experimental lazy-deps phase. Without `--@rules_py//py:enable_lazy_deps` (or when `type_deps` is a
+  `select()`), `type_deps` stays eager and library-level type checking runs as usual.
 - **Packages split between source and generated files**: when a regular (non-PEP 420) package has
   checked-in files and generated ones, such as `_pb2.py` modules generated into it, runfiles merge
   them into one directory, but the checker sees the source tree and the output tree as separate

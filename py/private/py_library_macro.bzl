@@ -52,12 +52,14 @@ def py_library(name, lazy_deps = [], type_deps = None, **kwargs):
             (or when given as a `select()`), they are direct type-check-only
             edges on the library and its own type check runs as usual. With
             both flags enabled, every literal-list entry becomes dormant on
-            `<name>.lazy`, allowing `TYPE_CHECKING` cycles: because the library
-            cannot depend on dormant targets, it skips its own type check by
-            default (`type_check = True` overrides), and terminal targets
+            `<name>.lazy`, allowing `TYPE_CHECKING` cycles, and terminal targets
             (`py_binary`, `py_test`, `py_venv`) materialize them into
             `PyInfo.transitive_pyi_files`, `PyInfo.pyi_imports`, and
             `ImportDirsInfo.pyi_import_dirs`, never into runfiles or `sys.path`.
+            While dormant, the library's own sources are not type-checked (neither
+            by terminal targets nor by forcing `type_check = True`, which fails
+            with `unresolved-import` for the dormant modules); this is a known
+            limitation of the experimental lazy-deps phase, same as `lazy_deps`.
             The same one-edge limit as `lazy_deps` applies, but nothing checks
             it: a missing entry only hides types from the checker.
         **kwargs: Attributes of the `py_library` rule: `srcs`, `deps`,
