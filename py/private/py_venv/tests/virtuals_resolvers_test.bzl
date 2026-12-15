@@ -689,8 +689,8 @@ def _directory_collision_reporting_test_impl(ctx):
     asserts.equals(env, sp_b, result.top_level_to_site_pkgs["pkg"])
     return unittest.end(env)
 
-def _self_contained_native_span_widens_to_top_level_test_impl(ctx):
-    """A self-contained native wheel with sibling subtrees under the namespace merges at the top level."""
+def _self_contained_native_span_widens_without_unconflicted_test_impl(ctx):
+    """Widening a self-contained native merge to the namespace top-level excludes unconflicted sibling wheels."""
     env = unittest.begin(ctx)
     mock_ctx = _mock_ctx(ctx.label)
     sp_core = "external/pypi_core/site-packages"
@@ -814,10 +814,11 @@ def _self_contained_native_span_widens_to_top_level_test_impl(ctx):
     asserts.equals(env, [], result.collisions)
     asserts.equals(
         env,
-        [("dsl_ns", [sp_core, sp_base, sp_native, sp_unrelated], (sp_native, sp_unrelated))],
-        [(g.root, g.site_packages_list, g.symlink_site_packages) for g in result.merge_groups],
+        [("dsl_ns", [sp_core, sp_base, sp_native])],
+        [(g.root, g.site_packages_list) for g in result.merge_groups],
     )
-    asserts.equals(env, [sp_base, sp_core, sp_native, sp_unrelated], sorted([sp for sp in result.fully_covered]))
+    asserts.equals(env, [sp_base, sp_core, sp_native], sorted([sp for sp in result.fully_covered]))
+    asserts.equals(env, [sp_unrelated], sorted([sp for sp in result.known_layout_site_pkgs]))
     return unittest.end(env)
 
 def _self_contained_native_span_stays_scoped_test_impl(ctx):
@@ -882,8 +883,8 @@ def _self_contained_native_span_stays_scoped_test_impl(ctx):
     asserts.equals(env, [], result.collisions)
     asserts.equals(
         env,
-        [("ns/sub", [sp_reg, sp_native], (sp_native,))],
-        [(g.root, g.site_packages_list, g.symlink_site_packages) for g in result.merge_groups],
+        [("ns/sub", [sp_reg, sp_native])],
+        [(g.root, g.site_packages_list) for g in result.merge_groups],
     )
     asserts.equals(env, [sp_native, sp_other, sp_reg], sorted([sp for sp in result.fully_covered]))
     return unittest.end(env)
@@ -942,6 +943,91 @@ def _external_libs_native_span_keeps_direct_projection_test_impl(ctx):
     asserts.true(env, sp_reg in result.fully_covered)
     return unittest.end(env)
 
+def _widened_unconflicted_sibling_collision_reported_test_impl(ctx):
+    """Unconflicted sibling wheels skipped to .pth during a widened merge still report entry collisions."""
+    env = unittest.begin(ctx)
+    mock_ctx = _mock_ctx(ctx.label)
+    sp_reg = "external/pypi_reg/site-packages"
+    sp_native = "external/pypi_native/site-packages"
+    sp_other_a = "external/pypi_other_a/site-packages"
+    sp_other_b = "external/pypi_other_b/site-packages"
+    wheels = [
+        _make_wheel(
+            site_packages_rfpath = sp_reg,
+            tl_claims = [(
+                "ns",
+                _claim(
+                    sp_reg,
+                    is_ns = True,
+                    is_dir = True,
+                    ns_entries = ["ns/sub"],
+                ),
+            )],
+            ns_entries = ["ns/sub"],
+            regular_roots = ["ns/sub"],
+            top_levels = ["ns"],
+        ),
+        _make_wheel(
+            site_packages_rfpath = sp_native,
+            tl_claims = [(
+                "ns",
+                _claim(
+                    sp_native,
+                    is_ns = True,
+                    is_dir = True,
+                    is_native = True,
+                    ns_entries = ["ns/sub/_ext.so", "ns/rt/lib.so"],
+                    ns_dirs = ["ns/sub", "ns/rt"],
+                ),
+            )],
+            ns_entries = ["ns/sub/_ext.so", "ns/rt/lib.so"],
+            namespace_dirs = ["ns/sub", "ns/rt"],
+            native_roots = ["ns", "ns/sub", "ns/rt"],
+            top_levels = ["ns"],
+        ),
+        _make_wheel(
+            site_packages_rfpath = sp_other_a,
+            tl_claims = [(
+                "ns",
+                _claim(
+                    sp_other_a,
+                    is_ns = True,
+                    is_dir = True,
+                    ns_entries = ["ns/unrelated/mod.py"],
+                    ns_dirs = ["ns/unrelated"],
+                ),
+            )],
+            ns_entries = ["ns/unrelated/mod.py"],
+            namespace_dirs = ["ns/unrelated"],
+            top_levels = ["ns"],
+        ),
+        _make_wheel(
+            site_packages_rfpath = sp_other_b,
+            tl_claims = [(
+                "ns",
+                _claim(
+                    sp_other_b,
+                    is_ns = True,
+                    is_dir = True,
+                    ns_entries = ["ns/unrelated/mod.py"],
+                    ns_dirs = ["ns/unrelated"],
+                ),
+            )],
+            ns_entries = ["ns/unrelated/mod.py"],
+            namespace_dirs = ["ns/unrelated"],
+            top_levels = ["ns"],
+        ),
+    ]
+    result = resolve_wheel_collisions(mock_ctx, wheels, console_scripts = True)
+    asserts.equals(
+        env,
+        [("ns", [sp_reg, sp_native])],
+        [(g.root, g.site_packages_list) for g in result.merge_groups],
+    )
+    asserts.equals(env, 1, len(result.collisions))
+    asserts.equals(env, "ns/unrelated/mod.py", result.collisions[0].name)
+    return unittest.end(env)
+
 _single_wheel_test = unittest.make(_single_wheel_test_impl)
 _metadata_duplicates_test = unittest.make(_metadata_duplicates_test_impl)
 _namespace_merge_test = unittest.make(_namespace_merge_test_impl)
@@ -960,14 +1046,17 @@ _namespace_entry_collapse_respects_losers_test = unittest.make(
 _namespace_entry_collapse_skips_entryless_dirs_test = unittest.make(
     _namespace_entry_collapse_skips_entryless_dirs_test_impl,
 )
-_self_contained_native_span_widens_to_top_level_test = unittest.make(
-    _self_contained_native_span_widens_to_top_level_test_impl,
+_self_contained_native_span_widens_without_unconflicted_test = unittest.make(
+    _self_contained_native_span_widens_without_unconflicted_test_impl,
 )
 _self_contained_native_span_stays_scoped_test = unittest.make(
     _self_contained_native_span_stays_scoped_test_impl,
 )
 _external_libs_native_span_keeps_direct_projection_test = unittest.make(
     _external_libs_native_span_keeps_direct_projection_test_impl,
+)
+_widened_unconflicted_sibling_collision_reported_test = unittest.make(
+    _widened_unconflicted_sibling_collision_reported_test_impl,
 )
 
 def virtuals_resolvers_test_suite(name):
@@ -987,7 +1076,8 @@ def virtuals_resolvers_test_suite(name):
         _namespace_entry_collapse_test,
         _namespace_entry_collapse_respects_losers_test,
         _namespace_entry_collapse_skips_entryless_dirs_test,
-        _self_contained_native_span_widens_to_top_level_test,
+        _self_contained_native_span_widens_without_unconflicted_test,
         _self_contained_native_span_stays_scoped_test,
         _external_libs_native_span_keeps_direct_projection_test,
+        _widened_unconflicted_sibling_collision_reported_test,
     )

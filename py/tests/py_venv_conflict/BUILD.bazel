@@ -202,3 +202,25 @@ indexed_imports_test(
     binary = ":native_namespace_span_test",
     tags = ["skip-on-windows"],
 )
+
+py_test(
+    name = "native_namespace_span_no_pth_test",
+    srcs = ["test_native_namespace_span_no_pth.py"],
+    main = "test_native_namespace_span_no_pth.py",
+    package_collisions = "error",
+    tags = ["skip-on-windows"],
+    target_compatible_with = _WINDOWS_INCOMPATIBLE,
+    type_check = False,
+    deps = [
+        ":_dsl_base_wheel",
+        ":_dsl_core_wheel",
+        ":_dsl_native_wheel",
+        ":_dsl_unrelated_wheel",
+    ],
+)
+
+indexed_imports_test(
+    name = "native_namespace_span_no_pth_test_indexed",
+    binary = ":native_namespace_span_no_pth_test",
+    tags = ["skip-on-windows"],
+)

@@ -34,7 +34,7 @@ import stat
 import sys
 from pathlib import Path
 from types import TracebackType
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Sequence
 
 
 def _remove(path: Path) -> None:
@@ -52,7 +52,7 @@ def _remove(path: Path) -> None:
         candidate_path.chmod(candidate_path.stat().st_mode | stat.S_IWRITE)
         function(candidate_path)
 
-    if path.is_dir() and not path.is_symlink():
+    if path.is_dir():
         shutil.rmtree(path, onerror=retry_readonly)
         return
     try:
@@ -62,20 +62,8 @@ def _remove(path: Path) -> None:
         path.unlink()
 
 
-def _place(src_file: Path, dest: Path, use_symlink: bool) -> None:
-    if use_symlink:
-        os.symlink(os.path.relpath(str(src_file), str(dest.parent)), str(dest))
-    else:
-        shutil.copy(str(src_file), str(dest))
-
-
-def merge(
-    into: Path,
-    sources: Sequence[Path],
-    symlink_sources: Collection[Path] = (),
-) -> list[tuple[Path, Path | None, Path]]:
+def merge(into: Path, sources: Sequence[Path]) -> list[tuple[Path, Path | None, Path]]:
     into.mkdir(parents=True, exist_ok=True)
-    symlink_set = set(symlink_sources)
     owners: dict[Path, Path] = {}
     caches: dict[Path, list[Path]] = {}
     conflicts: list[tuple[Path, Path | None, Path]] = []
@@ -83,7 +71,6 @@ def merge(
     for src in sources:
         if not src.is_dir():
             continue
-        use_symlink = src in symlink_set
         for root, dirs, files in os.walk(src):
             dirs.sort()
             files.sort()
@@ -91,9 +78,7 @@ def merge(
             for d in dirs:
                 rel = rel_root / d
                 dest_dir = into / rel_root / d
-                if (dest_dir.exists() or dest_dir.is_symlink()) and (
-                    dest_dir.is_symlink() or not dest_dir.is_dir()
-                ):
+                if dest_dir.exists() and not dest_dir.is_dir():
                     conflicts.append((rel, owners.get(rel), src))
                     _remove(dest_dir)
                 dest_dir.mkdir(parents=True, exist_ok=True)
@@ -102,28 +87,29 @@ def merge(
                 rel = rel_root / f
                 dest = into / rel
                 src_file = Path(root) / f
-                if dest.is_dir() and not dest.is_symlink():
+                if dest.is_dir():
                     conflicts.append((rel, owners.get(rel), src))
                     _remove(dest)
                 prior = owners.get(rel)
-                if dest.exists() or dest.is_symlink():
+                if dest.exists():
+                    # The wheel extractor treats any execute bit as executable
+                    # (py/tools/unpack/unpack.py). Other mode differences may
+                    # reflect executor umask and are benign for identical data.
                     if filecmp.cmp(str(src_file), str(dest), shallow=False):
                         src_executable = bool(src_file.stat().st_mode & 0o111)
                         dest_executable = bool(dest.stat().st_mode & 0o111)
                         if src_executable != dest_executable:
                             conflicts.append((rel, prior, src))
-                        if dest.is_symlink() or use_symlink:
-                            _remove(dest)
-                            _place(src_file, dest, use_symlink)
-                        else:
-                            shutil.copymode(str(src_file), str(dest))
+                        shutil.copymode(str(src_file), str(dest))
                         owners[rel] = src
                         continue
                     conflicts.append((rel, prior, src))
                     _remove(dest)
+                # Bytecode belongs to whoever wrote the source; a wheel that
+                # replaces `mod.py` invalidates caches merged before it.
                 for cache in caches.pop(rel, ()):
                     _remove(into / cache)
-                _place(src_file, dest, use_symlink)
+                shutil.copy(str(src_file), str(dest))
                 owners[rel] = src
                 if rel.parent.name == "__pycache__" and rel.name.endswith(".pyc"):
                     source = cache_source_path(rel)
@@ -154,45 +140,18 @@ def cache_source_path(path: Path) -> Path | None:
     return path.parent.parent / (source + ".py")
 
 
-class _AppendSource(argparse.Action):
-    def __init__(
-        self,
-        option_strings: Sequence[str],
-        dest: str,
-        symlink: bool = False,
-    ) -> None:
-        self._symlink = symlink
-        super().__init__(option_strings=option_strings, dest=dest)
-
-    def __call__(
-        self,
-        parser: argparse.ArgumentParser,
-        namespace: argparse.Namespace,
-        values: object,
-        option_string: str | None = None,
-    ) -> None:
-        src = Path(str(values))
-        sources: list[Path] = getattr(namespace, "sources")
-        sources.append(src)
-        if self._symlink:
-            symlink_sources: set[Path] = getattr(namespace, "symlink_sources")
-            symlink_sources.add(src)
-
-
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--into", required=True, type=Path)
-    ap.add_argument("--src", action=_AppendSource, symlink=False)
-    ap.add_argument("--symlink-src", action=_AppendSource, symlink=True)
+    ap.add_argument("--src", dest="sources", action="append", default=[], type=Path)
     ap.add_argument(
         "--collision-policy",
         default="warning",
         choices=["error", "warning", "ignore"],
     )
-    ap.set_defaults(sources=[], symlink_sources=set())
     args = ap.parse_args()
 
-    conflicts = merge(args.into, args.sources, args.symlink_sources)
+    conflicts = merge(args.into, args.sources)
 
     if conflicts and args.collision_policy != "ignore":
         for rel, previous, current in conflicts:

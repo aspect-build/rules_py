@@ -351,6 +351,46 @@ def _resolve_self_contained_native_merge_root(root, tl, unique_claimants, wheel_
         candidate = widened
     return None
 
+def _select_top_level_merge_sps(
+        distinct_sp,
+        tl_conflicted_roots,
+        wheel_by_sp,
+        tl,
+        duplicate_metadata_loser_sps):
+    """Partition claimants of a widened top-level merge into merged and unconflicted sets.
+
+    Only wheels touching a conflicted root, sharing entries with a merged wheel,
+    or carrying losing duplicate metadata need to be copied into ``PySiteMerge``.
+    Unconflicted sibling wheels in the same PEP 420 namespace stay on ``.pth``
+    fallback so their payloads are not copied per venv.
+    """
+    merge_sp_set = set()
+    for sp, claim in distinct_sp.items():
+        wheel = wheel_by_sp[sp]
+        if sp in duplicate_metadata_loser_sps or any([
+            _wheel_overlaps_root(wheel, claim, root, tl)
+            for root in tl_conflicted_roots
+        ]):
+            merge_sp_set.add(sp)
+
+    merged_entries = set()
+    for sp in merge_sp_set:
+        merged_entries.update(distinct_sp[sp].ns_entries)
+
+    for _ in range(len(distinct_sp)):
+        added = False
+        for sp, claim in distinct_sp.items():
+            if sp in merge_sp_set:
+                continue
+            if any([entry in merged_entries for entry in claim.ns_entries]):
+                merge_sp_set.add(sp)
+                merged_entries.update(claim.ns_entries)
+                added = True
+        if not added:
+            break
+
+    return [sp for sp in distinct_sp.keys() if sp in merge_sp_set]
+
 def _classify_conflicted_roots(conflicted, unique_claimants, wheel_by_sp):
     """Split conflicted roots into native candidates and pure-Python mergeable roots.
 
@@ -493,7 +533,6 @@ def _resolve_directory_collision(
         state.merge_groups.append(struct(
             root = tl,
             site_packages_list = sps,
-            symlink_site_packages = (),
         ))
 
 def _resolve_top_level(
@@ -538,18 +577,27 @@ def _resolve_top_level(
                     tl_conflicted_roots.add(merge_root)
 
             if whole_tl_candidates and not unresolved_native:
-                symlink_sps = tuple([
-                    sp
-                    for sp in distinct_sp.keys()
-                    if _wheel_has_native_under_root(wheel_by_sp[sp], tl) or not any([
-                        _wheel_overlaps_root(wheel_by_sp[sp], distinct_sp[sp], root, tl)
-                        for root in tl_conflicted_roots
-                    ])
-                ])
+                merge_sps = _select_top_level_merge_sps(
+                    distinct_sp,
+                    tl_conflicted_roots,
+                    wheel_by_sp,
+                    tl,
+                    duplicate_metadata_loser_sps,
+                )
+                merge_sp_set = set(merge_sps)
+                unconflicted_claimants = [
+                    c
+                    for c in unique_claimants
+                    if c.site_packages not in merge_sp_set
+                ]
+                for c in unconflicted_claimants:
+                    _skip(state, c.site_packages, tl)
+                unconflicted_with_entries = _skip_entryless_and_split(unconflicted_claimants, state, tl)
+                if unconflicted_with_entries:
+                    _resolve_entry_owners(unconflicted_with_entries, tl, (), state, complain)
                 state.merge_groups.append(struct(
                     root = tl,
-                    site_packages_list = distinct_sp.keys(),
-                    symlink_site_packages = symlink_sps,
+                    site_packages_list = merge_sps,
                 ))
                 return
 
@@ -616,15 +664,9 @@ def _fold_merge_groups(wheel_by_sp, state):
             )
         ]
         if len(group_sps) >= 2:
-            symlink_sps = tuple([
-                sp
-                for sp in group_sps
-                if _wheel_has_native_under_root(wheel_by_sp[sp], root)
-            ])
             state.merge_groups.append(struct(
                 root = root,
                 site_packages_list = group_sps,
-                symlink_site_packages = symlink_sps,
             ))
 
 def _resolve_console_scripts(cs_claimants, complain):
