@@ -13,3 +13,11 @@ py_library(
     srcs = ["helper.py"],
     imports = ["."],
 )
+
+py_library(
+    name = "typed_lib",
+    srcs = ["lib.py"],
+    imports = ["."],
+    type_deps = [":helper"],
+    visibility = ["//visibility:public"],
+)

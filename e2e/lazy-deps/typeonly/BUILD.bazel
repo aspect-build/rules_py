@@ -51,9 +51,6 @@ py_test(
     deps = [":x"],
 )
 
-# A py_library downstream of x (whose type_deps are dormant under
-# --@rules_py//py:enable_lazy_deps) must not run ty without seeing y and pass
-# silently when X.pair receives an int.
 py_library(
     name = "ill_typed_lib",
     srcs = ["ill_typed_test.py"],
@@ -74,6 +71,82 @@ py_library(
 unchecked_test(
     name = "transitive_downstream_of_dormant_type_deps_unchecked_test",
     target_under_test = ":ill_typed_transitive_lib",
+)
+
+py_library(
+    name = "ill_typed_via_select_type_deps",
+    srcs = ["ill_typed_test.py"],
+    type_deps = select({
+        "//conditions:default": [":x"],
+    }),
+    deps = [":init"],
+)
+
+unchecked_test(
+    name = "select_type_deps_to_dormant_unchecked_test",
+    target_under_test = ":ill_typed_via_select_type_deps",
+)
+
+py_test(
+    name = "ill_typed_select_test",
+    srcs = ["ill_typed_test.py"],
+    main = "ill_typed_test.py",
+    tags = ["manual"],
+    deps = select({
+        "//conditions:default": [":x"],
+    }),
+)
+
+unchecked_test(
+    name = "terminal_select_deps_to_dormant_unchecked_test",
+    target_under_test = ":_ill_typed_select_test.venv",
+)
+
+py_library(
+    name = "mid_select_to_x",
+    deps = select({
+        "//conditions:default": [":x"],
+    }),
+)
+
+py_test(
+    name = "ill_typed_through_select_test",
+    srcs = ["ill_typed_test.py"],
+    main = "ill_typed_test.py",
+    tags = ["manual"],
+    deps = [":mid_select_to_x"],
+)
+
+unchecked_test(
+    name = "terminal_through_select_to_dormant_unchecked_test",
+    target_under_test = ":_ill_typed_through_select_test.venv",
+)
+
+py_test(
+    name = "ill_typed_direct_type_deps_test",
+    srcs = ["ill_typed_test.py"],
+    main = "ill_typed_test.py",
+    tags = ["manual"],
+    type_deps = [":x"],
+    deps = [":init"],
+)
+
+unchecked_test(
+    name = "terminal_type_deps_to_dormant_unchecked_test",
+    target_under_test = ":_ill_typed_direct_type_deps_test.venv",
+)
+
+py_test(
+    name = "other_repo_dormant_test",
+    srcs = ["z.py"],
+    main = "z.py",
+    tags = ["manual"],
+    deps = ["@other_lazy//:typed_lib"],
+)
+
+unchecked_test(
+    name = "terminal_other_repo_dormant_unchecked_test",
+    target_under_test = ":_other_repo_dormant_test.venv",
 )
 
 type_deps_test(
