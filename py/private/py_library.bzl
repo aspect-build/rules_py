@@ -7,7 +7,7 @@ without binding them to a particular version of that package.
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load("//py/private:import_dirs_info.bzl", "ImportDirsInfo", "get_import_dirs", "get_pyi_import_dirs")
-load("//py/private:lazy_graph.bzl", "HAS_DORMANT_DEPS", "LAZY_LIBRARY_ATTRS", "PyLazyClosureInfo", "lazy_closure_info", "lazy_deps_of", "type_deps_of")
+load("//py/private:lazy_graph.bzl", "HAS_DORMANT_DEPS", "LAZY_LIBRARY_ATTRS", "PyLazyClosureInfo", "has_unmaterialized_type_deps", "lazy_closure_info", "lazy_deps_of", "type_deps_of")
 load("//py/private:providers.bzl", "PyWheelsInfo")
 load("//py/private:pth.bzl", "dep_import_dirs", "make_import_dirs_depset", "make_imports_depset", "own_import_dirs", "own_import_paths")
 load("//py/private:py_info.bzl", "PyInfo")
@@ -272,7 +272,7 @@ def _py_library_impl(ctx):
     ) if HAS_DORMANT_DEPS else None
     skip_type_check = (
         bool(ctx.attr.virtual_deps) or
-        (closure != None and closure.has_dormant_type_deps and not ctx.attr.type_check_explicit)
+        (closure != None and not ctx.attr.type_check_explicit and has_unmaterialized_type_deps(closure))
     )
     providers = [
         DefaultInfo(

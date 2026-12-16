@@ -29,7 +29,7 @@ load("@bazel_lib//lib:expand_make_vars.bzl", "expand_locations", "expand_variabl
 load("@bazel_lib//lib:paths.bzl", "BASH_RLOCATION_FUNCTION", "to_rlocation_path")
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("//py/private:import_dirs_info.bzl", "ImportDirsInfo")
-load("//py/private:lazy_graph.bzl", "HAS_DORMANT_DEPS", "LAZY_EXECUTABLE_ATTRS", "PyLazyClosureInfo", "check_lazy_closure", "declare_lazy_node", "lazy_closure_info", "lazy_deps_of", "lazy_executable_kwargs")
+load("//py/private:lazy_graph.bzl", "HAS_DORMANT_DEPS", "LAZY_EXECUTABLE_ATTRS", "PyLazyClosureInfo", "check_lazy_closure", "declare_lazy_node", "has_unmaterialized_type_deps", "lazy_closure_info", "lazy_deps_of", "lazy_executable_kwargs")
 load("//py/private:py_info_interop.bzl", "get_transitive_sources", "has_py_info")
 load("//py/private:py_library.bzl", _py_library = "py_library_utils")
 load("//py/private:py_semantics.bzl", _py_semantics = "semantics")
@@ -178,16 +178,15 @@ def _venv_providers(ctx, venv, import_dirs_info, venv_only, executable = None, i
     closure = lazy_closure_info(
         ctx,
         [],
-        ctx.attr.deps,
+        ctx.attr.deps + lazy_deps_of(ctx),
         type_deps = ctx.attr.type_deps,
         resolutions = ctx.attr.resolutions.values(),
-        untraced_deps = lazy_deps_of(ctx),
         materialized = True,
     ) if HAS_DORMANT_DEPS else None
     skip_type_check = (
         closure != None and
-        closure.has_untraced_dormant_type_deps and
-        not ctx.attr.type_check_explicit
+        not ctx.attr.type_check_explicit and
+        has_unmaterialized_type_deps(closure)
     )
     return ([closure] if closure != None else []) + [
         DefaultInfo(

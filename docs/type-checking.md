@@ -135,9 +135,9 @@ Some imports work at runtime but cannot be resolved statically:
   `lazy_deps` skips its own type check by default, and any `py_library` declaring dormant
   `type_deps` or depending on one (through `deps` or eager `type_deps`, including across
   repositories) skips type checking by default because those targets are not on its search path.
-  A terminal target whose closure reaches dormant `type_deps` through an untraced path (a
-  `select()`, another repository, an eager `type_deps` edge, or a materialized `lazy_deps` edge)
-  skips type checking by default for the same reason. In each case, an explicit `type_check = True`
+  A terminal target whose closure contains a library with dormant `type_deps` that its `.lazy`
+  graph did not collect (for example through a `select()`, another repository, an alias without a
+  `.lazy` node, or an eager `type_deps` edge) skips type checking by default for the same reason. In each case, an explicit `type_check = True`
   opts back in (though missing modules either fail with `unresolved-import` or resolve to
   `Unknown`), and terminal targets do not yet re-check skipped library `srcs`. Libraries with
   `virtual_deps` skip type checking by default until a binary resolves them.
