@@ -175,8 +175,21 @@ def _venv_providers(ctx, venv, import_dirs_info, venv_only, executable = None, i
 
     # A binary or test may be a dep of another target, whose closure check
     # must see what this venv carries: its deps and what it materialized.
-    closure = [lazy_closure_info(ctx, [], ctx.attr.deps + lazy_deps_of(ctx))] if HAS_DORMANT_DEPS else []
-    return closure + [
+    closure = lazy_closure_info(
+        ctx,
+        [],
+        ctx.attr.deps,
+        type_deps = ctx.attr.type_deps,
+        resolutions = ctx.attr.resolutions.values(),
+        untraced_deps = lazy_deps_of(ctx),
+        materialized = True,
+    ) if HAS_DORMANT_DEPS else None
+    skip_type_check = (
+        closure != None and
+        closure.has_untraced_dormant_type_deps and
+        not ctx.attr.type_check_explicit
+    )
+    return ([closure] if closure != None else []) + [
         DefaultInfo(
             files = depset([executable]) if executable != None else None,
             executable = executable,
@@ -192,7 +205,7 @@ def _venv_providers(ctx, venv, import_dirs_info, venv_only, executable = None, i
             PYC_OUTPUT_GROUP: pyc.all,
             "_validation": type_check_action(
                 ctx,
-                srcs = ctx.files.srcs + getattr(ctx.files, "pyi_srcs", []),
+                srcs = [] if skip_type_check else ctx.files.srcs + ctx.files.pyi_srcs,
                 transitive_sources = venv.transitive_sources,
                 transitive_pyi_files = venv.transitive_pyi_files,
                 import_dirs = import_dirs_info.import_dirs,
@@ -467,6 +480,8 @@ def _wrap_with_debug(rule):
             Label(":debug_venv_setting"): True,
             "//conditions:default": False,
         })
+        if HAS_DORMANT_DEPS:
+            kwargs.setdefault("type_check_explicit", "type_check" in kwargs)
         if "lazy_graph" not in kwargs and "lazy_untraced" not in kwargs:
             kwargs.update(lazy_executable_kwargs(
                 kwargs["name"],
@@ -571,6 +586,8 @@ def py_binary_with_venv(py_rule, name, main, srcs = [], pyi_srcs = [], deps = []
     venv_kwargs["srcs"] = srcs
     venv_kwargs["pyi_srcs"] = pyi_srcs
     venv_kwargs["deps"] = deps
+    if HAS_DORMANT_DEPS:
+        venv_kwargs["type_check_explicit"] = "type_check" in venv_kwargs
     venv_kwargs.update(lazy_executable_kwargs(name, deps, resolutions = venv_kwargs.get("resolutions"), testonly = testonly))
     venv_kwargs["imports"] = imports
     venv_kwargs["data"] = data

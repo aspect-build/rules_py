@@ -79,7 +79,8 @@ runtime closure.""",
     fields = {
         "present": "depset of the label strings of the libraries in this target's runtime closure: itself and its deps.",
         "required": "depset of struct(owner, dep): each library of the closure the lazy graph follows to, with each label of its own `lazy_deps`.",
-        "has_dormant_type_deps": "bool: whether this target or any transitive dependency carries dormant `type_deps` under `--@rules_py//py:enable_lazy_deps`.",
+        "has_dormant_type_deps": "bool: whether this target or any transitive dependency carries dormant `type_deps` not yet materialized onto `PyInfo` under `--@rules_py//py:enable_lazy_deps`.",
+        "has_untraced_dormant_type_deps": "bool: whether any transitive dependency carries dormant `type_deps` along a path the `.lazy` node graph did not trace.",
     },
 )
 
@@ -90,13 +91,26 @@ LAZY_LIBRARY_ATTRS = {
     "lazy_untraced": attr.bool(
         doc = "Internal, set by the macros: whether `deps` is a `select()`, which the lazy graph cannot follow.",
     ),
+    "resolutions_untraced": attr.bool(
+        doc = "Internal, set by the macros: whether `resolutions` is untraced by the lazy graph (a `select()`, or skipped because `deps` is a `select()`).",
+        default = False,
+    ),
+    "type_check_explicit": attr.bool(
+        doc = "Internal, set by the macros: whether `type_check` was set explicitly on the target.",
+        default = False,
+    ),
     "dep_labels": attr.string_list(
         doc = "Internal, set by the macros: the labels of `deps` as written, before aliases resolve, for the closure check.",
     ),
     "_enable_lazy_deps": attr.label(default = "//py:enable_lazy_deps"),
 } if HAS_DORMANT_DEPS else {}
 
-_EMPTY_CLOSURE = PyLazyClosureInfo(present = depset(), required = depset(), has_dormant_type_deps = False)
+_EMPTY_CLOSURE = PyLazyClosureInfo(
+    present = depset(),
+    required = depset(),
+    has_dormant_type_deps = False,
+    has_untraced_dormant_type_deps = False,
+)
 
 def lazy_deps_enabled(ctx):
     """Whether `--@rules_py//py:enable_lazy_deps` is set for this target.
@@ -121,16 +135,31 @@ def _traced(label, untraced, targets):
         return []
     return [target for target in targets if target.label.repo_name == label.repo_name]
 
-def lazy_closure_info(ctx, lazy_dep_labels, deps, has_dormant_type_deps = False):
+def lazy_closure_info(
+        ctx,
+        lazy_dep_labels,
+        deps,
+        has_dormant_type_deps = False,
+        type_deps = [],
+        resolutions = [],
+        untraced_deps = [],
+        materialized = False):
     """The `PyLazyClosureInfo` of a library, or of an executable used as a dep.
 
     Args:
         ctx: rule context, with `LAZY_LIBRARY_ATTRS` or `LAZY_EXECUTABLE_ATTRS`.
         lazy_dep_labels: label strings of the target's own `lazy_deps`.
-        deps: the target's runtime deps.
+        deps: the target's direct runtime deps.
         has_dormant_type_deps: whether this target directly declares dormant
             `type_deps` (literal-list entries when `--@rules_py//py:enable_lazy_deps`
             is enabled).
+        type_deps: direct eager `type_deps` targets (never traced by `.lazy`).
+        resolutions: targets from this target's `resolutions` dict.
+        untraced_deps: additional runtime deps not traced by this target's
+            `.lazy` node for `type_deps` materialization (such as materialized
+            `lazy_deps` on a terminal).
+        materialized: whether this target materializes its traced `.lazy`
+            `type_deps` onto `PyInfo` (True on `py_venv`).
 
     Returns:
         PyLazyClosureInfo, empty without `--@rules_py//py:enable_lazy_deps`.
@@ -138,22 +167,62 @@ def lazy_closure_info(ctx, lazy_dep_labels, deps, has_dormant_type_deps = False)
     if not lazy_deps_enabled(ctx):
         return _EMPTY_CLOSURE
     label = ctx.label
-    infos = [dep[PyLazyClosureInfo] for dep in deps if PyLazyClosureInfo in dep]
-    traced = [
+    all_runtime = deps + untraced_deps
+    infos = [dep[PyLazyClosureInfo] for dep in all_runtime if PyLazyClosureInfo in dep]
+    traced_required = [
+        dep[PyLazyClosureInfo]
+        for dep in _traced(label, ctx.attr.lazy_untraced, all_runtime)
+        if PyLazyClosureInfo in dep
+    ]
+    traced_deps = [
         dep[PyLazyClosureInfo]
         for dep in _traced(label, ctx.attr.lazy_untraced, deps)
         if PyLazyClosureInfo in dep
     ]
+    untraced_dep_infos = [
+        dep[PyLazyClosureInfo]
+        for dep in deps
+        if PyLazyClosureInfo in dep and (ctx.attr.lazy_untraced or dep.label.repo_name != label.repo_name)
+    ] + [
+        dep[PyLazyClosureInfo]
+        for dep in untraced_deps
+        if PyLazyClosureInfo in dep
+    ]
+    type_dep_infos = [dep[PyLazyClosureInfo] for dep in type_deps if PyLazyClosureInfo in dep]
+    traced_resolutions = [
+        dep[PyLazyClosureInfo]
+        for dep in _traced(label, ctx.attr.resolutions_untraced, resolutions)
+        if PyLazyClosureInfo in dep
+    ]
+    untraced_resolution_infos = [
+        dep[PyLazyClosureInfo]
+        for dep in resolutions
+        if PyLazyClosureInfo in dep and (ctx.attr.resolutions_untraced or dep.label.repo_name != label.repo_name)
+    ]
+    has_untraced = (
+        any([info.has_untraced_dormant_type_deps for info in traced_deps]) or
+        any([info.has_untraced_dormant_type_deps for info in traced_resolutions]) or
+        any([info.has_dormant_type_deps for info in untraced_dep_infos]) or
+        any([info.has_dormant_type_deps for info in type_dep_infos]) or
+        any([info.has_dormant_type_deps for info in untraced_resolution_infos])
+    )
+    has_any = has_untraced if materialized else (
+        has_dormant_type_deps or
+        has_untraced or
+        any([info.has_dormant_type_deps for info in traced_deps]) or
+        any([info.has_dormant_type_deps for info in traced_resolutions])
+    )
     return PyLazyClosureInfo(
         present = depset(
-            [str(label)] + [str(dep.label) for dep in deps] + ctx.attr.dep_labels,
+            [str(label)] + [str(dep.label) for dep in all_runtime] + ctx.attr.dep_labels,
             transitive = [info.present for info in infos],
         ),
         required = depset(
             [struct(owner = str(label), dep = dep) for dep in lazy_dep_labels],
-            transitive = [info.required for info in traced],
+            transitive = [info.required for info in traced_required],
         ),
-        has_dormant_type_deps = has_dormant_type_deps or any([info.has_dormant_type_deps for info in infos]),
+        has_dormant_type_deps = has_any,
+        has_untraced_dormant_type_deps = has_untraced,
     )
 
 def check_lazy_closure(ctx, targets):
@@ -354,8 +423,11 @@ def lazy_executable_kwargs(name, deps, resolutions = None, visibility = None, te
     if not HAS_DORMANT_DEPS:
         return {}
     if is_select(deps):
-        return {"lazy_untraced": True}
-    labels = {"dep_labels": dep_labels(deps)}
+        return {"lazy_untraced": True, "resolutions_untraced": True}
+    labels = {
+        "dep_labels": dep_labels(deps),
+        "resolutions_untraced": is_select(resolutions),
+    }
     graph_inputs = list(deps or []) + _resolution_deps(resolutions)
     if not lazy_graph_deps(
         [native.package_relative_label(dep) for dep in graph_inputs],

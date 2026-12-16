@@ -267,6 +267,8 @@ def _py_library_impl(ctx):
         ctx.attr.lazy_dep_labels,
         ctx.attr.deps,
         has_dormant_type_deps = ctx.attr.has_dormant_type_deps,
+        type_deps = ctx.attr.type_deps,
+        resolutions = ctx.attr.resolutions.values(),
     ) if HAS_DORMANT_DEPS else None
     skip_type_check = (
         bool(ctx.attr.virtual_deps) or
@@ -420,10 +422,6 @@ py_library_utils = struct(
 _PY_LIBRARY_LAZY_ATTRS = {
     "has_dormant_type_deps": attr.bool(
         doc = "Internal, set by the `py_library` macro: whether this library declared literal-list `type_deps` that become dormant under `--@rules_py//py:enable_lazy_deps`.",
-        default = False,
-    ),
-    "type_check_explicit": attr.bool(
-        doc = "Internal, set by the `py_library` macro: whether `type_check` was set explicitly on the target.",
         default = False,
     ),
 } if HAS_DORMANT_DEPS else {}
