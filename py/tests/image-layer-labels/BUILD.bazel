@@ -1,0 +1,3 @@
+load(":normalize_label_test.bzl", "normalize_label_test_suite")
+
+normalize_label_test_suite(name = "normalize_label_tests")

@@ -100,6 +100,60 @@ def shared_install_key(install_cfg):
         install_cfg.testonly,
     ])
 
+def _lock_qualifier(lock):
+    """Repository-name-safe rendering of a lockfile label."""
+    parts = [lock.repo_name, lock.package]
+    if lock.name != "uv.lock":
+        parts.append(lock.name)
+    raw = "".join([c if c.isalnum() else "_" for c in "_".join(parts).lower().elems()])
+    return "_".join([part for part in raw.split("_") if part])
+
+def assign_project_stamps(claims):
+    """Map each lockfile to the stamp that names its generated repositories.
+
+    The stamp is the normalized `[project].name`, which keeps repository names
+    readable and stable. Project names are not unique across modules or hubs,
+    while `project__*`, `whl_install__*` and `sdist_build__*` repositories are
+    global to the extension, so a name claimed by more than one lockfile is
+    qualified with the lockfile's label for every claimant (`runtime.foo`). A
+    name claimed by a single lockfile keeps the bare stamp. The qualifier is
+    joined with `.`, which a normalized name never contains, so a qualified
+    stamp cannot equal a bare one, and repository names keep the `__`
+    separators that `py_image_layer` splits to recover the package name.
+
+    Args:
+        claims: Structs with `lock` (the lockfile `Label`) and `name` (the
+            project's `[project].name`), in declaration order. A lockfile
+            declared more than once keeps the name of its first claim.
+
+    Returns:
+        `{lock: stamp}`.
+    """
+    base_by_lock = {}
+    locks_by_base = {}
+    for claim in claims:
+        if claim.lock in base_by_lock:
+            continue
+        base = normalize_name(claim.name)
+        base_by_lock[claim.lock] = base
+        locks_by_base.setdefault(base, []).append(claim.lock)
+
+    stamps = {}
+    lock_by_stamp = {}
+    for lock, base in base_by_lock.items():
+        stamp = base
+        if len(locks_by_base[base]) > 1:
+            stamp = "{}.{}".format(base, _lock_qualifier(lock))
+        if stamp in lock_by_stamp:
+            fail("uv.project() lockfiles {} and {} both map to the repository stamp `{}`; rename one of the projects, or move or rename one of the lockfiles.".format(
+                lock_by_stamp[stamp],
+                lock,
+                stamp,
+            ))
+        lock_by_stamp[stamp] = lock
+        stamps[lock] = stamp
+    return stamps
+
 def dedupe_shared_installs(install_cfgs):
     """Drop duplicate shareable installs, returning `{dropped_id: canonical_id}`.
 
@@ -276,6 +330,18 @@ def _parse_projects(module_ctx, hub_specs):
     install_cfgs = {}
     install_table = {}
 
+    pyprojects = {}
+    stamp_claims = []
+    for mod in module_ctx.modules:
+        for project in mod.tags.project:
+            if project.pyproject not in pyprojects:
+                pyprojects[project.pyproject] = toml.decode_file(module_ctx, project.pyproject)
+            stamp_claims.append(struct(
+                lock = project.lock,
+                name = pyprojects[project.pyproject]["project"]["name"],
+            ))
+    project_stamps = assign_project_stamps(stamp_claims)
+
     # FIXME: Collect build deps files/annotations
     for mod in module_ctx.modules:
         project_locks = set([project.lock for project in mod.tags.project])
@@ -318,13 +384,9 @@ def _parse_projects(module_ctx, hub_specs):
         unscoped_matches = {i: 0 for i, override in enumerate(mod.tags.override_package) if override.lock == None}
 
         for project in mod.tags.project:
-            project_data = toml.decode_file(module_ctx, project.pyproject)
+            project_data = pyprojects[project.pyproject]
             lock_data = toml.decode_file(module_ctx, project.lock)
-
-            # The stamp derives from the project name: stable across reloads and
-            # unique within a hub. Repository keys are rebuilt whenever the toml
-            # changes, so a human-readable stamp is safe to reuse.
-            project_stamp = normalize_name(project_data["project"]["name"])
+            project_stamp = project_stamps[project.lock]
             project_id = "project__" + project_stamp
 
             project_name = project.name or project_data["project"]["name"]
