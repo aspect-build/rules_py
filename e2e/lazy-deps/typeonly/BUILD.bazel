@@ -1,5 +1,6 @@
 load("@rules_py//py:defs.bzl", "py_binary", "py_library", "py_test")
-load("//runtime:type_check_test.bzl", "checked_test", "checked_without_lazy_deps_test", "unchecked_test")
+load("@rules_python//python:defs.bzl", rules_python_py_library = "py_library")
+load("//runtime:type_check_test.bzl", "checked_test", "checked_without_lazy_deps_test", "unchecked_test", "unchecked_with_rules_python_providers_test")
 load(":types_test.bzl", "type_deps_test")
 
 py_library(
@@ -233,6 +234,42 @@ checked_test(
         "typeonly/runtime_test.py",
     ],
     target_under_test = ":_runtime_alias_with_node_test.venv",
+)
+
+rules_python_py_library(
+    name = "rp_mid",
+    tags = ["manual"],
+    deps = [":x"],
+)
+
+alias(
+    name = "rp_mid.lazy",
+    actual = "@rules_py//py:no_lazy_graph",
+)
+
+py_library(
+    name = "ill_typed_lib_through_rp",
+    srcs = ["ill_typed_test.py"],
+    tags = ["manual"],
+    deps = [":rp_mid"],
+)
+
+unchecked_with_rules_python_providers_test(
+    name = "library_through_rules_python_unchecked_test",
+    target_under_test = ":ill_typed_lib_through_rp",
+)
+
+py_test(
+    name = "ill_typed_test_through_rp",
+    srcs = ["ill_typed_test.py"],
+    main = "ill_typed_test.py",
+    tags = ["manual"],
+    deps = [":rp_mid"],
+)
+
+unchecked_with_rules_python_providers_test(
+    name = "terminal_through_rules_python_unchecked_test",
+    target_under_test = ":_ill_typed_test_through_rp.venv",
 )
 
 type_deps_test(

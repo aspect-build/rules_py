@@ -4,6 +4,7 @@ load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
 
 _TYPE_CHECK = str(Label("@rules_py//py/private/type_check:type_check_flag"))
 _ENABLE_LAZY_DEPS = str(Label("@rules_py//py:enable_lazy_deps"))
+_EMIT_RULES_PYTHON_PROVIDERS = str(Label("@rules_py//py:emit_rules_python_providers"))
 
 def _type_check_actions(env):
     return [a for a in analysistest.target_actions(env) if a.mnemonic == "PyTypeCheck"]
@@ -16,6 +17,14 @@ def _unchecked_test_impl(ctx):
 unchecked_test = analysistest.make(
     _unchecked_test_impl,
     config_settings = {_TYPE_CHECK: True},
+)
+
+unchecked_with_rules_python_providers_test = analysistest.make(
+    _unchecked_test_impl,
+    config_settings = {
+        _TYPE_CHECK: True,
+        _EMIT_RULES_PYTHON_PROVIDERS: True,
+    },
 )
 
 def _checked_test_impl(ctx):
