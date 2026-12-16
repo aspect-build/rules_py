@@ -30,7 +30,10 @@ that needs it is guarded, so loading this file never fails.
 """
 
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
-load("//py/private/type_check:foreign_import_dirs.bzl", "foreign_import_dirs_aspect")
+load("//py/private:lazy_closure_info.bzl", _PyLazyClosureInfo = "PyLazyClosureInfo")
+load("//py/private/type_check:foreign_import_dirs.bzl", "ForeignDormantTypeOwnersInfo", "foreign_import_dirs_aspect")
+
+PyLazyClosureInfo = _PyLazyClosureInfo
 
 HAS_DORMANT_DEPS = hasattr(attr, "dormant_label_list")
 
@@ -73,21 +76,6 @@ py_lazy_node = rule(
     dependency_resolution_rule = True,
     provides = [PyLazyGraphInfo],
 ) if HAS_DORMANT_DEPS else None
-
-PyLazyClosureInfo = provider(
-    doc = """What the closure check of an executable compares, carried by the real `py_library`.
-
-Materialization follows one lazy edge only (a materializer that reads what
-another one materialized crashes Bazel, bazelbuild/bazel#33229), so `lazy_deps` must list the
-transitive closure of a library's deferred imports. An executable checks that
-every library whose `lazy_deps` its lazy graph materializes has them in its
-runtime closure.""",
-    fields = {
-        "present": "depset of the label strings of the libraries in this target's runtime closure: itself and its deps.",
-        "required": "depset of struct(owner, dep): each library of the closure the lazy graph follows to, with each label of its own `lazy_deps`.",
-        "dormant_type_owners": "depset of label strings of libraries in this target's closure whose dormant `type_deps` have not been materialized onto `PyInfo`.",
-    },
-)
 
 LAZY_LIBRARY_ATTRS = {
     "lazy_dep_labels": attr.string_list(
@@ -170,13 +158,15 @@ def lazy_closure_info(
         for dep in _traced(label, ctx.attr.lazy_untraced, deps)
         if PyLazyClosureInfo in dep
     ]
+    type_owner_depsets = []
+    for dep in deps + type_deps + resolutions:
+        if PyLazyClosureInfo in dep:
+            type_owner_depsets.append(dep[PyLazyClosureInfo].dormant_type_owners)
+        elif ForeignDormantTypeOwnersInfo in dep:
+            type_owner_depsets.append(dep[ForeignDormantTypeOwnersInfo].owners)
     all_type_owners = depset(
         [str(label)] if has_dormant_type_deps else [],
-        transitive = [
-            dep[PyLazyClosureInfo].dormant_type_owners
-            for dep in deps + type_deps + resolutions
-            if PyLazyClosureInfo in dep
-        ],
+        transitive = type_owner_depsets,
     )
     if materialized:
         traced_owners = {

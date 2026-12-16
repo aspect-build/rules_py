@@ -59,16 +59,20 @@ def py_library(name, lazy_deps = [], type_deps = None, **kwargs):
             `ImportDirsInfo.pyi_import_dirs`, never into runfiles or `sys.path`.
             Because dormant `type_deps` are not on a library's search path, this
             library and any `py_library` that transitively depends on it
-            (through `deps` or eager `type_deps`, including across repositories)
-            skip type checking by default; terminal targets also skip when any
-            dormant `type_deps` library in their closure is not reached by the
-            `.lazy` graph (for example through a `select()`, another repository,
-            an alias without a `.lazy` node, or an eager `type_deps` edge). An
-            explicit `type_check = True` opts back in, though missing modules
-            fail with `unresolved-import` or resolve to `Unknown`, and terminal
-            targets do not yet re-check skipped library sources. The same
-            one-edge limit as `lazy_deps` applies, but nothing checks it: a
-            missing entry only hides types from the checker.
+            (through `deps`, eager `type_deps`, or `@rules_python`
+            intermediaries, including across repositories) skip type checking by
+            default; terminal targets also skip when any dormant `type_deps`
+            library in their closure is not reached by the `.lazy` graph (for
+            example through a `select()`, another repository, an alias without a
+            `.lazy` node, an eager `type_deps` edge, or a `@rules_python`
+            intermediary). Custom rules outside `rules_py` that re-export
+            `PyInfo` without forwarding `PyLazyClosureInfo` or `@rules_python`'s
+            `PyInfo` cannot be traced this way. An explicit `type_check = True`
+            opts back in, though missing modules fail with `unresolved-import`
+            or resolve to `Unknown`, and terminal targets do not yet re-check
+            skipped library sources. The same one-edge limit as `lazy_deps`
+            applies, but nothing checks it: a missing entry only hides types
+            from the checker.
         **kwargs: Attributes of the `py_library` rule: `srcs`, `deps`,
             `pyi_srcs`, `data`, `imports`, `resolutions`, `type_check`,
             `virtual_deps` and the common attributes.

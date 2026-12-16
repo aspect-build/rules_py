@@ -137,10 +137,13 @@ Some imports work at runtime but cannot be resolved statically:
   repositories) skips type checking by default because those targets are not on its search path.
   A terminal target whose closure contains a library with dormant `type_deps` that its `.lazy`
   graph did not collect (for example through a `select()`, another repository, an alias without a
-  `.lazy` node, or an eager `type_deps` edge) skips type checking by default for the same reason. In each case, an explicit `type_check = True`
-  opts back in (though missing modules either fail with `unresolved-import` or resolve to
-  `Unknown`), and terminal targets do not yet re-check skipped library `srcs`. Libraries with
-  `virtual_deps` skip type checking by default until a binary resolves them.
+  `.lazy` node, an eager `type_deps` edge, or a `@rules_python` intermediary) skips type checking
+  by default for the same reason. Custom rules outside `rules_py` that re-export `PyInfo` without
+  forwarding `PyLazyClosureInfo` or `@rules_python`'s `PyInfo` cannot be traced this way. In each
+  case, an explicit `type_check = True` opts back in (though missing modules either fail with
+  `unresolved-import` or resolve to `Unknown`), and terminal targets do not yet re-check skipped
+  library `srcs`. Libraries with `virtual_deps` skip type checking by default until a binary
+  resolves them.
 - **Packages split between source and generated files**: when a regular (non-PEP 420) package has
   checked-in files and generated ones, such as `_pb2.py` modules generated into it, runfiles merge
   them into one directory, but the checker sees the source tree and the output tree as separate
