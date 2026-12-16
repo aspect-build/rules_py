@@ -1,0 +1,14 @@
+load("@rules_py//py:defs.bzl", "py_test")
+
+exports_files(["uv.lock"])
+
+py_test(
+    name = "test_archive_prefix",
+    srcs = ["test_archive_prefix.py"],
+    dep_group = "uv-dist-info-1394-archive-prefix",
+    main = "test_archive_prefix.py",
+    python_version = "3.11",
+    deps = [
+        "@pypi_dist_info_1394_archive_prefix//actioneer",
+    ],
+)

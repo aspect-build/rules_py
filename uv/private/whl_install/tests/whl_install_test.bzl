@@ -5,7 +5,7 @@ load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("//py/private:providers.bzl", "PyWheelsInfo")
 load("//py/tools/unpack:exclude_glob_test_vectors.bzl", "CACHE_SOURCE_VECTORS", "EXCLUDE_GLOB_VECTORS", "RECORD_PATH_EXCLUDE_VECTORS")
 load("//uv/private:source_built_wheel.bzl", "SourceBuiltWheelInfo")
-load("//uv/private/whl_install:metadata.bzl", "cache_source_path", "canonical_version", "data_directory_for", "data_scheme_segments", "data_segments_contained", "derive_layout", "exclude_glob_matches", "metadata_directory_hint", "native_roots_for_segments", "parse_console_script", "parse_exclude_glob", "parse_record", "parse_record_path", "record_path_excluded", "site_packages_segments")
+load("//uv/private/whl_install:metadata.bzl", "cache_source_path", "canonical_version", "data_directory_for", "data_scheme_segments", "data_segments_contained", "derive_layout", "dist_info_belongs_to_project", "exclude_glob_matches", "metadata_directory_hint", "native_roots_for_segments", "parse_console_script", "parse_exclude_glob", "parse_record", "parse_record_path", "record_path_excluded", "site_packages_segments")
 load("//uv/private/whl_install:repository.bzl", "compatible_python_tags", "select_key", "sort_select_arms", "source_specificity")
 load("//uv/private/whl_install:rule.bzl", "pyc_compile_version_compatible", "source_built_wheel", "whl_dist", "whl_install")
 
@@ -421,6 +421,11 @@ def _metadata_directory_test_impl(ctx):
     asserts.equals(env, "InquirerPy-0.3.4.dist-info", hint.directory)
     asserts.false(env, hint.authoritative)
 
+    hint = metadata_directory_hint("actioneer-0.0.1-py3-none-any.whl")
+    asserts.equals(env, "actioneer-0.0.1.dist-info", hint.directory)
+    asserts.true(env, hint.authoritative)
+    asserts.true(env, metadata_directory_hint("cowsay-6.0-py3-none-any.whl").authoritative)
+
     # A dotted or repeated separator is likewise unescaped.
     asserts.false(env, metadata_directory_hint("zope.interface-5.4.0-py3-none-any.whl").authoritative)
     asserts.false(env, metadata_directory_hint("foo__bar-1.0-py3-none-any.whl").authoritative)
@@ -465,6 +470,15 @@ def _metadata_directory_test_impl(ctx):
             metadata_directory_hint("demo-1.0%2B{}-py3-none-any.whl".format(local)).authoritative,
             local,
         )
+
+    asserts.true(env, dist_info_belongs_to_project("Actioneer-0.0.1.dist-info", "actioneer"))
+    asserts.true(env, dist_info_belongs_to_project("inquirerpy-0.3.4.dist-info", "InquirerPy"))
+    asserts.true(env, dist_info_belongs_to_project("zope.interface-5.4.0.dist-info", "zope_interface"))
+    asserts.true(env, dist_info_belongs_to_project("my-pkg-1.0.dist-info", "my_pkg"))
+    asserts.false(env, dist_info_belongs_to_project("other-0.0.1.dist-info", "actioneer"))
+    asserts.false(env, dist_info_belongs_to_project("foobar-1.0.dist-info", "foo"))
+    asserts.false(env, dist_info_belongs_to_project("actioneer.dist-info", "actioneer"))
+    asserts.false(env, dist_info_belongs_to_project("actioneer-0.0.1.data", "actioneer"))
 
     return unittest.end(env)
 

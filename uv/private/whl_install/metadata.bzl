@@ -409,6 +409,12 @@ def metadata_directory_hint(basename):
       A struct of the implied `directory` and whether it is `authoritative`:
       an already-normalized filename pins the archive member, anything else is
       a guess a differently-escaping backend can contradict (#1394).
+
+      `authoritative` reads the filename alone, so it cannot see the inverse
+      defect: a normalized filename over an archive that isn't (actioneer
+      ships `Actioneer-0.0.1.dist-info`). Nothing distinguishes those wheels
+      from well-formed ones without opening them, so they are declared with
+      `uv.override_package(dist_info_name_differs = True)`.
     """
     whl_name = parse_whl_name(basename)
 
@@ -431,8 +437,21 @@ def data_directory_for(metadata_directory):
     """
     return metadata_directory[:-len(".dist-info")] + ".data"
 
-def _discover_metadata_directory(rctx, root, whl_path, expected):
+def dist_info_belongs_to_project(dist_info_dir, project):
+    """Whether a discovered `.dist-info` directory belongs to `project`.
+
+    The escaping may differ from the filename's, but the normalized distribution
+    prefix must still match the locked project so an archive carrying some other
+    distribution's metadata is rejected.
+    """
+    if not dist_info_dir.endswith(".dist-info"):
+        return False
+    stem = dist_info_dir[:-len(".dist-info")]
+    return normalize_name(stem).startswith(normalize_name(project) + "_")
+
+def _discover_metadata_directory(rctx, root, whl_path, basename):
     """Pick the `.dist-info` directory out of a fully extracted wheel."""
+    expected = metadata_directory_hint(basename).directory
     candidates = sorted([
         entry.basename
         for entry in root.readdir()
@@ -446,9 +465,17 @@ def _discover_metadata_directory(rctx, root, whl_path, expected):
             ", ".join(candidates) if candidates else "none",
             expected,
         ))
+    project = normalize_name(parse_whl_name(basename).project)
+    if not dist_info_belongs_to_project(candidates[0], project):
+        fail("{}: wheel {} carries {}, which does not belong to {}".format(
+            rctx.name,
+            whl_path,
+            candidates[0],
+            project,
+        ))
     return candidates[0]
 
-def _read_dist_info(rctx, whl_path, basename):
+def _read_dist_info(rctx, whl_path, basename, dist_info_name_differs = False):
     """Read RECORD and entry_points.txt out of the wheel's `.dist-info`.
 
     Returns (record_text, entry_points_text, metadata_directory). The returned
@@ -457,7 +484,7 @@ def _read_dist_info(rctx, whl_path, basename):
     no `entry_points.txt` (normal for libraries without scripts).
     """
     hint = metadata_directory_hint(basename)
-    metadata_directory = hint.directory
+    strip_directly = hint.authoritative and not dist_info_name_differs
 
     metadata_dir = "_wheel_metadata"
     rctx.delete(metadata_dir)
@@ -469,12 +496,14 @@ def _read_dist_info(rctx, whl_path, basename):
     rctx.extract(
         archive = whl_path,
         output = metadata_dir,
-        strip_prefix = metadata_directory if hint.authoritative else "",
+        strip_prefix = hint.directory if strip_directly else "",
     )
-    metadata_path = rctx.path(metadata_dir)
-    if not hint.authoritative:
-        metadata_directory = _discover_metadata_directory(rctx, metadata_path, whl_path, metadata_directory)
-        metadata_path = metadata_path.get_child(metadata_directory)
+    root = rctx.path(metadata_dir)
+    metadata_directory = hint.directory
+    metadata_path = root
+    if not strip_directly:
+        metadata_directory = _discover_metadata_directory(rctx, root, whl_path, basename)
+        metadata_path = root.get_child(metadata_directory)
     record_path = metadata_path.get_child("RECORD")
     if not record_path.exists:
         fail("{}: wheel {} has no {}/RECORD".format(rctx.name, whl_path, metadata_directory))
@@ -566,7 +595,13 @@ def derive_layout(record_segments):
         native_roots = sorted(native_roots),
     )
 
-def extract_install_metadata(rctx, whl_path, basename, exclude_glob, carry_record_paths):
+def extract_install_metadata(
+        rctx,
+        whl_path,
+        basename,
+        exclude_glob,
+        carry_record_paths,
+        dist_info_name_differs = False):
     """Peek inside a wheel and derive the layout `PyWheelsInfo` consumes.
 
     Reads:
@@ -587,6 +622,9 @@ def extract_install_metadata(rctx, whl_path, basename, exclude_glob, carry_recor
       carry_record_paths: Whether conflicting consumers need unfiltered paths.
         Callers pass an empty `exclude_glob` when this is set, since each
         consumer then applies its own exclusions at analysis time.
+      dist_info_name_differs: Declared via `uv.override_package` for a wheel
+        whose archive spells its `.dist-info` differently from its filename,
+        which no inspection of the filename can detect.
 
     Returns:
       A struct of sorted `list[str]` fields ready to pass straight through as
@@ -597,7 +635,12 @@ def extract_install_metadata(rctx, whl_path, basename, exclude_glob, carry_recor
       site-packages RECORD path when `carry_record_paths` is set, and is
       empty otherwise.
     """
-    record, entry_points, metadata_directory = _read_dist_info(rctx, whl_path, basename)
+    record, entry_points, metadata_directory = _read_dist_info(
+        rctx,
+        whl_path,
+        basename,
+        dist_info_name_differs = dist_info_name_differs,
+    )
     data_directory = data_directory_for(metadata_directory)
 
     # RECORD: authoritative list of every installed file, split in one pass into
