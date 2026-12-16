@@ -24,17 +24,47 @@ def _write_context_file(repository_ctx, available_deps):
         "deps": [str(d) for d in repository_ctx.attr.deps],
         "available_deps": available_deps,
     }
+    if repository_ctx.attr.cargo_lock:
+        # path(label) stopped watching the file in Bazel 9, and the configure
+        # tool reads it through the context JSON, which Bazel cannot see.
+        # Without this watch, `:cargo_lock` regenerating the file in place
+        # leaves these vendored crates stale while the wheel action receives
+        # the new lock.
+        repository_ctx.watch(repository_ctx.attr.cargo_lock)
+
+        # A user-supplied lock replaces whatever the sdist ships (usually nothing).
+        context["cargo_lock"] = str(repository_ctx.path(repository_ctx.attr.cargo_lock))
 
     context_path = repository_ctx.path("_configure_context.json")
     repository_ctx.file("_configure_context.json", content = json.encode(context))
     return context_path
+
+def _check_configure_result(repo_name, return_code, stderr, has_cargo_lock):
+    """Error message when a configure tool failure must abort repository generation, or None.
+
+    Exit code 2 signals a hard configuration/input error (e.g. malformed
+    Cargo.lock or unrepresentable workspace layout) and always fails. When the
+    user explicitly declared a `cargo_lock`, any non-zero exit also fails so
+    the override is never silently dropped.
+    """
+    if return_code == 0:
+        return None
+    if return_code == 2 or has_cargo_lock:
+        detail = stderr.strip() if stderr else "(no stderr)"
+        return "sdist configure tool failed for {} (exit {}): {}".format(
+            repo_name,
+            return_code,
+            detail,
+        )
+    return None
 
 def _run_configure_tool(repository_ctx, archive_path, available_deps):
     """Run the sdist configure tool and return its parsed JSON output.
 
     See //uv/private/sdist_configure:defs.bzl for the tool contract.
 
-    Returns a dict on success, or None on failure.
+    Returns a dict on success, fails on hard configuration errors or any
+    failure with an explicit `cargo_lock`, and returns None on soft fallback.
     """
     configure_command = repository_ctx.attr.configure_command
 
@@ -59,6 +89,14 @@ def _run_configure_tool(repository_ctx, archive_path, available_deps):
     result = repository_ctx.execute(cmd, timeout = 30)
     repository_ctx.delete(context_path)
     if result.return_code != 0:
+        err = _check_configure_result(
+            repository_ctx.name,
+            result.return_code,
+            result.stderr,
+            repository_ctx.attr.cargo_lock != None,
+        )
+        if err:
+            fail(err)
         if repository_ctx.getenv("RULES_PY_UV_VERBOSE", ""):
             # buildifier: disable=print
             print("WARNING: sdist configure tool failed for {} (exit {}): {}".format(
@@ -161,6 +199,341 @@ def _config_settings_attr(config_settings):
     lines = ["        {}: {},".format(repr(key), repr(config_settings[key])) for key in sorted(config_settings)]
     return "\n    config_settings = {{\n{}\n    }},".format("\n".join(lines))
 
+_REQUIREMENT_NAME_CHARS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-"
+
+def _normalize_requirement(requirement):
+    """PEP 508 requirement -> normalized project name (extras, specifiers and markers dropped)."""
+    name = ""
+    for ch in requirement.strip().elems():
+        if ch not in _REQUIREMENT_NAME_CHARS:
+            break
+        name += ch
+    return name.lower().replace("_", "-").replace(".", "-")
+
+def _is_rust_build(inspection):
+    """maturin backend, or a setuptools backend with setuptools-rust among its declared build requirements.
+
+    Declared means pyproject `[build-system].requires`, setup.cfg or setup.py
+    `setup_requires`. The configure tool also *infers* setuptools-rust from
+    stray `.rs` files, and that guess only injects the package into the build
+    venv: zstandard ships an optional Rust extension it never builds by
+    default, and numpy vendors meson's test suite, `.rs` files included.
+    Neither is a Rust build, so neither gets the toolchain.
+    """
+    if not inspection:
+        return False
+    backend = inspection.get("build_backend")
+    if backend == "maturin":
+        return True
+    if backend not in (None, "setuptools.build_meta", "setuptools.build_meta:__legacy__"):
+        return False
+    return "setuptools-rust" in [_normalize_requirement(r) for r in inspection.get("build_requires", [])]
+
+_CARGO_LOCK_LOAD = "\nload(\"@rules_py//uv/private/pep517_whl:cargo_lock.bzl\", \"cargo_lock_generator\")"
+
+_CRATES_IO_SOURCE = "registry+https://github.com/rust-lang/crates.io-index"
+
+def _crate_url(name, version):
+    return "https://static.crates.io/crates/{name}/{name}-{version}.crate".format(name = name, version = version)
+
+def _unsupported_crate_sources(crates):
+    """Crates that cannot be vendored hermetically: anything not on crates.io."""
+    return ["{}@{} ({})".format(c["name"], c["version"], c["source"]) for c in crates if c.get("source") != _CRATES_IO_SOURCE or not c.get("checksum")]
+
+def _vendor_crates(repository_ctx, crates):
+    """Materialize a Cargo.lock's crates.io dependencies as a cargo vendor directory.
+
+    Cargo otherwise downloads them inside the build action, which needs
+    network in the sandbox and cannot work under remote execution. Bazel's
+    downloader fetches each crate with the checksum the lock records, so the
+    build is as pinned as the lock is; the per-crate `.cargo-checksum.json`
+    is what cargo's `vendored-sources` replacement requires.
+    """
+    unsupported = _unsupported_crate_sources(crates)
+    if unsupported:
+        fail("sdist_build for '{}': cannot vendor crates that are not on crates.io with a checksum: {}. Provide a Cargo.lock that pins them to crates.io.".format(
+            repository_ctx.name,
+            ", ".join(unsupported),
+        ))
+    repository_ctx.report_progress("Vendoring {} crates for {}".format(len(crates), repository_ctx.name))
+    downloads = []
+    for crate in crates:
+        # .crate files are gzipped tarballs; extract() picks the format from the name.
+        archive = "_crates/{}-{}.tar.gz".format(crate["name"], crate["version"])
+        token = repository_ctx.download(
+            url = _crate_url(crate["name"], crate["version"]),
+            output = archive,
+            sha256 = crate["checksum"],
+            block = False,
+        )
+        downloads.append((token, crate, archive))
+    for token, crate, archive in downloads:
+        token.wait()
+        crate_dir = "vendor/{}-{}".format(crate["name"], crate["version"])
+        repository_ctx.extract(archive, output = crate_dir, stripPrefix = "{}-{}".format(crate["name"], crate["version"]))
+        repository_ctx.file(crate_dir + "/.cargo-checksum.json", json.encode({"package": crate["checksum"], "files": {}}))
+    repository_ctx.delete("_crates")
+
+_VENDORED_CRATES_TARGET = """
+filegroup(
+    name = "vendored_crates",
+    srcs = glob(["vendor/**"]),
+)
+"""
+
+def _cargo_lock_attr(label, workspace_root_rel = ""):
+    """Renders the generated rule call's `cargo_lock` (and optional `cargo_workspace_root`) attributes."""
+    rendered = "\n    cargo_lock = {},".format(repr(label))
+    if workspace_root_rel:
+        rendered += "\n    cargo_workspace_root = {},".format(repr(workspace_root_rel))
+    return rendered
+
+_VENDORED_CRATES_ATTR = "\n    vendored_crates = \":vendored_crates\","
+
+def _missing_rust_toolchain(repo_name, rust_toolchain, inspection, toolchains):
+    """The error for a Rust sdist in a project that declares no Rust toolchain, or None.
+
+    Without one, cargo or maturin fail deep inside the build action with no
+    hint of the cause. Explicit `uv.override_package(toolchains = [...])`
+    entries are trusted: they are the escape hatch for wiring a toolchain by
+    hand, and the rule cannot tell a Rust toolchain from any other.
+    """
+    if rust_toolchain or toolchains or not _is_rust_build(inspection):
+        return None
+    if inspection.get("build_backend") == "maturin":
+        reason = "its build backend is maturin"
+    else:
+        reason = "setuptools-rust is among its declared build requirements"
+    return ("sdist_build for '{}': this sdist builds Rust ({}) but the project declares no Rust toolchain. " +
+            "Declare `uv.rust_toolchain(toolchain = \"@rules_rust//rust/toolchain:current_rust_toolchain\")`, " +
+            "or wire one by hand with `uv.override_package(toolchains = [...])`.").format(repo_name, reason)
+
+_RUST_NATIVE_WHL_BZL = """\
+# Generated by aspect_rules_py: pep517_native_whl with the project's Rust toolchain resolved in the wheel action's execution group.
+load("@rules_py//uv/private/pep517_whl:rust_native_whl.bzl", "make_rust_native_whl_rule")
+
+pep517_rust_native_whl = make_rust_native_whl_rule(
+    Label("{rust_toolchain_type}"),
+    Label("{rust_toolchain}"),
+)
+"""
+
+def _cargo_lock_wiring(repo_name, crates, cargo_lock, rust_wired, is_native = True, workspace_root_rel = ""):
+    """Decide crate vendoring, cargo_lock forwarding, warnings, and errors.
+
+    Preserves the three-state lock result across the repo boundary:
+    `crates == None` (no lock), `crates == []` (valid workspace-only lock with
+    no external registry crates), and non-empty `crates` (external crates to
+    vendor). An explicitly declared `cargo_lock` is either forwarded to the
+    build action or rejected with an actionable error, including for
+    pure-Python builds.
+    """
+    if not is_native:
+        if cargo_lock != None:
+            return struct(
+                vendor = False,
+                cargo_lock_attr = "",
+                warning = None,
+                error = (
+                    "sdist_build for '{}': `cargo_lock` was declared ({}) but this sdist is configured as pure-Python (not native). " +
+                    "Remove `cargo_lock` or configure this source distribution as native."
+                ).format(repo_name, cargo_lock),
+            )
+        return struct(vendor = False, cargo_lock_attr = "", warning = None, error = None)
+
+    if not rust_wired:
+        if cargo_lock != None:
+            return struct(
+                vendor = False,
+                cargo_lock_attr = "",
+                warning = None,
+                error = (
+                    "sdist_build for '{}': `cargo_lock` was declared ({}) but this sdist is not wired for a Rust build. " +
+                    "Verify that a `uv.rust_toolchain()` covers the project and the sdist declares maturin or setuptools-rust, or remove `cargo_lock`."
+                ).format(repo_name, cargo_lock),
+            )
+        return struct(vendor = False, cargo_lock_attr = "", warning = None, error = None)
+
+    if crates == None:
+        if cargo_lock != None:
+            return struct(
+                vendor = False,
+                cargo_lock_attr = "",
+                warning = None,
+                error = (
+                    "sdist_build for '{}': `cargo_lock` was declared ({}) but the configure tool produced no Cargo dependency graph. " +
+                    "Ensure the configure tool parses the lock file or remove `cargo_lock`."
+                ).format(repo_name, cargo_lock),
+            )
+        return struct(
+            vendor = False,
+            cargo_lock_attr = "",
+            warning = (
+                "WARNING: {name} builds Rust but its sdist ships no Cargo.lock; cargo will fetch crates during the build. " +
+                "Generate one with `bazel run @@{name}//:cargo_lock` and declare it with `uv.override_package(cargo_lock = ...)` to make the build hermetic."
+            ).format(name = repo_name),
+            error = None,
+        )
+
+    lock_attr = _cargo_lock_attr(str(cargo_lock), workspace_root_rel = workspace_root_rel) if cargo_lock != None else ""
+    return struct(
+        vendor = bool(crates),
+        cargo_lock_attr = lock_attr,
+        warning = None,
+        error = None,
+    )
+
+def _patch_target_basename(header_line):
+    path_part = header_line[4:].strip().split("\t", 1)[0].split(" ", 1)[0]
+    return path_part.rsplit("/", 1)[-1]
+
+def _toml_key_name(line):
+    if "=" not in line:
+        return ""
+    return line.split("=", 1)[0].strip()
+
+def _pre_build_patch_cargo_layout_error(repo_name, patches):
+    """Early repository-time check rejecting pre_build_patches that alter Cargo layout.
+
+    Manifest and Cargo workspace identity are resolved once from the sdist
+    during repository generation without running `patch`. This check catches
+    patches editing `[tool.maturin] manifest-path`, `[tool.setuptools-rust]`
+    entries, `[workspace]` headers, `members`/`exclude`/`default-members`
+    inside a `[workspace]` section, or `package.workspace = ...`. At build
+    time, `build_helper.py` also verifies the post-patch workspace root with
+    `cargo locate-project --workspace` as the authoritative check.
+    """
+    for label, content in patches:
+        current_file = ""
+        current_section = ""
+        for line in content.splitlines():
+            if line.startswith("+++ "):
+                current_file = _patch_target_basename(line)
+                current_section = ""
+                continue
+            if line.startswith("--- "):
+                if not current_file:
+                    current_file = _patch_target_basename(line)
+                continue
+            if line.startswith("@@"):
+                parts = line.split("@@", 2)
+                hunk_ctx = parts[2].strip() if len(parts) == 3 else ""
+                if hunk_ctx.startswith("["):
+                    current_section = hunk_ctx
+                continue
+            if not line:
+                continue
+            prefix = line[0]
+            body = line[1:].strip() if prefix in (" ", "+", "-") else line.strip()
+            if prefix == " " and body.startswith("["):
+                current_section = body
+                continue
+            if prefix not in ("+", "-"):
+                continue
+            if body.startswith("["):
+                current_section = body
+            if current_file == "pyproject.toml":
+                key = _toml_key_name(body)
+                if (
+                    "manifest-path" in body or
+                    "tool.setuptools-rust" in body or
+                    ("tool.setuptools-rust" in current_section and key == "path")
+                ):
+                    return (
+                        "sdist_build for '{}': pre_build_patch {} modifies Cargo manifest selection in pyproject.toml ({}). " +
+                        "Cargo manifest and workspace identity are derived before patches are applied; patching `manifest-path` or `[tool.setuptools-rust]` is not supported."
+                    ).format(repo_name, label, body)
+            elif current_file == "Cargo.toml":
+                key = _toml_key_name(body)
+                if (
+                    body.startswith("[workspace") or
+                    (current_section.startswith("[workspace") and key in ("members", "exclude", "default-members")) or
+                    key == "workspace"
+                ):
+                    return (
+                        "sdist_build for '{}': pre_build_patch {} modifies Cargo workspace membership in Cargo.toml ({}). " +
+                        "Cargo manifest and workspace identity are derived before patches are applied; patching `[workspace]` is not supported."
+                    ).format(repo_name, label, body)
+    return None
+
+def _missing_rust_toolchain_type(repo_name, rust_toolchain, rust_toolchain_type):
+    """The error when `rust_toolchain` is set without `rust_toolchain_type`, or None."""
+    if rust_toolchain != None and rust_toolchain_type == None:
+        return "sdist_build for '{}': `rust_toolchain` ({}) requires `rust_toolchain_type`.".format(
+            repo_name,
+            rust_toolchain,
+        )
+    return None
+
+def _lock_output(cargo_lock):
+    """Workspace-relative path of a `uv.override_package(cargo_lock = ...)` label, or "".
+
+    The generator regenerates a declared lock in place; a lock in another
+    repository cannot be written to, so it falls back to the default name.
+    """
+    if cargo_lock == None or getattr(cargo_lock, "repo_name", cargo_lock.workspace_name):
+        return ""
+    return cargo_lock.package + "/" + cargo_lock.name if cargo_lock.package else cargo_lock.name
+
+def _rust_wiring(rust_toolchain, inspection, toolchains, src = "", lock_output = "", pre_build_patches = [], pre_build_patch_strip = 1, rust_toolchain_type = None):
+    """The generated BUILD's Rust wiring for the project's `rust_toolchain`.
+
+    The configure tool already detected the build backend and its declared
+    requirements, so a Rust-based build (maturin, or setuptools with
+    setuptools-rust) instantiates `pep517_rust_native_whl`, which resolves
+    cargo, rustc, target std, and host std inside TARGET_EXEC_GROUP as one
+    selection. The same toolchain drives a `:cargo_lock` target that
+    `bazel run` uses to write the sdist's Cargo.lock into the workspace.
+
+    Args:
+        rust_toolchain: The `uv.rust_toolchain()` that applies to the project, as a Label, or None.
+        inspection: The configure tool's JSON, or None.
+        toolchains: Extra toolchain labels from `uv.override_package`.
+        src: The sdist label string, for the `:cargo_lock` target.
+        lock_output: Workspace-relative path the `:cargo_lock` target writes by default, or "" for its own default.
+        pre_build_patches: Patch labels forwarded to `:cargo_lock`.
+        pre_build_patch_strip: Strip count forwarded to `:cargo_lock`.
+        rust_toolchain_type: Explicit `rust_toolchain_type` Label.
+
+    Returns:
+        struct(load_stmt, target, toolchains, rule_name, rust_bzl): the
+        `load()` line and `cargo_lock_generator(...)` target to splice into
+        the BUILD (both "" when not wired), the forwarded `toolchains` list,
+        the BUILD rule name to instantiate, and the content of the generated
+        `rust_native_whl.bzl` ("" when the plain rule applies).
+    """
+    if not (rust_toolchain and _is_rust_build(inspection)):
+        return struct(load_stmt = "", target = "", toolchains = list(toolchains), rule_name = None, rust_bzl = "")
+    workspace_root = inspection.get("cargo_workspace_root") or "" if inspection else ""
+    target = """
+cargo_lock_generator(
+    name = "cargo_lock",{output}
+    manifest = {manifest},{workspace_root}
+    rust_toolchain = {toolchain},
+    sdist = {src},{patches}
+)
+""".format(
+        toolchain = repr(str(rust_toolchain)),
+        src = repr(src),
+        output = "\n    output = {},".format(repr(lock_output)) if lock_output else "",
+        manifest = repr(inspection.get("cargo_manifest") or "") if inspection else "",
+        workspace_root = "\n    workspace_root = {},".format(repr(workspace_root)) if workspace_root else "",
+        patches = "\n    pre_build_patches = {},\n    pre_build_patch_strip = {},".format(
+            repr([str(it) for it in pre_build_patches]),
+            pre_build_patch_strip,
+        ) if pre_build_patches else "",
+    )
+    return struct(
+        load_stmt = _CARGO_LOCK_LOAD,
+        target = target,
+        toolchains = list(toolchains),
+        rule_name = "pep517_rust_native_whl",
+        rust_bzl = _RUST_NATIVE_WHL_BZL.format(
+            rust_toolchain_type = rust_toolchain_type,
+            rust_toolchain = rust_toolchain,
+        ),
+    )
+
 def _is_reproducible(configure_command, inspection):
     """Whether this sdist_build repo is safe for Bazel's repo contents cache.
 
@@ -243,6 +616,7 @@ def _sdist_build_impl(repository_ctx):
             monitor_memory = repository_ctx.attr.monitor_memory,
             pre_build_patches = repository_ctx.attr.pre_build_patches,
             pre_build_patch_strip = repository_ctx.attr.pre_build_patch_strip,
+            cargo_lock = repository_ctx.attr.cargo_lock,
             supported = [
                 "config_settings",
                 "monitor_memory",
@@ -308,10 +682,46 @@ def _sdist_build_impl(repository_ctx):
     # AR, LD, and STRIP make variables can be synthetic. Only forward explicit
     # toolchains/env for JDK, Rust, and other package-specific overrides.
     toolchain_attrs = ""
+    rust_layer_load = ""
+    rust_layer_target = ""
+    vendored_crates_target = ""
+    vendored_crates_attr = ""
+    rust_wired = False
     cc_deps_attr = ""
     if is_native:
-        toolchains = repository_ctx.attr.extra_toolchains
+        toolchains = list(repository_ctx.attr.extra_toolchains)
         extra_env = repository_ctx.attr.extra_env
+        rust_toolchain = repository_ctx.attr.rust_toolchain
+        rust_toolchain_type = repository_ctx.attr.rust_toolchain_type
+        missing = _missing_rust_toolchain(repository_ctx.name, rust_toolchain, inspection, toolchains)
+        if missing:
+            fail(missing)
+        missing_type = _missing_rust_toolchain_type(repository_ctx.name, rust_toolchain, rust_toolchain_type)
+        if missing_type:
+            fail(missing_type)
+        rust = _rust_wiring(
+            rust_toolchain,
+            inspection,
+            toolchains,
+            src = str(repository_ctx.attr.src),
+            lock_output = _lock_output(repository_ctx.attr.cargo_lock),
+            pre_build_patches = repository_ctx.attr.pre_build_patches,
+            pre_build_patch_strip = repository_ctx.attr.pre_build_patch_strip,
+            rust_toolchain_type = rust_toolchain_type,
+        )
+        rust_layer_load = rust.load_stmt
+        rust_layer_target = rust.target
+        toolchains = rust.toolchains
+        rust_wired = rust.load_stmt != ""
+        if rust_wired and pre_build_patches:
+            patch_err = _pre_build_patch_cargo_layout_error(
+                repository_ctx.name,
+                [(str(p), repository_ctx.read(p)) for p in pre_build_patches],
+            )
+            if patch_err:
+                fail(patch_err)
+        if rust.rust_bzl:
+            repository_ctx.file("rust_native_whl.bzl", content = rust.rust_bzl)
         cc_deps = repository_ctx.attr.extra_cc_deps
         if toolchains:
             toolchain_attrs = """
@@ -328,6 +738,28 @@ def _sdist_build_impl(repository_ctx):
     ],""".format(
                 cc_deps = "\n".join(["        {},".format(repr(d)) for d in cc_deps]),
             )
+
+    crates = inspection.get("cargo_crates") if (is_native and inspection) else None
+    workspace_root_rel = inspection.get("cargo_workspace_root_rel", "") if (is_native and inspection) else ""
+    lock_wiring = _cargo_lock_wiring(
+        repository_ctx.name,
+        crates,
+        repository_ctx.attr.cargo_lock,
+        rust_wired,
+        is_native = is_native,
+        workspace_root_rel = workspace_root_rel,
+    )
+    if lock_wiring.error:
+        fail(lock_wiring.error)
+    if lock_wiring.vendor:
+        _vendor_crates(repository_ctx, crates)
+        vendored_crates_target = _VENDORED_CRATES_TARGET
+        vendored_crates_attr = _VENDORED_CRATES_ATTR
+    if lock_wiring.cargo_lock_attr:
+        vendored_crates_attr += lock_wiring.cargo_lock_attr
+    if lock_wiring.warning:
+        # buildifier: disable=print
+        print(lock_wiring.warning)
 
     resource_set_attr = ""
     if repository_ctx.attr.resource_set != "default":
@@ -360,8 +792,21 @@ pep517_frontend(
 """
         tool = ":frontend"
 
+    if is_native and rust_wired:
+        # The generated .bzl pins the project's rust_toolchain_type into the
+        # wheel action's execution group; the plain rule would silently keep
+        # resolving Rust against the default one.
+        rule_name = "pep517_rust_native_whl"
+        rule_load = "load(\":rust_native_whl.bzl\", \"pep517_rust_native_whl\")"
+    elif is_native:
+        rule_name = "pep517_native_whl"
+        rule_load = "load(\"@rules_py//uv/private/pep517_whl:pep517_native_whl.bzl\", \"pep517_native_whl\")"
+    else:
+        rule_name = "pep517_whl"
+        rule_load = "load(\"@rules_py//uv/private/pep517_whl:pep517_whl.bzl\", \"pep517_whl\")"
+
     repository_ctx.file("BUILD.bazel", content = """
-load("@rules_py//uv/private/pep517_whl:{rule}.bzl", "{rule}"){frontend_load}
+{rule_load}{frontend_load}{rust_layer_load}
 load("@rules_py//py:defs.bzl", "py_binary")
 
 py_binary(
@@ -371,12 +816,12 @@ py_binary(
     deps = {deps},
     include_console_scripts = True,
 )
-{frontend_target}
-{rule}(
+{frontend_target}{rust_layer_target}{vendored_crates_target}
+{rule_name}(
     name = "whl",
     src = "{src}",
     tool = "{tool}",
-    version = "{version}",{console_scripts_attr}{config_settings_attr}{monitor_memory_attr}{resource_set_attr}{patch_attrs}{toolchain_attrs}{cc_deps_attr}
+    version = "{version}",{console_scripts_attr}{config_settings_attr}{monitor_memory_attr}{resource_set_attr}{patch_attrs}{toolchain_attrs}{cc_deps_attr}{vendored_crates_attr}
     visibility = ["//visibility:public"],
 )
 
@@ -390,8 +835,13 @@ exports_files(
         console_scripts_attr = console_scripts_attr,
         config_settings_attr = config_settings_attr,
         monitor_memory_attr = monitor_memory_attr,
-        rule = "pep517_native_whl" if is_native else "pep517_whl",
+        rule_name = rule_name,
+        rule_load = rule_load,
         frontend_load = frontend_load,
+        rust_layer_load = rust_layer_load,
+        rust_layer_target = rust_layer_target,
+        vendored_crates_target = vendored_crates_target,
+        vendored_crates_attr = vendored_crates_attr,
         frontend_target = frontend_target,
         tool = tool,
         version = repository_ctx.attr.version,
@@ -445,6 +895,16 @@ sdist_build = repository_rule(
         ),
         "pre_build_patches": attr.label_list(default = []),
         "pre_build_patch_strip": attr.int(default = 1),
+        "cargo_lock": attr.label(
+            allow_single_file = True,
+            doc = "Cargo.lock to vendor from and inject into the build in place of the sdist's. Set via `uv.override_package(cargo_lock = ...)`.",
+        ),
+        "rust_toolchain": attr.label(
+            doc = "Project-level Rust toolchain; wired into the build when the sdist's build backend is Rust-based.",
+        ),
+        "rust_toolchain_type": attr.label(
+            doc = "The rules_rust `//rust:toolchain_type` label resolved in the wheel action's execution group.",
+        ),
         "extra_toolchains": attr.string_list(
             default = [],
             doc = "Toolchain labels forwarded to the generated pep517_native_whl(...) `toolchains` list. Set via `uv.override_package(toolchains = [...])`.",
@@ -465,8 +925,20 @@ sdist_build = repository_rule(
 )
 
 sdist_build_test_util = struct(
+    cargo_lock_attr = _cargo_lock_attr,
+    cargo_lock_wiring = _cargo_lock_wiring,
+    check_configure_result = _check_configure_result,
+    crate_url = _crate_url,
+    unsupported_crate_sources = _unsupported_crate_sources,
     config_settings_attr = _config_settings_attr,
     env_attr = _env_attr,
     is_reproducible = _is_reproducible,
+    is_rust_build = _is_rust_build,
+    lock_output = _lock_output,
+    missing_rust_toolchain = _missing_rust_toolchain,
+    missing_rust_toolchain_type = _missing_rust_toolchain_type,
+    normalize_requirement = _normalize_requirement,
+    pre_build_patch_cargo_layout_error = _pre_build_patch_cargo_layout_error,
+    rust_wiring = _rust_wiring,
     sdist_build_impl = _sdist_build_impl,
 )

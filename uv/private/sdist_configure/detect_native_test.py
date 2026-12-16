@@ -875,6 +875,376 @@ def test_setup_cfg_and_setup_py_merged() -> None:
     assert "cython" in result["build_requires"]
 
 
+# --- Cargo.lock ---
+
+_CARGO_LOCK = """\
+version = 4
+
+[[package]]
+name = "pkg"
+version = "1.0.0"
+dependencies = ["ahash", "local-helper"]
+
+[[package]]
+name = "ahash"
+version = "0.8.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e89da841a80418a9b391ebaea17f5c112ffaaa96f621d2c285b5174da76b9011"
+
+[[package]]
+name = "local-helper"
+version = "0.1.0"
+
+[[package]]
+name = "pyo3-fork"
+version = "0.22.0"
+source = "git+https://github.com/example/pyo3?rev=abc123#abc123"
+"""
+
+
+def test_cargo_lock_crates() -> None:
+    archive = _make_tar_gz({
+        "pkg-1.0/": None,
+        "pkg-1.0/Cargo.lock": _CARGO_LOCK,
+        "pkg-1.0/src/lib.rs": "",
+    })
+    result = detect(archive, {})
+    # Workspace crates (no source) are in the sdist already; everything else is a fetch.
+    assert result.get("cargo_crates") == [
+        {
+            "name": "ahash",
+            "version": "0.8.11",
+            "source": "registry+https://github.com/rust-lang/crates.io-index",
+            "checksum": "e89da841a80418a9b391ebaea17f5c112ffaaa96f621d2c285b5174da76b9011",
+        },
+        {
+            "name": "pyo3-fork",
+            "version": "0.22.0",
+            "source": "git+https://github.com/example/pyo3?rev=abc123#abc123",
+            "checksum": "",
+        },
+    ]
+
+
+def test_no_cargo_lock_reports_nothing() -> None:
+    archive = _make_tar_gz({"pkg-1.0/": None, "pkg-1.0/src/lib.rs": ""})
+    result = detect(archive, {})
+    assert "cargo_crates" not in result
+
+
+def test_context_cargo_lock_replaces_the_sdists() -> None:
+    archive = _make_tar_gz({
+        "pkg-1.0/": None,
+        "pkg-1.0/Cargo.lock": _CARGO_LOCK,
+        "pkg-1.0/src/lib.rs": "",
+    })
+    provided = os.path.join(tempfile.mkdtemp(), "Cargo.lock")
+    with open(provided, "w") as f:
+        f.write(
+            '[[package]]\nname = "pkg"\nversion = "1.0.0"\n\n'
+            '[[package]]\nname = "bstr"\nversion = "1.10.0"\n'
+            'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+            'checksum = "abcd"\n'
+        )
+    result = detect(archive, {"cargo_lock": provided})
+    assert [c["name"] for c in result.get("cargo_crates", [])] == ["bstr"]
+
+
+def test_nested_cargo_lock_is_found() -> None:
+    # setuptools-rust layout: the crate lives in a subdirectory.
+    archive = _make_tar_gz({
+        "pkg-1.0/": None,
+        "pkg-1.0/src/_pkg/Cargo.lock": _CARGO_LOCK,
+        "pkg-1.0/src/_pkg/src/lib.rs": "",
+    })
+    result = detect(archive, {})
+    assert [c["name"] for c in result.get("cargo_crates", [])] == ["ahash", "pyo3-fork"]
+
+
+def test_shallowest_cargo_lock_wins() -> None:
+    archive = _make_tar_gz({
+        "pkg-1.0/": None,
+        "pkg-1.0/Cargo.lock": _CARGO_LOCK,
+        "pkg-1.0/vendor/dep/Cargo.lock": '[[package]]\nname = "other"\nversion = "1.0.0"\nsource = "registry+x"\nchecksum = "1"\n',
+        "pkg-1.0/src/lib.rs": "",
+    })
+    result = detect(archive, {})
+    assert [c["name"] for c in result.get("cargo_crates", [])] == ["ahash", "pyo3-fork"]
+
+
+def test_malformed_context_cargo_lock_is_rejected() -> None:
+    archive = _make_tar_gz({
+        "pkg-1.0/": None,
+        "pkg-1.0/Cargo.lock": _CARGO_LOCK,
+        "pkg-1.0/src/lib.rs": "",
+    })
+    provided = os.path.join(tempfile.mkdtemp(), "Cargo.lock")
+    with open(provided, "w") as f:
+        f.write("not toml [")
+    try:
+        detect(archive, {"cargo_lock": provided})
+        assert False, "a malformed declared lock must fail detection"
+    except ValueError as e:
+        assert "declared via uv.override_package" in str(e)
+        assert "invalid TOML" in str(e)
+
+
+def test_malformed_shipped_cargo_lock_is_rejected() -> None:
+    archive = _make_tar_gz({
+        "pkg-1.0/": None,
+        "pkg-1.0/Cargo.lock": "not toml [",
+        "pkg-1.0/src/lib.rs": "",
+    })
+    try:
+        detect(archive, {})
+        assert False, "a malformed shipped lock must fail detection"
+    except ValueError as e:
+        assert "shipped in the sdist" in str(e)
+
+
+def test_empty_cargo_lock_is_rejected() -> None:
+    archive = _make_tar_gz({
+        "pkg-1.0/": None,
+        "pkg-1.0/Cargo.lock": "",
+        "pkg-1.0/src/lib.rs": "",
+    })
+    try:
+        detect(archive, {})
+        assert False, "an empty shipped lock must fail detection"
+    except ValueError as e:
+        assert "the file is empty" in str(e)
+
+
+def test_maturin_manifest_path_is_resolved() -> None:
+    archive = _make_tar_gz({
+        "pkg-1.0/": None,
+        "pkg-1.0/pyproject.toml": "[build-system]\nrequires = []\nbuild-backend = 'maturin'\n\n[tool.maturin]\nmanifest-path = 'rust/Cargo.toml'\n",
+        "pkg-1.0/Cargo.toml": '[package]\nname = "wrong"\nversion = "0.0.0"\n',
+        "pkg-1.0/rust/Cargo.toml": '[package]\nname = "right"\nversion = "0.1.0"\n',
+        "pkg-1.0/src/lib.rs": "",
+    })
+    result = detect(archive, {})
+    assert result.get("cargo_manifest") == "pkg-1.0/rust/Cargo.toml"
+
+
+def test_maturin_manifest_path_missing_is_rejected() -> None:
+    archive = _make_tar_gz({
+        "pkg-1.0/": None,
+        "pkg-1.0/pyproject.toml": "[build-system]\nrequires = []\nbuild-backend = 'maturin'\n\n[tool.maturin]\nmanifest-path = 'gone/Cargo.toml'\n",
+        "pkg-1.0/src/lib.rs": "",
+    })
+    try:
+        detect(archive, {})
+        assert False, "a manifest-path outside the sdist must fail detection"
+    except ValueError as e:
+        assert "manifest-path" in str(e)
+
+
+def test_setuptools_rust_with_independent_workspaces_is_rejected() -> None:
+    archive = _make_tar_gz({
+        "pkg-1.0/": None,
+        "pkg-1.0/pyproject.toml": "[build-system]\nrequires = ['setuptools-rust']\nbuild-backend = 'setuptools.build_meta'\n",
+        "pkg-1.0/setup.py": "from setuptools_rust import RustExtension\n",
+        "pkg-1.0/one/Cargo.toml": '[package]\nname = "one"\nversion = "0.1.0"\n',
+        "pkg-1.0/two/Cargo.toml": '[package]\nname = "two"\nversion = "0.1.0"\n',
+        "pkg-1.0/src/lib.rs": "",
+    })
+    try:
+        detect(archive, {})
+        assert False, "multiple Cargo.toml files under setuptools-rust must fail detection"
+    except ValueError as e:
+        assert "Cargo.toml files" in str(e)
+
+
+def test_independent_workspaces_locks_are_rejected() -> None:
+    archive = _make_tar_gz({
+        "pkg-1.0/": None,
+        "pkg-1.0/pyproject.toml": "[build-system]\nrequires = ['setuptools-rust']\nbuild-backend = 'setuptools.build_meta'\n",
+        "pkg-1.0/setup.py": "from setuptools_rust import RustExtension\n",
+        "pkg-1.0/one/Cargo.toml": '[package]\nname = "one"\nversion = "0.1.0"\n',
+        "pkg-1.0/one/Cargo.lock": '[[package]]\nname = "one"\nversion = "0.1.0"\n',
+        "pkg-1.0/two/Cargo.toml": '[package]\nname = "two"\nversion = "0.1.0"\n',
+        "pkg-1.0/two/Cargo.lock": '[[package]]\nname = "two"\nversion = "0.1.0"\n',
+        "pkg-1.0/src/lib.rs": "",
+    })
+    try:
+        detect(archive, {})
+        assert False, "two same-depth Cargo.locks must fail detection"
+    except ValueError as e:
+        assert "independent Cargo workspaces" in str(e)
+
+
+def test_cargo_lock_without_registry_crates_is_valid() -> None:
+    archive = _make_tar_gz({
+        "pkg-1.0/": None,
+        "pkg-1.0/Cargo.lock": '[[package]]\nname = "pkg"\nversion = "1.0.0"\n',
+        "pkg-1.0/src/lib.rs": "",
+    })
+    result = detect(archive, {})
+    assert result.get("cargo_crates") == []
+
+
+def test_setuptools_rust_declarative_ext_modules_path_is_resolved() -> None:
+    archive = _make_tar_gz({
+        "pkg-1.0/": None,
+        "pkg-1.0/pyproject.toml": (
+            "[build-system]\n"
+            "requires = ['setuptools', 'setuptools-rust']\n"
+            "build-backend = 'setuptools.build_meta'\n\n"
+            "[[tool.setuptools-rust.ext-modules]]\n"
+            "target = 'pkg._native'\n"
+            "path = 'rust/Cargo.toml'\n"
+        ),
+        "pkg-1.0/rust/Cargo.toml": '[package]\nname = "rust"\nversion = "0.1.0"\n',
+        "pkg-1.0/other/Cargo.toml": '[package]\nname = "other"\nversion = "0.1.0"\n',
+        "pkg-1.0/src/lib.rs": "",
+    })
+    result = detect(archive, {})
+    assert result.get("cargo_manifest") == "pkg-1.0/rust/Cargo.toml", result
+
+
+def test_setuptools_rust_declarative_bins_shared_workspace_is_resolved() -> None:
+    archive = _make_tar_gz({
+        "pkg-1.0/": None,
+        "pkg-1.0/pyproject.toml": (
+            "[build-system]\n"
+            "requires = ['setuptools', 'setuptools-rust']\n"
+            "build-backend = 'setuptools.build_meta'\n\n"
+            "[[tool.setuptools-rust.ext-modules]]\n"
+            "target = 'pkg._native'\n"
+            "path = 'crates/ext/Cargo.toml'\n\n"
+            "[[tool.setuptools-rust.bins]]\n"
+            "target = 'pkg-cli'\n"
+            "path = 'crates/cli/Cargo.toml'\n"
+        ),
+        "pkg-1.0/Cargo.toml": '[workspace]\nmembers = ["crates/*"]\n',
+        "pkg-1.0/crates/ext/Cargo.toml": '[package]\nname = "ext"\nversion = "0.1.0"\n',
+        "pkg-1.0/crates/cli/Cargo.toml": '[package]\nname = "cli"\nversion = "0.1.0"\n',
+        "pkg-1.0/crates/ext/src/lib.rs": "",
+    })
+    result = detect(archive, {})
+    assert result.get("cargo_manifest") == "pkg-1.0/Cargo.toml", result
+
+
+def test_setuptools_rust_declarative_independent_workspaces_are_rejected() -> None:
+    archive = _make_tar_gz({
+        "pkg-1.0/": None,
+        "pkg-1.0/pyproject.toml": (
+            "[build-system]\n"
+            "requires = ['setuptools', 'setuptools-rust']\n"
+            "build-backend = 'setuptools.build_meta'\n\n"
+            "[[tool.setuptools-rust.ext-modules]]\n"
+            "target = 'pkg._one'\n"
+            "path = 'one/Cargo.toml'\n\n"
+            "[[tool.setuptools-rust.bins]]\n"
+            "target = 'two-cli'\n"
+            "path = 'two/Cargo.toml'\n"
+        ),
+        "pkg-1.0/one/Cargo.toml": '[package]\nname = "one"\nversion = "0.1.0"\n',
+        "pkg-1.0/two/Cargo.toml": '[package]\nname = "two"\nversion = "0.1.0"\n',
+        "pkg-1.0/one/src/lib.rs": "",
+    })
+    try:
+        detect(archive, {})
+        assert False, "independent workspaces declared in pyproject.toml must fail"
+    except ValueError as e:
+        assert "workspace" in str(e).lower(), str(e)
+
+
+def test_setuptools_rust_single_workspace_multiple_manifests_is_resolved() -> None:
+    archive = _make_tar_gz({
+        "pkg-1.0/": None,
+        "pkg-1.0/pyproject.toml": "[build-system]\nrequires = ['setuptools-rust']\nbuild-backend = 'setuptools.build_meta'\n",
+        "pkg-1.0/setup.py": "from setuptools_rust import RustExtension\n",
+        "pkg-1.0/Cargo.toml": '[workspace]\nmembers = ["crates/*"]\n',
+        "pkg-1.0/crates/ext/Cargo.toml": '[package]\nname = "ext"\nversion = "0.1.0"\n',
+        "pkg-1.0/crates/ext/src/lib.rs": "",
+    })
+    result = detect(archive, {})
+    assert result.get("cargo_manifest") == "pkg-1.0/Cargo.toml", result
+
+
+def test_cli_exits_2_on_malformed_cargo_lock() -> None:
+    import subprocess
+    archive = _make_tar_gz({
+        "pkg-1.0/": None,
+        "pkg-1.0/Cargo.lock": "not toml [",
+        "pkg-1.0/src/lib.rs": "",
+    })
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "detect_native.py")
+    proc = subprocess.run([sys.executable, script, archive], capture_output=True, text=True)
+    assert proc.returncode == 2, f"expected exit 2, got {proc.returncode}: {proc.stderr}"
+    assert "shipped in the sdist" in proc.stderr, proc.stderr
+
+
+def test_workspace_member_uses_workspace_root_lock_over_stale_member_lock() -> None:
+    root_lock = (
+        '[[package]]\nname = "right-crate"\nversion = "1.0.0"\n'
+        'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+        'checksum = "aaaa"\n'
+    )
+    stale_member_lock = (
+        '[[package]]\nname = "stale-member-crate"\nversion = "0.1.0"\n'
+        'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+        'checksum = "bbbb"\n'
+    )
+    archive = _make_tar_gz({
+        "pkg-1.0/": None,
+        "pkg-1.0/pyproject.toml": (
+            "[build-system]\nrequires = []\nbuild-backend = 'maturin'\n\n"
+            "[tool.maturin]\nmanifest-path = 'crates/ext/Cargo.toml'\n"
+        ),
+        "pkg-1.0/Cargo.toml": '[workspace]\nmembers = ["crates/ext"]\n',
+        "pkg-1.0/Cargo.lock": root_lock,
+        "pkg-1.0/crates/ext/Cargo.toml": '[package]\nname = "ext"\nversion = "0.1.0"\n',
+        "pkg-1.0/crates/ext/Cargo.lock": stale_member_lock,
+        "pkg-1.0/crates/ext/src/lib.rs": "",
+    })
+    result = detect(archive, {})
+    assert result.get("cargo_manifest") == "pkg-1.0/crates/ext/Cargo.toml", result
+    assert result.get("cargo_workspace_root") == "pkg-1.0", result
+    assert result.get("cargo_workspace_root_rel") == ".", result
+    assert [c["name"] for c in result.get("cargo_crates", [])] == ["right-crate"], result
+
+
+def test_workspace_member_without_root_lock_ignores_stale_member_lock() -> None:
+    stale_member_lock = (
+        '[[package]]\nname = "stale-member-crate"\nversion = "0.1.0"\n'
+        'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+        'checksum = "bbbb"\n'
+    )
+    archive = _make_tar_gz({
+        "pkg-1.0/": None,
+        "pkg-1.0/pyproject.toml": (
+            "[build-system]\nrequires = []\nbuild-backend = 'maturin'\n\n"
+            "[tool.maturin]\nmanifest-path = 'crates/ext/Cargo.toml'\n"
+        ),
+        "pkg-1.0/Cargo.toml": '[workspace]\nmembers = ["crates/ext"]\n',
+        "pkg-1.0/crates/ext/Cargo.toml": '[package]\nname = "ext"\nversion = "0.1.0"\n',
+        "pkg-1.0/crates/ext/Cargo.lock": stale_member_lock,
+        "pkg-1.0/crates/ext/src/lib.rs": "",
+    })
+    result = detect(archive, {})
+    assert result.get("cargo_workspace_root") == "pkg-1.0", result
+    assert "cargo_crates" not in result, result
+
+
+def test_nested_standalone_crate_reports_nested_workspace_root_rel() -> None:
+    archive = _make_tar_gz({
+        "bcrypt-4.0/": None,
+        "bcrypt-4.0/pyproject.toml": (
+            "[build-system]\nrequires = ['setuptools', 'setuptools-rust']\n"
+            "build-backend = 'setuptools.build_meta'\n"
+        ),
+        "bcrypt-4.0/src/_bcrypt/Cargo.toml": '[package]\nname = "bcrypt"\nversion = "0.1.0"\n',
+        "bcrypt-4.0/src/_bcrypt/src/lib.rs": "",
+    })
+    result = detect(archive, {})
+    assert result.get("cargo_manifest") == "bcrypt-4.0/src/_bcrypt/Cargo.toml", result
+    assert result.get("cargo_workspace_root") == "bcrypt-4.0/src/_bcrypt", result
+    assert result.get("cargo_workspace_root_rel") == "src/_bcrypt", result
+
+
 # --- reproducibility declaration ---
 
 
