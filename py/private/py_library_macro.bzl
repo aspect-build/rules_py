@@ -47,21 +47,24 @@ def py_library(name, lazy_deps = [], type_deps = None, **kwargs):
             to the next, list the transitive closure: if `:b` lazily imports
             `:c`, a library that lazily imports `:b` lists both.
         type_deps: Dependencies needed only for type checking (imports under
-            `if TYPE_CHECKING:` and custom stub targets). Without both
+            `if TYPE_CHECKING:` and custom stub targets) without adding them to
+            runtime `deps`, runfiles, or `sys.path`. Without both
             `--experimental_dormant_deps` and `--@rules_py//py:enable_lazy_deps`
             (or when given as a `select()`), they are direct type-check-only
-            edges on the library and its own type check runs as usual. With
+            edges on the library and every library type-checks as usual. With
             both flags enabled, every literal-list entry becomes dormant on
             `<name>.lazy`, allowing `TYPE_CHECKING` cycles, and terminal targets
             (`py_binary`, `py_test`, `py_venv`) materialize them into
             `PyInfo.transitive_pyi_files`, `PyInfo.pyi_imports`, and
             `ImportDirsInfo.pyi_import_dirs`, never into runfiles or `sys.path`.
-            While dormant, the library's own sources are not type-checked (neither
-            by terminal targets nor by forcing `type_check = True`, which fails
-            with `unresolved-import` for the dormant modules); this is a known
-            limitation of the experimental lazy-deps phase, same as `lazy_deps`.
-            The same one-edge limit as `lazy_deps` applies, but nothing checks
-            it: a missing entry only hides types from the checker.
+            Because dormant `type_deps` are not on a library's search path, this
+            library and any `py_library` that transitively depends on it skip
+            type checking by default (an explicit `type_check = True` opts back
+            in, though missing modules fail with `unresolved-import` or resolve
+            to `Unknown`, and terminal targets do not yet re-check skipped
+            library sources). The same one-edge limit as `lazy_deps` applies,
+            but nothing checks it: a missing entry only hides types from the
+            checker.
         **kwargs: Attributes of the `py_library` rule: `srcs`, `deps`,
             `pyi_srcs`, `data`, `imports`, `resolutions`, `type_check`,
             `virtual_deps` and the common attributes.
@@ -92,10 +95,12 @@ def py_library(name, lazy_deps = [], type_deps = None, **kwargs):
                     LAZY_DEPS_ENABLED: [],
                     "//conditions:default": dormant_type_deps,
                 })
-    if lazy_deps or dormant_type_deps:
-        # When lazy deps are enabled, a library's dormant lazy_deps and
-        # type_deps are not in its dependency graph until an executable
-        # materializes them, so its imports of them can't be checked here.
+    type_check_explicit = "type_check" in kwargs
+    if lazy_deps:
+        # When lazy deps are enabled, a library's dormant lazy_deps are not in
+        # its dependency graph until an executable materializes them, so its
+        # imports of them can't be checked here. Dormant type_deps are handled
+        # in the rule implementation so downstream libraries skip too.
         kwargs.setdefault("type_check", select({
             LAZY_DEPS_ENABLED: False,
             "//conditions:default": True,
@@ -104,6 +109,8 @@ def py_library(name, lazy_deps = [], type_deps = None, **kwargs):
         name = name,
         deps = deps,
         lazy_dep_labels = [str(native.package_relative_label(dep)) for dep in lazy_deps],
+        has_dormant_type_deps = bool(dormant_type_deps),
+        type_check_explicit = type_check_explicit,
         lazy_untraced = is_select(eager_deps),
         dep_labels = dep_labels(eager_deps),
         **kwargs

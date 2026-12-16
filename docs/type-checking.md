@@ -123,15 +123,20 @@ Some imports work at runtime but cannot be resolved statically:
 
 - **rules_python's `venvs_site_packages` layout**: wheels installed with it reach the venv through
   `venv_symlinks` rather than import roots, so the checker doesn't see them.
-- **`virtual_deps`, `lazy_deps` and `type_deps`**: a `py_library` with `virtual_deps`, or with
-  literal-list `lazy_deps` / `type_deps` under both `--experimental_dormant_deps` and
-  `--@rules_py//py:enable_lazy_deps`, skips its own type check by default because those targets are
-  not in its dependency graph. Terminal targets (`py_binary`, `py_test`, `py_venv`) materialize the
-  dormant edges onto their own search paths, so their own `srcs` resolve them, but they do not
-  re-check the skipped libraries' `srcs` (and setting `type_check = True` on a library with dormant
-  `type_deps` fails with `unresolved-import` for those modules). That is a known limitation of the
-  experimental lazy-deps phase. Without `--@rules_py//py:enable_lazy_deps` (or when `type_deps` is a
-  `select()`), `type_deps` stays eager and library-level type checking runs as usual.
+- **`virtual_deps`, `lazy_deps` and `type_deps`**: `type_deps` declares dependencies needed only by
+  the type checker (such as `TYPE_CHECKING` cycles or stub packages) without adding them to runtime
+  `deps`, runfiles, or `sys.path`; `lazy_deps` does the same for deferred runtime import cycles.
+  Without `--@rules_py//py:enable_lazy_deps` (or when `type_deps` is a `select()`), `type_deps` is
+  an eager type-check-only edge and every library checks normally. Under both
+  `--experimental_dormant_deps` and `--@rules_py//py:enable_lazy_deps`, literal-list `lazy_deps` and
+  `type_deps` stay dormant so Bazel accepts cycles, and terminal targets (`py_binary`, `py_test`,
+  `py_venv`) materialize them onto their own search paths so their `srcs` type-check against the
+  full closure. The cost of keeping `type_deps` dormant on `py_library` is that neither the library
+  declaring them nor any `py_library` that transitively depends on it has those targets on its
+  search path, so those libraries skip type checking by default (an explicit `type_check = True`
+  opts back in, though missing modules either fail with `unresolved-import` or resolve to `Unknown`,
+  and terminal targets do not yet re-check skipped library `srcs`). Libraries with `virtual_deps`
+  skip type checking for the same reason until a binary resolves them.
 - **Packages split between source and generated files**: when a regular (non-PEP 420) package has
   checked-in files and generated ones, such as `_pb2.py` modules generated into it, runfiles merge
   them into one directory, but the checker sees the source tree and the output tree as separate

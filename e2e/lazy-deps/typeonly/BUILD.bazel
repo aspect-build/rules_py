@@ -107,6 +107,19 @@ checked_test(
     target_under_test = ":z_checked_type_deps",
 )
 
+py_library(
+    name = "z_downstream_explicit_type_check",
+    srcs = ["z.py"],
+    type_check = True,
+    deps = [":x"],
+)
+
+checked_test(
+    name = "downstream_of_dormant_type_deps_explicit_type_check_test",
+    argv_fragments = ["typeonly/z.py"],
+    target_under_test = ":z_downstream_explicit_type_check",
+)
+
 # Without --@rules_py//py:enable_lazy_deps (even with --experimental_dormant_deps),
 # acyclic type_deps stay eager and library-level type checking still runs.
 py_library(
@@ -116,9 +129,20 @@ py_library(
     deps = [":init"],
 )
 
+py_library(
+    name = "z_acyclic_downstream",
+    srcs = ["z.py"],
+    deps = [":z_acyclic_type_deps"],
+)
+
 unchecked_test(
     name = "z_acyclic_unchecked_with_lazy_deps_test",
     target_under_test = ":z_acyclic_type_deps",
+)
+
+unchecked_test(
+    name = "z_acyclic_downstream_unchecked_with_lazy_deps_test",
+    target_under_test = ":z_acyclic_downstream",
 )
 
 checked_without_lazy_deps_test(
@@ -134,6 +158,19 @@ checked_without_lazy_deps_test(
     target_under_test = ":z_acyclic_type_deps",
 )
 
+checked_without_lazy_deps_test(
+    name = "z_acyclic_downstream_checked_without_lazy_deps_test",
+    argv_fragments = [
+        "--extra-search-path=typeonly/stub_root",
+        "typeonly/z.py",
+    ],
+    argv_order = [
+        "--extra-search-path=typeonly/stub_root",
+        "--extra-search-path=.",
+    ],
+    target_under_test = ":z_acyclic_downstream",
+)
+
 # A select() in type_deps stays eager even when lazy deps are enabled, keeping
 # stub search-path precedence ahead of runtime roots.
 py_library(
@@ -143,6 +180,12 @@ py_library(
         "//conditions:default": [":y_stub"],
     }),
     deps = [":init"],
+)
+
+py_library(
+    name = "z_select_downstream",
+    srcs = ["z.py"],
+    deps = [":z_select_type_deps"],
 )
 
 checked_test(
@@ -156,6 +199,19 @@ checked_test(
         "--extra-search-path=.",
     ],
     target_under_test = ":z_select_type_deps",
+)
+
+checked_test(
+    name = "z_select_downstream_stays_eager_test",
+    argv_fragments = [
+        "--extra-search-path=typeonly/stub_root",
+        "typeonly/z.py",
+    ],
+    argv_order = [
+        "--extra-search-path=typeonly/stub_root",
+        "--extra-search-path=.",
+    ],
+    target_under_test = ":z_select_downstream",
 )
 
 # Virtual-dependency resolutions also propagate dormant type_deps to terminal targets.

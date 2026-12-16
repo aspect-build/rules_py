@@ -262,6 +262,16 @@ def _py_library_impl(ctx):
     wheels = _make_wheels_depset(ctx)
 
     pyc = compile_pyc(ctx, ctx.files.srcs, ctx.attr.deps)
+    closure = lazy_closure_info(
+        ctx,
+        ctx.attr.lazy_dep_labels,
+        ctx.attr.deps,
+        has_dormant_type_deps = ctx.attr.has_dormant_type_deps,
+    ) if HAS_DORMANT_DEPS else None
+    skip_type_check = (
+        bool(ctx.attr.virtual_deps) or
+        (closure != None and closure.has_dormant_type_deps and not ctx.attr.type_check_explicit)
+    )
     providers = [
         DefaultInfo(
             files = depset(direct = ctx.files.srcs + ctx.files.pyi_srcs),
@@ -286,10 +296,12 @@ def _py_library_impl(ctx):
             PYC_OUTPUT_GROUP: pyc.all,
             "_validation": type_check_action(
                 ctx,
-                # A library's own virtual deps only resolve in the binaries
-                # that pick an implementation, so its imports of them can't
-                # be checked here.
-                srcs = [] if getattr(ctx.attr, "virtual_deps", None) else ctx.files.srcs + getattr(ctx.files, "pyi_srcs", []),
+                # A library's own virtual deps only resolve in binaries that
+                # pick an implementation, and any own or transitive dormant
+                # type_deps only materialize on terminal targets, so checking
+                # here would resolve missing modules to Unknown and pass
+                # silently.
+                srcs = [] if skip_type_check else ctx.files.srcs + ctx.files.pyi_srcs,
                 transitive_sources = transitive_srcs,
                 transitive_pyi_files = transitive_pyi_files,
                 import_dirs = import_dirs,
@@ -300,8 +312,8 @@ def _py_library_impl(ctx):
         instrumented_files_info,
     ]
 
-    if HAS_DORMANT_DEPS:
-        providers.append(lazy_closure_info(ctx, ctx.attr.lazy_dep_labels, ctx.attr.deps))
+    if closure != None:
+        providers.append(closure)
     if getattr(ctx.attr, "_emit_rules_python_providers", None) and ctx.attr._emit_rules_python_providers[BuildSettingInfo].value:
         # Compatibility shim for trees mid-migration: keeps not-yet-converted
         # @rules_python py_* targets able to depend on this library.
@@ -405,12 +417,23 @@ py_library_utils = struct(
     resolve_virtuals = _resolve_virtuals,
 )
 
+_PY_LIBRARY_LAZY_ATTRS = {
+    "has_dormant_type_deps": attr.bool(
+        doc = "Internal, set by the `py_library` macro: whether this library declared literal-list `type_deps` that become dormant under `--@rules_py//py:enable_lazy_deps`.",
+        default = False,
+    ),
+    "type_check_explicit": attr.bool(
+        doc = "Internal, set by the `py_library` macro: whether `type_check` was set explicitly on the target.",
+        default = False,
+    ),
+} if HAS_DORMANT_DEPS else {}
+
 py_library = rule(
     implementation = py_library_utils.implementation,
     attrs = dict({
         "virtual_deps": attr.string_list(allow_empty = True, default = []),
         "_emit_rules_python_providers": attr.label(default = "//py/private:emit_rules_python_providers"),
-    }, **dict(py_library_utils.attrs, **dict(PYC_ATTRS, **LAZY_LIBRARY_ATTRS))),
+    }, **dict(py_library_utils.attrs, **dict(PYC_ATTRS, **dict(LAZY_LIBRARY_ATTRS, **_PY_LIBRARY_LAZY_ATTRS)))),
     provides = py_library_utils.py_library_providers + ([PyLazyClosureInfo] if HAS_DORMANT_DEPS else []),
     toolchains = PYC_TOOLCHAINS,
     exec_groups = TYPE_CHECK_EXEC_GROUPS,

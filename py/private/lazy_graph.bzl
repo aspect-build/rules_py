@@ -79,6 +79,7 @@ runtime closure.""",
     fields = {
         "present": "depset of the label strings of the libraries in this target's runtime closure: itself and its deps.",
         "required": "depset of struct(owner, dep): each library of the closure the lazy graph follows to, with each label of its own `lazy_deps`.",
+        "has_dormant_type_deps": "bool: whether this target or any transitive dependency carries dormant `type_deps` under `--@rules_py//py:enable_lazy_deps`.",
     },
 )
 
@@ -95,7 +96,7 @@ LAZY_LIBRARY_ATTRS = {
     "_enable_lazy_deps": attr.label(default = "//py:enable_lazy_deps"),
 } if HAS_DORMANT_DEPS else {}
 
-_EMPTY_CLOSURE = PyLazyClosureInfo(present = depset(), required = depset())
+_EMPTY_CLOSURE = PyLazyClosureInfo(present = depset(), required = depset(), has_dormant_type_deps = False)
 
 def lazy_deps_enabled(ctx):
     """Whether `--@rules_py//py:enable_lazy_deps` is set for this target.
@@ -120,13 +121,16 @@ def _traced(label, untraced, targets):
         return []
     return [target for target in targets if target.label.repo_name == label.repo_name]
 
-def lazy_closure_info(ctx, lazy_dep_labels, deps):
+def lazy_closure_info(ctx, lazy_dep_labels, deps, has_dormant_type_deps = False):
     """The `PyLazyClosureInfo` of a library, or of an executable used as a dep.
 
     Args:
         ctx: rule context, with `LAZY_LIBRARY_ATTRS` or `LAZY_EXECUTABLE_ATTRS`.
         lazy_dep_labels: label strings of the target's own `lazy_deps`.
         deps: the target's runtime deps.
+        has_dormant_type_deps: whether this target directly declares dormant
+            `type_deps` (literal-list entries when `--@rules_py//py:enable_lazy_deps`
+            is enabled).
 
     Returns:
         PyLazyClosureInfo, empty without `--@rules_py//py:enable_lazy_deps`.
@@ -149,6 +153,7 @@ def lazy_closure_info(ctx, lazy_dep_labels, deps):
             [struct(owner = str(label), dep = dep) for dep in lazy_dep_labels],
             transitive = [info.required for info in traced],
         ),
+        has_dormant_type_deps = has_dormant_type_deps or any([info.has_dormant_type_deps for info in infos]),
     )
 
 def check_lazy_closure(ctx, targets):
