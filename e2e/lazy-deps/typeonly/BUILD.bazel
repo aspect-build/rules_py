@@ -51,6 +51,31 @@ py_test(
     deps = [":x"],
 )
 
+# A py_library downstream of x (whose type_deps are dormant under
+# --@rules_py//py:enable_lazy_deps) must not run ty without seeing y and pass
+# silently when X.pair receives an int.
+py_library(
+    name = "ill_typed_lib",
+    srcs = ["ill_typed_test.py"],
+    deps = [":x"],
+)
+
+unchecked_test(
+    name = "downstream_of_dormant_type_deps_unchecked_test",
+    target_under_test = ":ill_typed_lib",
+)
+
+py_library(
+    name = "ill_typed_transitive_lib",
+    srcs = ["ill_typed_test.py"],
+    deps = [":ill_typed_lib"],
+)
+
+unchecked_test(
+    name = "transitive_downstream_of_dormant_type_deps_unchecked_test",
+    target_under_test = ":ill_typed_transitive_lib",
+)
+
 type_deps_test(
     name = "type_deps_test",
     target_under_test = ":runtime_test",
