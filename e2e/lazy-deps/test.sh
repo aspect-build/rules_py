@@ -31,6 +31,8 @@ expect_cycle() {
 expect_cycle -- //cycle:a
 expect_cycle --noexperimental_dormant_deps -- //:a
 expect_cycle --no@rules_py//py:enable_lazy_deps -- //:a
+expect_cycle --noexperimental_dormant_deps -- //typeonly:x
+expect_cycle --no@rules_py//py:enable_lazy_deps -- //typeonly:x
 
 # Without --@rules_py//py:enable_lazy_deps no executable resolves a `.lazy`
 # node, so deps that have none build with --experimental_dormant_deps alone.
@@ -52,5 +54,15 @@ cp "$log.c" runtime/c.py
 rm -f runtime/c.py.orig
 
 "$BAZEL" query --lockfile_mode=off --noexperimental_dormant_deps 'deps(//...)' >"$log" 2>&1 || { cat "$log" >&2; fail "query without --experimental_dormant_deps"; }
+
+# Built-in type checking on an executable sees type_deps materialized from its
+# closure and rejects a real type mismatch against them.
+if "$BAZEL" build --lockfile_mode=off --@rules_py//py:type_check -- //typeonly:ill_typed_test >"$log" 2>&1; then
+    fail "ill_typed_test passed type checking; type_deps did not reach ty"
+fi
+if ! grep -q "invalid-argument-type" "$log"; then
+    cat "$log" >&2
+    fail "expected invalid-argument-type diagnostic for //typeonly:ill_typed_test"
+fi
 
 echo "PASS: a lazy cycle analyzes only as dormant dependencies, and lazy-only modules invalidate their tests"

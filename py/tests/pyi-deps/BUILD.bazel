@@ -15,7 +15,7 @@ py_library(
     name = "typed",
     srcs = ["typed.py"],
     imports = ["."],
-    pyi_deps = [
+    type_deps = [
         ":heavy",
         "@pypi//cowsay",
     ],
@@ -26,7 +26,7 @@ py_library(
     deps = [":typed"],
 )
 
-# pyi_deps propagate through `deps`, and only to type checkers.
+# type_deps propagate through `deps`, and only to type checkers.
 type_check_only_test(
     name = "library_test",
     runtime = ["typed.py"],
@@ -37,12 +37,12 @@ type_check_only_test(
     ],
 )
 
-# At run time neither pyi_dep is importable.
+# At run time neither type_dep is importable.
 py_test(
     name = "not_importable_test",
     srcs = ["main.py"],
     main = "main.py",
-    pyi_deps = [":heavy"],
+    type_deps = [":heavy"],
     deps = [":typed"],
 )
 
@@ -57,10 +57,10 @@ type_check_only_test(
     ],
 )
 
-# pyi_deps of a virtual-dependency resolution reach type checkers too.
+# type_deps of a virtual-dependency resolution reach type checkers too.
 py_library(
     name = "resolved_impl",
-    pyi_deps = [":heavy"],
+    type_deps = [":heavy"],
 )
 
 py_library(
