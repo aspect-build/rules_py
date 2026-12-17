@@ -364,8 +364,8 @@ py_test(
     name = "solo_pip_test",
     srcs = ["assert_compression.py"],
     args = [
-        "--expect=_pip_layer_tar.tar.lz4",
-        "--expect=_pip_layer_tar.tar.lolz",
+        "--expect=actual_install_pip_layer.tar.lz4",
+        "--expect=actual_install_pip_layer.tar.lolz",
         "$(rootpaths :solo_pip_layers)",
     ],
     data = [":solo_pip_layers"],
