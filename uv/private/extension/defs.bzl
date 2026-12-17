@@ -234,6 +234,29 @@ def _parse_hubs(module_ctx):
 
     return hub_specs
 
+def select_sdist(package, sdist, no_build_packages, no_binary_packages, lock):
+    """Applies `[tool.uv] no-build-package` to a lock package's sdist.
+
+    Args:
+        package: the `[[package]]` record from the lockfile.
+        sdist: the sdist repo for the package, or None if the lock has none.
+        no_build_packages: dict keyed by normalized name from `no-build-package`.
+        no_binary_packages: dict keyed by normalized name from `no-binary-package`.
+        lock: the lockfile label, for error messages.
+
+    Returns:
+        A `(sdist, error)` pair. `sdist` is None when the package must never
+        be built from source. `error` is a message to fail with, or None.
+    """
+    name = normalize_name(package["name"])
+    if name not in no_build_packages:
+        return sdist, None
+    if name in no_binary_packages:
+        return None, "Package {} in lockfile {} is in both [tool.uv] no-build-package and no-binary-package, so it can be neither built nor installed from a wheel".format(package["name"], lock)
+    if not package.get("wheels"):
+        return None, "Package {} is in [tool.uv] no-build-package but lockfile {} has no wheel for it".format(package["name"], lock)
+    return None, None
+
 def _parse_projects(module_ctx, hub_specs):
     """Resolve every `uv.project()` declaration into repository-rule inputs.
 
@@ -332,6 +355,11 @@ def _parse_projects(module_ctx, hub_specs):
 
             if project.hub_name not in hub_specs:
                 fail("Project {} in {} refers to hub {} which is not configured for that module. Please declare it.".format(project_name, mod.name, project.hub_name))
+
+            no_build_packages = {
+                normalize_name(p): True
+                for p in project_data.get("tool", {}).get("uv", {}).get("no-build-package", [])
+            }
 
             no_binary_packages = {
                 normalize_name(p): True
@@ -570,7 +598,9 @@ def _parse_projects(module_ctx, hub_specs):
 
                 install_table[install_key] = install_target
                 sbuild_id = "sdist_build__{}__{}__{}".format(project_stamp, package["name"], normalize_version(package["version"]))
-                sdist = sdist_table.get(sbuild_id)
+                sdist, no_build_error = select_sdist(package, sdist_table.get(sbuild_id), no_build_packages, no_binary_packages, project.lock)
+                if no_build_error:
+                    fail(no_build_error)
                 override_key = (normalize_name(package["name"]), package["version"])
                 pkg_override = package_overrides.get(override_key)
                 sbuild_console_scripts = package_console_scripts.get(override_key)
@@ -589,10 +619,11 @@ def _parse_projects(module_ctx, hub_specs):
                         resource_set = pkg_override.resource_set,
                         env = pkg_override.env,
                         config_settings = pkg_override.config_settings,
-                        error = "uv.override_package() for '{}=={}' in lock '{}': build-only attributes require a source distribution, but the lock record has only wheels: {{}}".format(
+                        error = "uv.override_package() for '{}=={}' in lock '{}': build-only attributes require a source distribution, but {}: {{}}".format(
                             package["name"],
                             package["version"],
                             project.lock,
+                            "the package is in [tool.uv] no-build-package" if normalize_name(package["name"]) in no_build_packages else "the lock record has only wheels",
                         ),
                         monitor_memory = pkg_override.monitor_memory,
                         pre_build_patches = pkg_override.pre_build_patches,

@@ -54,7 +54,7 @@ PLATFORMS = {
     "aarch64-apple-darwin": {
         "freethreaded_suffix": "freethreaded+pgo+lto-full",
         "compatible_with": [
-            "@platforms//os:macos",
+            "@platforms//os:osx",
             "@platforms//cpu:aarch64",
         ],
         "register_exec_tools": True,
@@ -84,7 +84,7 @@ PLATFORMS = {
     "x86_64-apple-darwin": {
         "freethreaded_suffix": "freethreaded+pgo+lto-full",
         "compatible_with": [
-            "@platforms//os:macos",
+            "@platforms//os:osx",
             "@platforms//cpu:x86_64",
         ],
         "register_exec_tools": True,

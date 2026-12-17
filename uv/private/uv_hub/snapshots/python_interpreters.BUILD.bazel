@@ -91,7 +91,7 @@ config_setting(
 
 toolchain(
     name = "python_3_12_aarch64_apple_darwin",
-    target_compatible_with = ["@platforms//os:macos", "@platforms//cpu:aarch64"],
+    target_compatible_with = ["@platforms//os:osx", "@platforms//cpu:aarch64"],
     target_settings = [":python_version_is_3_12", ":freethreaded_is_false"],
     toolchain = "@python_3_12_aarch64_apple_darwin//:runtime",
     toolchain_type = "@bazel_tools//tools/python:toolchain_type",
@@ -99,7 +99,7 @@ toolchain(
 
 toolchain(
     name = "python_3_12_aarch64_apple_darwin_py_cc",
-    target_compatible_with = ["@platforms//os:macos", "@platforms//cpu:aarch64"],
+    target_compatible_with = ["@platforms//os:osx", "@platforms//cpu:aarch64"],
     target_settings = [":python_version_is_3_12", ":freethreaded_is_false"],
     toolchain = "@python_3_12_aarch64_apple_darwin//:py_cc_toolchain",
     toolchain_type = "@rules_python//python/cc:toolchain_type",
@@ -107,7 +107,7 @@ toolchain(
 
 toolchain(
     name = "python_3_12_aarch64_apple_darwin_pbs_archive",
-    target_compatible_with = ["@platforms//os:macos", "@platforms//cpu:aarch64"],
+    target_compatible_with = ["@platforms//os:osx", "@platforms//cpu:aarch64"],
     target_settings = [":python_version_is_3_12", ":freethreaded_is_false"],
     toolchain = "@python_3_12_aarch64_apple_darwin//:pbs_archive",
     toolchain_type = "@rules_py//py/private/toolchain:pbs_archive_toolchain_type",
@@ -115,7 +115,7 @@ toolchain(
 
 toolchain(
     name = "python_3_12_aarch64_apple_darwin_exec_tools",
-    exec_compatible_with = ["@platforms//os:macos", "@platforms//cpu:aarch64"],
+    exec_compatible_with = ["@platforms//os:osx", "@platforms//cpu:aarch64"],
     target_settings = [":python_version_is_3_12", ":freethreaded_is_false"],
     toolchain = "@python_3_12_aarch64_apple_darwin//:exec_runtime",
     toolchain_type = "@rules_py//py/private/toolchain:exec_tools_toolchain_type",
@@ -182,7 +182,7 @@ toolchain(
 
 toolchain(
     name = "python_3_12_x86_64_apple_darwin",
-    target_compatible_with = ["@platforms//os:macos", "@platforms//cpu:x86_64"],
+    target_compatible_with = ["@platforms//os:osx", "@platforms//cpu:x86_64"],
     target_settings = [":python_version_is_3_12", ":freethreaded_is_false"],
     toolchain = "@python_3_12_x86_64_apple_darwin//:runtime",
     toolchain_type = "@bazel_tools//tools/python:toolchain_type",
@@ -190,7 +190,7 @@ toolchain(
 
 toolchain(
     name = "python_3_12_x86_64_apple_darwin_py_cc",
-    target_compatible_with = ["@platforms//os:macos", "@platforms//cpu:x86_64"],
+    target_compatible_with = ["@platforms//os:osx", "@platforms//cpu:x86_64"],
     target_settings = [":python_version_is_3_12", ":freethreaded_is_false"],
     toolchain = "@python_3_12_x86_64_apple_darwin//:py_cc_toolchain",
     toolchain_type = "@rules_python//python/cc:toolchain_type",
@@ -198,7 +198,7 @@ toolchain(
 
 toolchain(
     name = "python_3_12_x86_64_apple_darwin_pbs_archive",
-    target_compatible_with = ["@platforms//os:macos", "@platforms//cpu:x86_64"],
+    target_compatible_with = ["@platforms//os:osx", "@platforms//cpu:x86_64"],
     target_settings = [":python_version_is_3_12", ":freethreaded_is_false"],
     toolchain = "@python_3_12_x86_64_apple_darwin//:pbs_archive",
     toolchain_type = "@rules_py//py/private/toolchain:pbs_archive_toolchain_type",
@@ -206,7 +206,7 @@ toolchain(
 
 toolchain(
     name = "python_3_12_x86_64_apple_darwin_exec_tools",
-    exec_compatible_with = ["@platforms//os:macos", "@platforms//cpu:x86_64"],
+    exec_compatible_with = ["@platforms//os:osx", "@platforms//cpu:x86_64"],
     target_settings = [":python_version_is_3_12", ":freethreaded_is_false"],
     toolchain = "@python_3_12_x86_64_apple_darwin//:exec_runtime",
     toolchain_type = "@rules_py//py/private/toolchain:exec_tools_toolchain_type",
@@ -372,7 +372,7 @@ toolchain(
 
 toolchain(
     name = "python_3_13_aarch64_apple_darwin",
-    target_compatible_with = ["@platforms//os:macos", "@platforms//cpu:aarch64"],
+    target_compatible_with = ["@platforms//os:osx", "@platforms//cpu:aarch64"],
     target_settings = [":python_version_is_3_13", ":freethreaded_is_false"],
     toolchain = "@python_3_13_aarch64_apple_darwin//:runtime",
     toolchain_type = "@bazel_tools//tools/python:toolchain_type",
@@ -380,7 +380,7 @@ toolchain(
 
 toolchain(
     name = "python_3_13_aarch64_apple_darwin_py_cc",
-    target_compatible_with = ["@platforms//os:macos", "@platforms//cpu:aarch64"],
+    target_compatible_with = ["@platforms//os:osx", "@platforms//cpu:aarch64"],
     target_settings = [":python_version_is_3_13", ":freethreaded_is_false"],
     toolchain = "@python_3_13_aarch64_apple_darwin//:py_cc_toolchain",
     toolchain_type = "@rules_python//python/cc:toolchain_type",
@@ -388,7 +388,7 @@ toolchain(
 
 toolchain(
     name = "python_3_13_aarch64_apple_darwin_pbs_archive",
-    target_compatible_with = ["@platforms//os:macos", "@platforms//cpu:aarch64"],
+    target_compatible_with = ["@platforms//os:osx", "@platforms//cpu:aarch64"],
     target_settings = [":python_version_is_3_13", ":freethreaded_is_false"],
     toolchain = "@python_3_13_aarch64_apple_darwin//:pbs_archive",
     toolchain_type = "@rules_py//py/private/toolchain:pbs_archive_toolchain_type",
@@ -396,7 +396,7 @@ toolchain(
 
 toolchain(
     name = "python_3_13_aarch64_apple_darwin_exec_tools",
-    exec_compatible_with = ["@platforms//os:macos", "@platforms//cpu:aarch64"],
+    exec_compatible_with = ["@platforms//os:osx", "@platforms//cpu:aarch64"],
     target_settings = [":python_version_is_3_13", ":freethreaded_is_false"],
     toolchain = "@python_3_13_aarch64_apple_darwin//:exec_runtime",
     toolchain_type = "@rules_py//py/private/toolchain:exec_tools_toolchain_type",
@@ -463,7 +463,7 @@ toolchain(
 
 toolchain(
     name = "python_3_13_x86_64_apple_darwin",
-    target_compatible_with = ["@platforms//os:macos", "@platforms//cpu:x86_64"],
+    target_compatible_with = ["@platforms//os:osx", "@platforms//cpu:x86_64"],
     target_settings = [":python_version_is_3_13", ":freethreaded_is_false"],
     toolchain = "@python_3_13_x86_64_apple_darwin//:runtime",
     toolchain_type = "@bazel_tools//tools/python:toolchain_type",
@@ -471,7 +471,7 @@ toolchain(
 
 toolchain(
     name = "python_3_13_x86_64_apple_darwin_py_cc",
-    target_compatible_with = ["@platforms//os:macos", "@platforms//cpu:x86_64"],
+    target_compatible_with = ["@platforms//os:osx", "@platforms//cpu:x86_64"],
     target_settings = [":python_version_is_3_13", ":freethreaded_is_false"],
     toolchain = "@python_3_13_x86_64_apple_darwin//:py_cc_toolchain",
     toolchain_type = "@rules_python//python/cc:toolchain_type",
@@ -479,7 +479,7 @@ toolchain(
 
 toolchain(
     name = "python_3_13_x86_64_apple_darwin_pbs_archive",
-    target_compatible_with = ["@platforms//os:macos", "@platforms//cpu:x86_64"],
+    target_compatible_with = ["@platforms//os:osx", "@platforms//cpu:x86_64"],
     target_settings = [":python_version_is_3_13", ":freethreaded_is_false"],
     toolchain = "@python_3_13_x86_64_apple_darwin//:pbs_archive",
     toolchain_type = "@rules_py//py/private/toolchain:pbs_archive_toolchain_type",
@@ -487,7 +487,7 @@ toolchain(
 
 toolchain(
     name = "python_3_13_x86_64_apple_darwin_exec_tools",
-    exec_compatible_with = ["@platforms//os:macos", "@platforms//cpu:x86_64"],
+    exec_compatible_with = ["@platforms//os:osx", "@platforms//cpu:x86_64"],
     target_settings = [":python_version_is_3_13", ":freethreaded_is_false"],
     toolchain = "@python_3_13_x86_64_apple_darwin//:exec_runtime",
     toolchain_type = "@rules_py//py/private/toolchain:exec_tools_toolchain_type",
@@ -653,7 +653,7 @@ toolchain(
 
 toolchain(
     name = "python_3_13_aarch64_apple_darwin_freethreaded",
-    target_compatible_with = ["@platforms//os:macos", "@platforms//cpu:aarch64"],
+    target_compatible_with = ["@platforms//os:osx", "@platforms//cpu:aarch64"],
     target_settings = [":python_version_is_3_13", ":freethreaded_is_true"],
     toolchain = "@python_3_13_aarch64_apple_darwin_freethreaded//:runtime",
     toolchain_type = "@bazel_tools//tools/python:toolchain_type",
@@ -661,7 +661,7 @@ toolchain(
 
 toolchain(
     name = "python_3_13_aarch64_apple_darwin_freethreaded_py_cc",
-    target_compatible_with = ["@platforms//os:macos", "@platforms//cpu:aarch64"],
+    target_compatible_with = ["@platforms//os:osx", "@platforms//cpu:aarch64"],
     target_settings = [":python_version_is_3_13", ":freethreaded_is_true"],
     toolchain = "@python_3_13_aarch64_apple_darwin_freethreaded//:py_cc_toolchain",
     toolchain_type = "@rules_python//python/cc:toolchain_type",
@@ -669,7 +669,7 @@ toolchain(
 
 toolchain(
     name = "python_3_13_aarch64_apple_darwin_freethreaded_pbs_archive",
-    target_compatible_with = ["@platforms//os:macos", "@platforms//cpu:aarch64"],
+    target_compatible_with = ["@platforms//os:osx", "@platforms//cpu:aarch64"],
     target_settings = [":python_version_is_3_13", ":freethreaded_is_true"],
     toolchain = "@python_3_13_aarch64_apple_darwin_freethreaded//:pbs_archive",
     toolchain_type = "@rules_py//py/private/toolchain:pbs_archive_toolchain_type",
@@ -677,7 +677,7 @@ toolchain(
 
 toolchain(
     name = "python_3_13_aarch64_apple_darwin_freethreaded_exec_tools",
-    exec_compatible_with = ["@platforms//os:macos", "@platforms//cpu:aarch64"],
+    exec_compatible_with = ["@platforms//os:osx", "@platforms//cpu:aarch64"],
     target_settings = [":python_version_is_3_13", ":freethreaded_is_true"],
     toolchain = "@python_3_13_aarch64_apple_darwin_freethreaded//:exec_runtime",
     toolchain_type = "@rules_py//py/private/toolchain:exec_tools_toolchain_type",
@@ -744,7 +744,7 @@ toolchain(
 
 toolchain(
     name = "python_3_13_x86_64_apple_darwin_freethreaded",
-    target_compatible_with = ["@platforms//os:macos", "@platforms//cpu:x86_64"],
+    target_compatible_with = ["@platforms//os:osx", "@platforms//cpu:x86_64"],
     target_settings = [":python_version_is_3_13", ":freethreaded_is_true"],
     toolchain = "@python_3_13_x86_64_apple_darwin_freethreaded//:runtime",
     toolchain_type = "@bazel_tools//tools/python:toolchain_type",
@@ -752,7 +752,7 @@ toolchain(
 
 toolchain(
     name = "python_3_13_x86_64_apple_darwin_freethreaded_py_cc",
-    target_compatible_with = ["@platforms//os:macos", "@platforms//cpu:x86_64"],
+    target_compatible_with = ["@platforms//os:osx", "@platforms//cpu:x86_64"],
     target_settings = [":python_version_is_3_13", ":freethreaded_is_true"],
     toolchain = "@python_3_13_x86_64_apple_darwin_freethreaded//:py_cc_toolchain",
     toolchain_type = "@rules_python//python/cc:toolchain_type",
@@ -760,7 +760,7 @@ toolchain(
 
 toolchain(
     name = "python_3_13_x86_64_apple_darwin_freethreaded_pbs_archive",
-    target_compatible_with = ["@platforms//os:macos", "@platforms//cpu:x86_64"],
+    target_compatible_with = ["@platforms//os:osx", "@platforms//cpu:x86_64"],
     target_settings = [":python_version_is_3_13", ":freethreaded_is_true"],
     toolchain = "@python_3_13_x86_64_apple_darwin_freethreaded//:pbs_archive",
     toolchain_type = "@rules_py//py/private/toolchain:pbs_archive_toolchain_type",
@@ -768,7 +768,7 @@ toolchain(
 
 toolchain(
     name = "python_3_13_x86_64_apple_darwin_freethreaded_exec_tools",
-    exec_compatible_with = ["@platforms//os:macos", "@platforms//cpu:x86_64"],
+    exec_compatible_with = ["@platforms//os:osx", "@platforms//cpu:x86_64"],
     target_settings = [":python_version_is_3_13", ":freethreaded_is_true"],
     toolchain = "@python_3_13_x86_64_apple_darwin_freethreaded//:exec_runtime",
     toolchain_type = "@rules_py//py/private/toolchain:exec_tools_toolchain_type",
@@ -934,7 +934,7 @@ toolchain(
 
 toolchain(
     name = "zz_python_3_13_aarch64_apple_darwin_exec_tools_fallback",
-    exec_compatible_with = ["@platforms//os:macos", "@platforms//cpu:aarch64"],
+    exec_compatible_with = ["@platforms//os:osx", "@platforms//cpu:aarch64"],
     toolchain = "@python_3_13_aarch64_apple_darwin//:exec_runtime",
     toolchain_type = "@rules_py//py/private/toolchain:exec_tools_toolchain_type",
 )
@@ -950,7 +950,7 @@ toolchain(
 
 toolchain(
     name = "zz_python_3_13_x86_64_apple_darwin_exec_tools_fallback",
-    exec_compatible_with = ["@platforms//os:macos", "@platforms//cpu:x86_64"],
+    exec_compatible_with = ["@platforms//os:osx", "@platforms//cpu:x86_64"],
     toolchain = "@python_3_13_x86_64_apple_darwin//:exec_runtime",
     toolchain_type = "@rules_py//py/private/toolchain:exec_tools_toolchain_type",
 )
