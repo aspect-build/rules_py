@@ -1,0 +1,4 @@
+exports_files(
+    ["gen.py"],
+    visibility = ["//py/tests/pyc/interop:__pkg__"],
+)

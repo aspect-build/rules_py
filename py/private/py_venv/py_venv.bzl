@@ -182,6 +182,23 @@ def _venv_providers(ctx, venv, import_dirs_info, venv_only, executable = None, i
         runfiles = runfiles.merge(ctx.runfiles(transitive_files = sources))
     if precompile == "pycache":
         runfiles = runfiles.merge(ctx.runfiles(transitive_files = pyc.all))
+    validations = [
+        type_check_action(
+            ctx,
+            srcs = ctx.files.srcs + getattr(ctx.files, "pyi_srcs", []),
+            transitive_sources = venv.transitive_sources,
+            transitive_pyi_files = venv.transitive_pyi_files,
+            import_dirs = import_dirs_info.import_dirs,
+            pyi_import_dirs = import_dirs_info.pyi_import_dirs,
+            srcs_on_path = not ctx.attr.isolated,
+        ),
+    ]
+    if precompile and precompile != "off":
+        validations.append(pyc.validations)
+    output_groups = {
+        PYC_OUTPUT_GROUP: pyc.all,
+        "_validation": depset(transitive = validations),
+    }
 
     # A binary or test may be a dep of another target, whose closure check
     # must see what this venv carries: its deps and what it materialized.
@@ -195,18 +212,7 @@ def _venv_providers(ctx, venv, import_dirs_info, venv_only, executable = None, i
         # Deliberately no PyInfo: a venv is a terminal artifact, not a source of imports.
         venv,
         import_dirs_info,
-        OutputGroupInfo(**{
-            PYC_OUTPUT_GROUP: pyc.all,
-            "_validation": type_check_action(
-                ctx,
-                srcs = ctx.files.srcs + getattr(ctx.files, "pyi_srcs", []),
-                transitive_sources = venv.transitive_sources,
-                transitive_pyi_files = venv.transitive_pyi_files,
-                import_dirs = import_dirs_info.import_dirs,
-                pyi_import_dirs = import_dirs_info.pyi_import_dirs,
-                srcs_on_path = not ctx.attr.isolated,
-            ),
-        }),
+        OutputGroupInfo(**output_groups),
         make_pyc_info(
             pyc,
             precompile = precompile,
