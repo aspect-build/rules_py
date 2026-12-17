@@ -1,0 +1,85 @@
+version = 1
+revision = 3
+requires-python = ">=3.11"
+conflicts = [[
+    { package = "forks", extra = "six-new" },
+    { package = "forks", extra = "six-old" },
+]]
+
+[[package]]
+name = "forks"
+version = "0.0.0"
+source = { virtual = "." }
+
+[package.optional-dependencies]
+six-new = [
+    { name = "html5lib" },
+    { name = "six", version = "1.16.0", source = { registry = "https://pypi.org/simple" } },
+]
+six-old = [
+    { name = "html5lib" },
+    { name = "six", version = "1.15.0", source = { registry = "https://pypi.org/simple" } },
+]
+
+[package.dev-dependencies]
+plain = [
+    { name = "html5lib" },
+]
+with-old = [
+    { name = "forks" },
+    { name = "forks", extra = ["six-old"], marker = "extra == 'extra-5-forks-six-old'" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "html5lib", marker = "extra == 'six-new'", specifier = "==1.1" },
+    { name = "html5lib", marker = "extra == 'six-old'", specifier = "==1.1" },
+    { name = "six", marker = "extra == 'six-new'", specifier = "==1.16.0" },
+    { name = "six", marker = "extra == 'six-old'", specifier = "==1.15.0" },
+]
+provides-extras = ["six-new", "six-old"]
+
+[package.metadata.requires-dev]
+plain = [{ name = "html5lib", specifier = "==1.1" }]
+with-old = [{ name = "forks", extras = ["six-old"] }]
+
+[[package]]
+name = "html5lib"
+version = "1.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "six", version = "1.15.0", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'extra-5-forks-six-old'" },
+    { name = "six", version = "1.16.0", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'extra-5-forks-six-new' or extra != 'extra-5-forks-six-old'" },
+    { name = "webencodings" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/ac/b6/b55c3f49042f1df3dcd422b7f224f939892ee94f22abcf503a9b7339eaf2/html5lib-1.1.tar.gz", hash = "sha256:b2e5b40261e20f354d198eae92afc10d750afb487ed5e50f9c4eaf07c184146f", size = 272215, upload-time = "2020-06-22T23:32:38.834Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/6c/dd/a834df6482147d48e225a49515aabc28974ad5a4ca3215c18a882565b028/html5lib-1.1-py2.py3-none-any.whl", hash = "sha256:0d78f8fde1c230e99fe37986a60526d7049ed4bf8a9fadbad5f00e22e58e041d", size = 112173, upload-time = "2020-06-22T23:32:36.781Z" },
+]
+
+[[package]]
+name = "six"
+version = "1.15.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/6b/34/415834bfdafca3c5f451532e8a8d9ba89a21c9743a0c59fbd0205c7f9426/six-1.15.0.tar.gz", hash = "sha256:30639c035cdb23534cd4aa2dd52c3bf48f06e5f4a941509c8bafd8ce11080259", size = 33917, upload-time = "2020-05-21T15:25:55.142Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ee/ff/48bde5c0f013094d729fe4b0316ba2a24774b3ff1c52d924a8a4cb04078a/six-1.15.0-py2.py3-none-any.whl", hash = "sha256:8b74bedcbbbaca38ff6d7491d76f2b06b3592611af620f8426e82dddb04a5ced", size = 10963, upload-time = "2020-05-21T15:25:54.177Z" },
+]
+
+[[package]]
+name = "six"
+version = "1.16.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/71/39/171f1c67cd00715f190ba0b100d606d440a28c93c7714febeca8b79af85e/six-1.16.0.tar.gz", hash = "sha256:1e61c37477a1626458e36f7b1d82aa5c9b094fa4802892072e49de9c60c4c926", size = 34041, upload-time = "2021-05-05T14:18:18.379Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/d9/5a/e7c31adbe875f2abbb91bd84cf2dc52d792b5a01506781dbcf25c91daf11/six-1.16.0-py2.py3-none-any.whl", hash = "sha256:8abb2f1d86890a2dfb989f9a77cfcfd3e47c2a354b01111771326f8aa26e0254", size = 11053, upload-time = "2021-05-05T14:18:17.237Z" },
+]
+
+[[package]]
+name = "webencodings"
+version = "0.6.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/d5/a0/8fd707bcb776a7be556bad06a2ea5fb9bd519df78ef8e26f70ccf0f38bff/webencodings-0.6.1.tar.gz", hash = "sha256:565f9ad031c702dae404e27a099e3e09186a3ab1b9520f06d215502b651fd910", size = 15001, upload-time = "2026-08-15T14:22:57.549Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/77/c6/040cbc72480d789a5f40d63fb484d3106554c4dfa2d2b70ad5022057750f/webencodings-0.6.1-py3-none-any.whl", hash = "sha256:7fab6269c8bf237c657876b52058ccb182e861518d1c695c1a9aaa8c1c105d5b", size = 8745, upload-time = "2026-08-15T14:22:56.31Z" },
+]
