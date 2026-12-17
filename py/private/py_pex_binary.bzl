@@ -22,7 +22,7 @@ py_pex_binary(
 
 load("@bazel_lib//lib:paths.bzl", "to_rlocation_path")
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
-load("//py/private:providers.bzl", "PyWheelsInfo")
+load("//py/private:providers.bzl", "PyWheelsInfo", "site_packages_subdir_of")
 load("//py/private:py_info.bzl", "PyInfo")
 load("//py/private:pyc.bzl", "PycInfo")
 load("//py/private:scie.bzl", "scie_platform_for_triple")
@@ -211,11 +211,10 @@ _closure_aspect = _closure_aspect_def(scie = False)
 _scie_closure_aspect = _closure_aspect_def(scie = True)
 
 def _dep_arg(wheel):
-    # pex `--dependency` wants the exec-root site-packages dir. Graft the
-    # trailing `lib/<pyver>/site-packages` (copied verbatim from the producer's
-    # site_packages_rfpath) onto the install tree; one dist per tree.
-    suffix = "/".join(wheel.site_packages_rfpath.rsplit("/", 3)[1:])
-    return "--dependency={}/{}".format(wheel.install_tree.path, suffix)
+    # pex `--dependency` wants the exec-root site-packages dir: one dist per tree.
+    path = wheel.install_tree.path
+    subdir = site_packages_subdir_of(wheel)
+    return "--dependency={}/{}".format(path, subdir) if subdir else "--dependency=" + path
 
 # The archive flavors science embeds, by the suffix python-build-standalone
 # names them with.
@@ -325,7 +324,7 @@ def _py_python_pex_impl(ctx):
     # file is not projected into a venv, so shipping it here would make the PEX
     # carry a file its venv counterpart deliberately drops.
     data_file_paths = {
-        w.install_tree.path + "/" + path: True
+        "/".join([part for part in [w.install_tree.path, getattr(w, "data_subdir", ""), path] if part]): True
         for w in wheels_list
         for path in getattr(w, "data_files", ())
         if path.split("/")[0] not in VENV_OWNED_ROOTS

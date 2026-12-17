@@ -268,13 +268,14 @@ bzl_library(
 )
 
 bzl_library(
-    name = "compression",
-    srcs = ["compression.bzl"],
+    name = "providers",
+    srcs = ["providers.bzl"],
+    deps = [":wheel_layout"],
 )
 
 bzl_library(
-    name = "providers",
-    srcs = ["providers.bzl"],
+    name = "compression",
+    srcs = ["compression.bzl"],
 )
 
 bzl_library(

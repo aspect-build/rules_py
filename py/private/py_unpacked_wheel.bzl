@@ -92,6 +92,7 @@ def _py_unpacked_wheel_impl(ctx):
             namespace_top_levels = ctx.attr.namespace_top_levels,
             namespace_entries = ctx.attr.namespace_entries,
             site_packages_rfpath = site_packages_rfpath,
+            site_packages_subdir = paths.join("lib", py_ver_dir, "site-packages"),
             console_scripts = ctx.attr.console_scripts,
             data_files = ctx.attr.data_files,
             # See whl_install rule for the rationale.

@@ -36,6 +36,7 @@ Bazel's action cache treats each piece independently (no tree-artifact
 + remote-exec materialisation surprises).
 """
 
+load("//py/private:providers.bzl", "site_packages_subdir_of")
 load("//py/private/toolchain:types.bzl", "EXEC_TOOLS_TOOLCHAIN")
 load(":toolchains_resolver.bzl", "resolve_venv_toolchain")
 load(":virtuals_resolvers.bzl", "enforce_collision_policy", "resolve_wheel_collisions")
@@ -271,7 +272,6 @@ def assemble_venv(
     )
     escape = tc.escape
     venv_to_runfiles_escape = tc.venv_to_runfiles_escape
-    wheel_py_ver = tc.wheel_py_ver
     site_packages_rel = tc.site_packages_rel
 
     declared = []  # accumulator for all outputs
@@ -316,8 +316,9 @@ def assemble_venv(
     # whole directory where one wheel owns it and a single file where wheels
     # share the directory, so contributors to a shared prefix directory union
     # instead of one shadowing the other (see `_collapse_data_projection`).
-    # The install-tree root is the wheel's site-packages rfpath minus its fixed
-    # `lib/<pyver>/site-packages` suffix.
+    # The install-tree root is the owning record's site-packages rfpath minus
+    # its site-packages directory (see `site_packages_subdir_of`), plus the
+    # record's data directory.
     #
     # Gap: PEP 427's sibling `scripts` category is not projected. Those files
     # land in the install tree's `bin/`, which venv assembly owns.
@@ -326,11 +327,11 @@ def assemble_venv(
         out = ctx.actions.declare_symlink(venv_name + "/" + datapath)
         install_root = install_root_by_sp.get(wheel_site_pkgs)
         if install_root == None:
-            # Strip the three suffix segments rather than a `wheel_py_ver`-formatted
-            # string: a record's producer need not share this venv's interpreter
-            # minor, and `python3.9` vs `python3.10` differ in length, so a
-            # length-based slice would silently mis-cut into the repo path.
-            install_root = "/".join(wheel_site_pkgs.split("/")[:-3])
+            wheel = wheel_by_site_packages[wheel_site_pkgs]
+            subdir = site_packages_subdir_of(wheel)
+            prefix_root = wheel_site_pkgs[:-len(subdir) - 1] if subdir else wheel_site_pkgs
+            data_subdir = getattr(wheel, "data_subdir", "")
+            install_root = prefix_root + "/" + data_subdir if data_subdir else prefix_root
             install_root_by_sp[wheel_site_pkgs] = install_root
         target_path = (
             "../" * datapath.count("/") +
@@ -377,13 +378,15 @@ def assemble_venv(
         arguments.add("--collision-policy", package_collisions)
         trees = []
         for sp in group.site_packages_list:
-            tree = wheel_by_site_packages[sp].install_tree
+            wheel = wheel_by_site_packages[sp]
+            tree = wheel.install_tree
             trees.append(tree)
+            subdir = site_packages_subdir_of(wheel)
             arguments.add_all(
                 [tree],
                 expand_directories = False,
                 before_each = "--src",
-                format_each = "%s/lib/{}/site-packages/{}".format(wheel_py_ver, group.root),
+                format_each = "%s/{}/{}".format(subdir, group.root) if subdir else "%s/{}".format(group.root),
             )
         ctx.actions.run(
             mnemonic = "PySiteMerge",

@@ -309,6 +309,7 @@ def _whl_install(ctx):
             regular_roots = layout.regular_roots,
             native_roots = layout.native_roots,
             site_packages_rfpath = site_packages_rfpath,
+            site_packages_subdir = site_packages_rel,
             console_scripts = meta.console_scripts,
             # unpack.py's data-file manifest guard (above) fails the build if a
             # patch alters the data set, so this list always matches the tree.
