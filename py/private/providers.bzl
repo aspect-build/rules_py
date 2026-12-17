@@ -88,6 +88,31 @@ def _validate_data_files(data_files, site_packages_rfpath, install_tree):
                   "environment prefix. PEP 427 `.data/data/` paths must be relative " +
                   "and free of `.`/`..` components.").format(site_packages_rfpath, path))
 
+def _runfiles_path(file):
+    """The path of a file from the root of the runfiles tree."""
+    short_path = file.short_path
+    if short_path.startswith("../"):
+        return short_path[3:]
+    return "_main/" + short_path
+
+def site_packages_rfpath_of(install_tree, site_packages_subdir):
+    """The runfiles path of a wheel's site-packages inside its install tree.
+
+    A file of the main workspace lives under `_main` in the runfiles tree and
+    one of another repository under that repository's name, which is also how
+    `py_image_layer` places files.
+
+    Args:
+        install_tree: File. The directory artifact a wheel was installed into.
+        site_packages_subdir: str. Directory of the tree that holds
+            site-packages; empty when that is the root of the tree.
+
+    Returns:
+        The path of that directory from the root of the runfiles tree.
+    """
+    root = _runfiles_path(install_tree)
+    return root + "/" + site_packages_subdir if site_packages_subdir else root
+
 def make_wheel_record(
         *,
         site_packages_rfpath,

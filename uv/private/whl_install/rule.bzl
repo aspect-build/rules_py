@@ -2,7 +2,7 @@
 """
 
 load("//py/private:import_dirs_info.bzl", "ImportDirsInfo")
-load("//py/private:providers.bzl", "PyWheelsInfo", "make_wheel_record")
+load("//py/private:providers.bzl", "PyWheelsInfo", "make_wheel_record", "site_packages_rfpath_of")
 load("//py/private:py_info.bzl", "PyInfo")
 load("//py/private/toolchain:types.bzl", "EXEC_TOOLS_TOOLCHAIN", "PY_TOOLCHAIN")
 
@@ -256,17 +256,11 @@ def _whl_install(ctx):
     )
 
     # Runfiles-root-relative path to the install tree's site-packages.
-    # Derived from the same label components as `install_dir` above so the
-    # two can never drift apart.
     site_packages_rel = "lib/python{}.{}/site-packages".format(
         py_toolchain.interpreter_version_info.major,
         py_toolchain.interpreter_version_info.minor,
     )
-    site_packages_rfpath = "/".join([
-        segment
-        for segment in [ctx.label.repo_name, ctx.label.package, ctx.label.name + ".install"]
-        if segment
-    ] + [site_packages_rel])
+    site_packages_rfpath = site_packages_rfpath_of(install_dir, site_packages_rel)
 
     providers = [
         DefaultInfo(
