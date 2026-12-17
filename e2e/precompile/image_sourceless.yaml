@@ -1,0 +1,10 @@
+schemaVersion: 2.0.0
+
+commandTests:
+  - name: the app loads its modules as --@rules_py//py:precompile=sourceless ships them
+    exitCode: 0
+    command: /app
+    expectedOutput:
+      - "HELLO FROM GREET!"
+      - "greet loader=SourcelessFileLoader source=0 pycache=0"
+      - "legacy loader=SourceFileLoader source=1 pycache=1"

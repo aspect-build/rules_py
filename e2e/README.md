@@ -33,6 +33,14 @@ one module, split by Python version so neither side's toolchains shadow the othe
 rules_python's consumer rules (`current_py_toolchain`, `py_console_script_binary`,
 `py_zipapp_binary`, a pip hub) on rules_py-provisioned interpreters everywhere else.
 
+`precompile` runs its `//...` once per `--@rules_py//py:precompile` mode (CI's
+default run covers `off`, its `test.sh` the other two) and checks what each mode
+ships at runtime: the loaders a binary, its image and explicit-mode tests report,
+tests that still find their tests by file name under `sourceless`, the pex refusing
+a sourceless binary, `bazel coverage` of a sourceless test, and the checked-hash
+validation of bytecode reused from rules_python. It needs a module of its own for
+the `@rules_python` libraries that precompile themselves.
+
 `rules-python-provider-compat` is separate because it needs a module-wide flag the
 workspace above must not carry: its `.bazelrc` turns on the rules_python provider
 compatibility layer, so rules_python `py_*` targets can depend on a rules_py `py_library`.
