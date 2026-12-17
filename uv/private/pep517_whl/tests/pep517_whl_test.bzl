@@ -6,6 +6,7 @@ build to verify the env wiring.
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
+load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@rules_cc//cc:action_names.bzl", "ACTION_NAMES")
 load("@rules_cc//cc:cc_toolchain_config_lib.bzl", "env_entry", "env_set", "feature", "flag_group", "flag_set", "tool_path")
 load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
@@ -142,6 +143,53 @@ def _execroot_collision_test_impl(ctx):
 pep517_native_whl_execroot_collision_test = analysistest.make(
     _execroot_collision_test_impl,
     expect_failure = True,
+)
+
+def _dep_group_probe_toolchain_impl(ctx):
+    return [platform_common.TemplateVariableInfo({
+        ctx.attr.variable: ctx.attr._dep_group[BuildSettingInfo].value or "<none>",
+    })]
+
+dep_group_probe_toolchain = rule(
+    implementation = _dep_group_probe_toolchain_impl,
+    doc = "Exports the dep_group it was configured with as the make-variable `variable`.",
+    attrs = {
+        "variable": attr.string(mandatory = True),
+        "_dep_group": attr.label(default = "//uv/private/constraints/dep_group:dep_group"),
+    },
+)
+
+def _build_toolchains_dep_group_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    build_actions = [a for a in target.actions if a.mnemonic == "PySdistNativeBuild"]
+    asserts.equals(env, 1, len(build_actions), "expected exactly one PySdistNativeBuild action")
+    if build_actions:
+        action_env = build_actions[0].env
+        asserts.equals(
+            env,
+            "wheels",
+            action_env.get("TOOLCHAINS_GROUP"),
+            "`toolchains` is configured with the wheel's dep_group",
+        )
+        asserts.equals(
+            env,
+            "<none>",
+            action_env.get("BUILD_TOOLCHAINS_GROUP"),
+            "`build_toolchains` must be configured with the inherited dep_group, " +
+            "not the one the consuming target set, so build toolchains and their " +
+            "exec tools are shared across dependency groups",
+        )
+    return analysistest.end(env)
+
+# A terminal that sets dep_group records the inherited value ("" here) as the
+# baseline; this reproduces the configuration it hands to a source-built wheel.
+pep517_native_whl_build_toolchains_dep_group_test = analysistest.make(
+    _build_toolchains_dep_group_test_impl,
+    config_settings = {
+        "@@//uv/private/constraints/dep_group:baseline": "",
+        "@@//uv/private/constraints/dep_group:dep_group": "wheels",
+    },
 )
 
 def _fake_runtime(short_path):
