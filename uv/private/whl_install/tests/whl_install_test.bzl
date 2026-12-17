@@ -1,6 +1,7 @@
 """Unit + analysis tests for whl_install wheel selection and metadata."""
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
+load("//py:defs.bzl", "py_test")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("//py/private:providers.bzl", "PyWheelsInfo")
 load("//py/tools/unpack:exclude_glob_test_vectors.bzl", "CACHE_SOURCE_VECTORS", "EXCLUDE_GLOB_VECTORS", "RECORD_PATH_EXCLUDE_VECTORS")
@@ -1219,4 +1220,51 @@ def whl_install_suite():
     unittest.suite(
         "data_directory_tests",
         data_directory_test,
+    )
+
+
+def main_workspace_import_suite(name):
+    """A wheel installed by a whl_install of the main workspace, imported from a venv.
+
+    The wheel itself is zipped by the genrule of the same name prefix in the BUILD file.
+
+    Args:
+        name: prefix for the generated targets.
+    """
+    fixture = "__main_workspace_import"
+    write_file(
+        name = fixture + "_module",
+        testonly = True,
+        out = fixture + "/demo/__init__.py",
+        content = ["NAME = 'demo'\n"],
+    )
+    write_file(
+        name = fixture + "_metadata",
+        testonly = True,
+        out = fixture + "/demo-1.0.dist-info/METADATA",
+        content = [
+            "Metadata-Version: 2.1\n",
+            "Name: demo\n",
+            "Version: 1.0\n",
+        ],
+    )
+    whl_dist(
+        name = fixture + "_dist",
+        testonly = True,
+        src = ":" + fixture + "_wheel",
+        top_levels = [
+            "demo",
+            "demo-1.0.dist-info",
+        ],
+    )
+    whl_install(
+        name = fixture + "_install",
+        testonly = True,
+        src = ":" + fixture + "_dist",
+    )
+    py_test(
+        name = name + "_test",
+        srcs = ["main_workspace_import_test.py"],
+        main = "main_workspace_import_test.py",
+        deps = [":" + fixture + "_install"],
     )
