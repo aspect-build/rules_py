@@ -1,0 +1,38 @@
+load("@rules_py//py:defs.bzl", "py_library", "py_test")
+
+py_library(
+    name = "init",
+    srcs = ["__init__.py"],
+    imports = [".."],
+)
+
+# orders and customers import each other inside functions: a cycle Python
+# never runs at import time, kept out of the graph as lazy_deps.
+py_library(
+    name = "orders",
+    srcs = ["orders.py"],
+    lazy_deps = [":customers"],
+    type_deps = [":types"],
+    deps = [":init"],
+)
+
+py_library(
+    name = "customers",
+    srcs = ["customers.py"],
+    lazy_deps = [":orders"],
+    deps = [":init"],
+)
+
+# Imported only under `if TYPE_CHECKING:`; type checkers see it, runs do not.
+py_library(
+    name = "types",
+    srcs = ["types.py"],
+    deps = [":init"],
+)
+
+# Depends on orders alone: customers comes from its lazy_deps.
+py_test(
+    name = "shop_test",
+    srcs = ["shop_test.py"],
+    deps = [":orders"],
+)

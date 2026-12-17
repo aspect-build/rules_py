@@ -614,6 +614,7 @@ For detailed migration guidance, see [docs/migrating.md](docs/migrating.md).
 
 - [Dependency resolution with `uv`](docs/uv.md)
 - [Virtual dependencies](docs/virtual_deps.md)
+- [Lazy and type-only dependencies](docs/lazy_deps.md)
 - [Type checking](docs/type-checking.md)
 - [Interpreter configuration](docs/interpreter.md)
 - [Python version project scoping (experimental)](docs/python-version-project-scope.md)
