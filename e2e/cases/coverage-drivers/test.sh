@@ -93,6 +93,7 @@ check_subprocess() {
 }
 
 check_coverage //coverage-drivers:coverage_pytest_test bazel-testlogs/coverage-drivers/coverage_pytest_test/coverage.dat
+check_no_branches bazel-testlogs/coverage-drivers/coverage_pytest_test/coverage.dat
 check_coverage //coverage-drivers:coverage_pytest_codegen_test bazel-testlogs/coverage-drivers/coverage_pytest_codegen_test/coverage.dat
 check_coverage //coverage-drivers:coverage_pytest_chdir_test bazel-testlogs/coverage-drivers/coverage_pytest_chdir_test/coverage.dat
 # chdir_data/pyproject.toml is only found if coverage starts after the chdir.
@@ -112,6 +113,10 @@ for driver in pytest unittest; do
 done
 for driver in pytest unittest; do
     check_coverage "//coverage-drivers:coverage_${driver}_subprocess_test" "bazel-testlogs/coverage-drivers/coverage_${driver}_subprocess_test/coverage.dat"
+    check_subprocess "bazel-testlogs/coverage-drivers/coverage_${driver}_subprocess_test/coverage.dat"
+    # The subprocess measures branches too, or its data would not combine.
+    check_coverage "//coverage-drivers:coverage_${driver}_subprocess_test" "bazel-testlogs/coverage-drivers/coverage_${driver}_subprocess_test/coverage.dat" --test_env=RULES_PY_COVERAGE_BRANCH=1
+    check_branches "bazel-testlogs/coverage-drivers/coverage_${driver}_subprocess_test/coverage.dat"
     check_subprocess "bazel-testlogs/coverage-drivers/coverage_${driver}_subprocess_test/coverage.dat"
 done
 # Too large for COVERAGE_PROCESS_CONFIG, the config reaches the subprocess in a file.
