@@ -1,0 +1,35 @@
+load(
+    "//py:defs.bzl",
+    "py_binary",
+    "py_image_layer",
+)
+load(
+    ":rules.bzl",
+    "annotated_lib",
+    "annotated_lib_test",
+)
+
+package(default_testonly = True)
+
+annotated_lib(
+    name = "annotated",
+    srcs = ["annotated.py"],
+    data = {"note.txt": "not a label"},
+)
+
+py_binary(
+    name = "bin",
+    srcs = ["main.py"],
+    main = "main.py",
+    deps = [":annotated"],
+)
+
+py_image_layer(
+    name = "layers",
+    binary = ":bin",
+)
+
+annotated_lib_test(
+    name = "annotated_lib_test",
+    target_under_test = ":layers",
+)
