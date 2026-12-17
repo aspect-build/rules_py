@@ -1,0 +1,13 @@
+load("//py:defs.bzl", "py_library")
+
+exports_files([
+    "deep_entry.py",
+    "entry.py",
+])
+
+py_library(
+    name = "deep_entry_lib",
+    testonly = True,
+    srcs = ["deep_entry.py"],
+    visibility = ["//py/tests/pyc/sourceless:__pkg__"],
+)

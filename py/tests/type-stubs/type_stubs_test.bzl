@@ -68,7 +68,7 @@ def _launcher_stubs_test_impl(ctx):
     asserts.false(env, _has(_basenames(target[PyInfo].transitive_sources), ".pyi"))
     paths = _runfile_paths(target)
     asserts.false(env, _has(paths, ".pyi"), "launcher runfiles carry no stubs")
-    asserts.true(env, _has(paths, "/stubby.py"), "resolved runtime sources still travel")
+    asserts.true(env, _has(paths, "/stubby.py") or _has(paths, "/stubby.pyc"), "the resolved runtime still travels, as source or, under sourceless, as bytecode")
     return analysistest.end(env)
 
 launcher_stubs_test = analysistest.make(_launcher_stubs_test_impl)
