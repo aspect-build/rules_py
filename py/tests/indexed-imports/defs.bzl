@@ -2,9 +2,9 @@
 
 load("//py/private:providers.bzl", "PyWheelsInfo", "make_wheel_record")
 load("//py/private:py_info.bzl", "PyInfo")
+load("//py/private:wheel_layout.bzl", "derive_layout")
 load("//py/private/toolchain:types.bzl", "PY_TOOLCHAIN")
 load("//py/tests:flag_transition_test.bzl", "make_flag_transition_test")
-load("//uv/private/whl_install:metadata.bzl", "derive_layout")
 
 indexed_imports_test = make_flag_transition_test(
     str(Label("//py:experimental_indexed_imports")),

@@ -257,6 +257,16 @@ bzl_library(
     ],
 )
 
+# keep
+bzl_library(
+    name = "wheel_layout",
+    srcs = ["wheel_layout.bzl"],
+    visibility = [
+        "//py:__subpackages__",
+        "//uv:__subpackages__",
+    ],
+)
+
 bzl_library(
     name = "compression",
     srcs = ["compression.bzl"],
