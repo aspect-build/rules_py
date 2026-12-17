@@ -84,7 +84,7 @@ def _python_transition_base(settings, attr, validate):
     acc = {
         _FREETHREADED_FLAG: freethreaded,
         _PYTHON_VERSION_FLAG: ours,
-        # Only `py_venv` carries the attr; other rules inherit the group.
+        # `py_venv`, `py_binary`, and `py_test` carry the attr; other rules inherit the group.
         _DEP_GROUP_FLAG: getattr(attr, "dep_group", "") or settings[_DEP_GROUP_FLAG],
 
         # Keep rules_python names alive

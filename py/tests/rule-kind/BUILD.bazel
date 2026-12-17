@@ -1,0 +1,158 @@
+load("//py:defs.bzl", "py_binary", "py_library", "py_pytest_test", "py_test", "py_unittest_test")
+load(":rule_kind_test.bzl", "config_probe_library", "rule_kind_test")
+
+package(default_testonly = True)
+
+py_library(
+    name = "lib",
+    srcs = ["lib.py"],
+)
+
+py_library(
+    name = "stub",
+    srcs = ["stub.py"],
+)
+
+config_setting(
+    name = "is_custom_group",
+    flag_values = {
+        "//uv/private/constraints/dep_group:dep_group": "custom_group",
+    },
+)
+
+config_probe_library(
+    name = "probe_data",
+)
+
+config_probe_library(
+    name = "probe_dep",
+)
+
+config_probe_library(
+    name = "probe_pyi_dep",
+)
+
+py_binary(
+    name = "_bin",
+    srcs = ["main.py"],
+    expose_venv_link = True,
+    main = "main.py",
+    pyi_deps = [":stub"],
+    tags = ["manual"],
+    deps = [":lib"],
+)
+
+py_binary(
+    name = "_bin_transitioned",
+    srcs = ["main.py"],
+    data = [":probe_data"],
+    dep_group = "custom_group",
+    freethreaded = True,
+    main = "main.py",
+    pyi_deps = select({
+        ":is_custom_group": [":probe_pyi_dep"],
+    }),
+    python_version = "3.13",
+    tags = ["manual"],
+    deps = select({
+        ":is_custom_group": [":probe_dep"],
+    }),
+)
+
+py_test(
+    name = "_test_transitioned",
+    srcs = ["main.py"],
+    data = [":probe_data"],
+    dep_group = "custom_group",
+    freethreaded = True,
+    main = "main.py",
+    pyi_deps = select({
+        ":is_custom_group": [":probe_pyi_dep"],
+    }),
+    python_version = "3.13",
+    tags = ["manual"],
+    deps = select({
+        ":is_custom_group": [":probe_dep"],
+    }),
+)
+
+py_test(
+    name = "_test",
+    srcs = ["main.py"],
+    main = "main.py",
+    pyi_deps = [":stub"],
+    tags = ["manual"],
+    deps = [":lib"],
+)
+
+py_pytest_test(
+    name = "_pytest_test",
+    srcs = ["main.py"],
+    tags = ["manual"],
+    deps = [":lib"],
+)
+
+py_unittest_test(
+    name = "_unittest_test",
+    srcs = ["main.py"],
+    tags = ["manual"],
+    deps = [":lib"],
+)
+
+rule_kind_test(
+    name = "py_binary_rule_kind_test",
+    expected_deps = ["lib"],
+    expected_kind = "py_binary",
+    expected_pyi_deps = ["stub"],
+    target_under_test = ":_bin",
+)
+
+rule_kind_test(
+    name = "py_binary_transitioned_deps_test",
+    expect_data_matches_caller = True,
+    expected_dep_config = "3.13:True:custom_group",
+    expected_deps = ["probe_dep"],
+    expected_kind = "py_binary",
+    expected_pyi_dep_config = "3.13:True:custom_group",
+    expected_pyi_deps = ["probe_pyi_dep"],
+    target_under_test = ":_bin_transitioned",
+)
+
+rule_kind_test(
+    name = "py_test_transitioned_deps_test",
+    expect_data_matches_caller = True,
+    expected_dep_config = "3.13:True:custom_group",
+    expected_deps = ["probe_dep"],
+    expected_kind = "py_test",
+    expected_pyi_dep_config = "3.13:True:custom_group",
+    expected_pyi_deps = ["probe_pyi_dep"],
+    target_under_test = ":_test_transitioned",
+)
+
+rule_kind_test(
+    name = "py_test_rule_kind_test",
+    expected_deps = ["lib"],
+    expected_kind = "py_test",
+    expected_pyi_deps = ["stub"],
+    target_under_test = ":_test",
+)
+
+rule_kind_test(
+    name = "py_pytest_test_rule_kind_test",
+    expected_deps = ["lib"],
+    expected_kind = "py_test",
+    target_under_test = ":_pytest_test",
+)
+
+rule_kind_test(
+    name = "py_unittest_test_rule_kind_test",
+    expected_deps = ["lib"],
+    expected_kind = "py_test",
+    target_under_test = ":_unittest_test",
+)
+
+rule_kind_test(
+    name = "py_venv_link_rule_kind_test",
+    expected_kind = "py_venv_exec",
+    target_under_test = ":_bin.venv_link",
+)
