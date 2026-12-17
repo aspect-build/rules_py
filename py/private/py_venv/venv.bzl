@@ -78,6 +78,8 @@ _CONSOLE_SCRIPTS_PATH_LINE = (
     "else _venv_bin + os.pathsep + _path; del _venv_bin, _path"
 )
 
+_VIRTUAL_ENV_LINE = "import os, sys; os.environ[\"VIRTUAL_ENV\"] = sys.prefix"
+
 def _dict_to_exports(env):
     return ["export %s=\"%s\"" % (k, v) for (k, v) in env.items()]
 
@@ -447,6 +449,7 @@ def assemble_venv(
         declared.append(windows_long_paths_module)
         startup_pth_lines.append("import {name}; {name}.install()".format(name = _WINDOWS_LONG_PATHS_MODULE))
     startup_pth_lines.append(_CONSOLE_SCRIPTS_PATH_LINE)
+    startup_pth_lines.append(_VIRTUAL_ENV_LINE)
 
     site_packages_pth_file = ctx.actions.declare_file(
         "{}/{}.pth".format(site_packages_rel, venv_stem),
