@@ -248,9 +248,9 @@ Python source, import-path, and virtual-dependency information for a target's de
 | Name  | Description |
 | :------------- | :------------- |
 | <a id="PyInfo-transitive_sources"></a>transitive_sources |  depset[File] — postorder depset of first-party `.py` sources in the transitive closure.    |
-| <a id="PyInfo-transitive_pyi_files"></a>transitive_pyi_files |  depset[File] — postorder depset of files needed only for type checking: `.pyi` type stubs in the transitive closure, plus the sources and stubs of any `pyi_deps`.    |
+| <a id="PyInfo-transitive_pyi_files"></a>transitive_pyi_files |  depset[File] — postorder depset of files needed only for type checking: `.pyi` type stubs in the transitive closure, plus the sources and stubs of any `type_deps`.    |
 | <a id="PyInfo-imports"></a>imports |  depset[str] — import roots to place on `sys.path` (rlocation-root-relative).    |
-| <a id="PyInfo-pyi_imports"></a>pyi_imports |  depset[str] — import roots needed only for type checking, from `pyi_deps` in the transitive closure. Optional: providers built without it are read as empty.    |
+| <a id="PyInfo-pyi_imports"></a>pyi_imports |  depset[str] — import roots needed only for type checking, from `type_deps` in the transitive closure. Optional: providers built without it are read as empty.    |
 | <a id="PyInfo-virtual_dependencies"></a>virtual_dependencies |  depset[str] — names of required virtual dependencies, independent of their resolution status.    |
 | <a id="PyInfo-virtual_resolutions"></a>virtual_resolutions |  depset[struct(virtual, target)] — virtual-dependency-name to concrete-target resolutions.    |
 
@@ -399,7 +399,7 @@ py_binary(<a href="#py_binary-name">name</a>, <a href="#py_binary-srcs">srcs</a>
 Build and run a Python binary.
 
 Splits the call into a sibling `py_venv` (which carries srcs / deps
-/ pyi_deps / imports / virtual_deps / resolutions / package_collisions /
+/ type_deps / imports / virtual_deps / resolutions / package_collisions /
 include_*_site_packages / indexed_imports / interpreter_options) plus a thin launcher
 rule that exec's that venv's interpreter. Set `expose_venv = True`
 to make the sibling a first-class `:{name}.venv` target — runnable
@@ -528,7 +528,7 @@ the node of the library it stands for, or to `@rules_py//py:no_lazy_graph`.
 | :------------- | :------------- | :------------- |
 | <a id="py_library-name"></a>name |  Name of the library.   |  none |
 | <a id="py_library-lazy_deps"></a>lazy_deps |  Libraries imported inside function bodies, which may form cycles with this one. Until materialization can follow one lazy edge to the next, list the transitive closure: if `:b` lazily imports `:c`, a library that lazily imports `:b` lists both.   |  `[]` |
-| <a id="py_library-kwargs"></a>kwargs |  Attributes of the `py_library` rule: `srcs`, `deps`, `pyi_deps`, `pyi_srcs`, `data`, `imports`, `resolutions`, `type_check`, `virtual_deps` and the common attributes.   |  none |
+| <a id="py_library-kwargs"></a>kwargs |  Attributes of the `py_library` rule: `srcs`, `deps`, `type_deps`, `pyi_srcs`, `data`, `imports`, `resolutions`, `type_check`, `virtual_deps` and the common attributes.   |  none |
 
 
 <a id="py_pytest_main"></a>

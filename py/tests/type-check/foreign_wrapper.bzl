@@ -125,3 +125,15 @@ foreign_string_pyi_deps_library = rule(
     },
     provides = [RulesPythonPyInfo],
 )
+
+foreign_string_type_deps_library = rule(
+    implementation = _non_label_dep_attr_impl,
+    attrs = {
+        "source": attr.label(
+            mandatory = True,
+            providers = [RulesPythonPyInfo],
+        ),
+        "type_deps": attr.string(mandatory = True),
+    },
+    provides = [RulesPythonPyInfo],
+)
