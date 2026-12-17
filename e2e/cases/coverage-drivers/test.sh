@@ -17,14 +17,16 @@ cd "$(dirname "$0")/.."  # e2e/cases workspace root
 
 BAZEL="${BAZEL:-bazel}"
 
+# Extra arguments go to `bazel coverage`.
 check_coverage() {
     local target="$1"
     local datfile="$2"
+    shift 2
 
     echo "== bazel coverage ${target} =="
     # ^//coverage-drivers instruments this case's own sources (foo.py + the test
     # src) and excludes the @pypi_coverage_drivers wheels.
-    "$BAZEL" coverage --instrumentation_filter=^//coverage-drivers "${target}"
+    "$BAZEL" coverage --instrumentation_filter=^//coverage-drivers "$@" "${target}"
 
     [[ -s "${datfile}" ]] || {
         echo "FAIL: coverage data missing or empty: ${datfile}" >&2
@@ -58,7 +60,8 @@ check_coverage() {
     echo "OK: ${target} emitted LCOV with foo.py coverage and the expected fixups."
 }
 
-# Only a config file read by coverage enables branch coverage.
+# Only a config file read by coverage, or RULES_PY_COVERAGE_BRANCH=1, enables
+# branch coverage.
 check_branches() {
     local datfile="$1"
 
@@ -67,6 +70,15 @@ check_branches() {
         cat "${datfile}" >&2
         exit 1
     }
+}
+
+check_no_branches() {
+    local datfile="$1"
+
+    if grep -q '^BRDA:' "${datfile}"; then
+        echo "FAIL: BRDA: records in ${datfile}, with no branch config and no RULES_PY_COVERAGE_BRANCH" >&2
+        exit 1
+    fi
 }
 
 # foo.absolute()'s negative branch (foo.py line 11) runs only in a subprocess.
@@ -92,6 +104,12 @@ for rc in data_file relative_files source source_dirs source_pkgs; do
     check_coverage "//coverage-drivers:coverage_pytest_rcfile_${rc}_test" "bazel-testlogs/coverage-drivers/coverage_pytest_rcfile_${rc}_test/coverage.dat"
 done
 check_coverage //coverage-drivers:coverage_unittest_test bazel-testlogs/coverage-drivers/coverage_unittest_test/coverage.dat
+check_no_branches bazel-testlogs/coverage-drivers/coverage_unittest_test/coverage.dat
+# Neither target has a coverage config: the environment alone turns branches on.
+for driver in pytest unittest; do
+    check_coverage "//coverage-drivers:coverage_${driver}_test" "bazel-testlogs/coverage-drivers/coverage_${driver}_test/coverage.dat" --test_env=RULES_PY_COVERAGE_BRANCH=1
+    check_branches "bazel-testlogs/coverage-drivers/coverage_${driver}_test/coverage.dat"
+done
 for driver in pytest unittest; do
     check_coverage "//coverage-drivers:coverage_${driver}_subprocess_test" "bazel-testlogs/coverage-drivers/coverage_${driver}_subprocess_test/coverage.dat"
     check_subprocess "bazel-testlogs/coverage-drivers/coverage_${driver}_subprocess_test/coverage.dat"
