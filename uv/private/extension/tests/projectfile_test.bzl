@@ -681,6 +681,34 @@ collect_activated_extras_conflict_groups_test = unittest.make(
     _collect_activated_extras_conflict_groups_test_impl,
 )
 
+def _collect_activated_extras_conflict_platform_split_test_impl(ctx):
+    """A conflicting group that locks a package at one version per platform keeps each under its own marker."""
+    env = unittest.begin(ctx)
+    fx = _conflict_torch_fixture()
+
+    _cfg_names, activated_extras = collect_activated_extras(
+        "//:pyproject.toml",
+        "lock",
+        fx.project_data,
+        fx.lock_data,
+        fx.default_versions,
+        fx.graph,
+        fx.package_versions,
+    )
+
+    def markers(dep, group):
+        return activated_extras.get(dep, {}).get(group, {}).get(dep)
+
+    asserts.equals(env, {'(sys_platform == "darwin")': 1}, markers(fx.torch_darwin, "cpu"))
+    asserts.equals(env, {'(sys_platform != "darwin")': 1}, markers(fx.torch_cpu, "cpu"))
+    asserts.equals(env, None, markers(fx.torch_cu129, "cpu"))
+
+    return unittest.end(env)
+
+collect_activated_extras_conflict_platform_split_test = unittest.make(
+    _collect_activated_extras_conflict_platform_split_test_impl,
+)
+
 def _collect_activated_extras_normalized_group_name_test_impl(ctx):
     env = unittest.begin(ctx)
 
@@ -878,6 +906,7 @@ def projectfile_test_suite():
         collect_activated_extras_conditional_cycle_test,
         collect_activated_extras_clause_rendering_collision_test,
         collect_activated_extras_conflict_groups_test,
+        collect_activated_extras_conflict_platform_split_test,
         collect_activated_extras_normalized_group_name_test,
         collect_activated_extras_conflict_virtual_root_test,
         collect_activated_extras_conflict_no_dep_groups_test,

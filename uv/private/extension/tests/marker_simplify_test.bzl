@@ -146,10 +146,41 @@ simplify_conflict_markers_test = unittest.make(
     _simplify_conflict_markers_test_impl,
 )
 
+def _simplify_conflict_markers_keeps_extra_labels_test_impl(ctx):
+    """A three-way fork between two optional extras and the default stays as uv wrote it for a group."""
+    env = unittest.begin(ctx)
+
+    project_data = {
+        "project": {
+            "name": "proj",
+            "optional-dependencies": {"cpu": ["lib"], "cu124": ["lib"]},
+        },
+        "dependency-groups": {"dev": ["proj[cu124]"]},
+    }
+    lock_data = {
+        "conflicts": [[
+            {"package": "proj", "extra": "cpu"},
+            {"package": "proj", "extra": "cu124"},
+        ]],
+    }
+    dev = conflict_group_extras(project_data, lock_data)["dev"]
+    cu124_edge = "extra == 'extra-4-proj-cu124'"
+    default_edge = "extra == 'extra-4-proj-cpu' or extra != 'extra-4-proj-cu124'"
+
+    asserts.equals(env, {cu124_edge: 1}, simplify_conflict_markers({cu124_edge: 1}, dev))
+    asserts.equals(env, {default_edge: 1}, simplify_conflict_markers({default_edge: 1}, dev))
+
+    return unittest.end(env)
+
+simplify_conflict_markers_keeps_extra_labels_test = unittest.make(
+    _simplify_conflict_markers_keeps_extra_labels_test_impl,
+)
+
 def marker_simplify_test_suite():
     unittest.suite(
         "marker_simplify_tests",
         simplify_extra_marker_test,
         conflict_group_extra_test,
         simplify_conflict_markers_test,
+        simplify_conflict_markers_keeps_extra_labels_test,
     )
