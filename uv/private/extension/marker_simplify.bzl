@@ -85,7 +85,7 @@ def conflict_group_extras(project_data, lock_data, configurations = None):
             (for example from `collect_activated_extras`). Configurations not
             declared in `[dependency-groups]` (such as a fallback project
             configuration or `default`) receive an empty routing extra so every
-            conflict label evaluates to inactive (`extra == L` is false and
+            group label evaluates to inactive (`extra == L` is false and
             `extra != L` is true).
 
     Returns:
@@ -137,7 +137,7 @@ def conflict_group_extras(project_data, lock_data, configurations = None):
     return result
 
 def _names_only_conflict_labels(marker, labels):
-    """Returns True if every `extra` term in a marker names a conflict label."""
+    """Returns True if every `extra` term in a marker names a group's conflict label."""
     tokens = tokenize(marker)
     found = False
     for i in range(len(tokens)):
@@ -149,7 +149,8 @@ def _names_only_conflict_labels(marker, labels):
             value = tokens[i - 2]
         else:
             return False
-        if not value.startswith('"') or value.strip('"') not in labels:
+        label = value.strip('"') if value.startswith('"') else None
+        if label == None or not label.startswith("group-") or label not in labels:
             return False
         found = True
     return found
@@ -164,9 +165,11 @@ def simplify_conflict_markers(markers, conflict):
     other label, and a conjunction of two labels (uv's "both active" fork)
     never holds. Environment terms are left for `decide_marker`.
 
-    Only markers whose `extra` terms all name routing labels are decided; a
-    marker that also names a package extra is returned unchanged, so the
-    extra-aware simplification downstream still sees it.
+    Only markers whose `extra` terms all name group routing labels are
+    decided. A marker that also names a package extra, or the routing label of
+    an optional extra, is returned unchanged: a group turns extras on through
+    `proj[x]` requirements, which this binding does not track, so the
+    extra-aware simplification downstream still sees them.
 
     Args:
         markers: A dictionary mapping marker strings to 1.
