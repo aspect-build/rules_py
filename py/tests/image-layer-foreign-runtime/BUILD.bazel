@@ -1,0 +1,112 @@
+load("//py:defs.bzl", "py_binary", "py_image_layer", "py_layer_tier", "py_test")
+load(
+    ":defs.bzl",
+    "foreign_leaf",
+    "foreign_wrapper_over_wheel",
+    "no_wheel_in_default_layer_inputs_test",
+    "opaque_compile_dep",
+)
+
+opaque_compile_dep(
+    name = "compile_descriptor",
+    artifact = "fake.proto.bin",
+)
+
+foreign_leaf(
+    name = "runfiles_only_foreign",
+    generated = "generated.py",
+    runtime = "hidden_runtime.py",
+    runtime_in_transitive_sources = False,
+    deps = [":compile_descriptor"],
+)
+
+foreign_leaf(
+    name = "transitive_sources_foreign",
+    generated = "generated.py",
+    runtime = "hidden_runtime.py",
+    runtime_in_transitive_sources = True,
+    deps = [":compile_descriptor"],
+)
+
+foreign_wrapper_over_wheel(
+    name = "wheel_wrapper_foreign",
+    own = "wrapper_own.py",
+    deps = ["@pypi//six"],
+)
+
+py_layer_tier(
+    name = "cheap_tier",
+    compression = {"interpreter": [
+        "gzip",
+        "1",
+    ]},
+    interpreter_group = "interpreter",
+)
+
+py_binary(
+    name = "runfiles_only_app",
+    srcs = ["app.py"],
+    main = "app.py",
+    tags = ["manual"],
+    deps = [":runfiles_only_foreign"],
+)
+
+py_image_layer(
+    name = "runfiles_only_layers",
+    binary = ":runfiles_only_app",
+    layer_tier = ":cheap_tier",
+    tags = ["manual"],
+)
+
+py_binary(
+    name = "transitive_sources_app",
+    srcs = ["app.py"],
+    main = "app.py",
+    tags = ["manual"],
+    deps = [":transitive_sources_foreign"],
+)
+
+py_image_layer(
+    name = "transitive_sources_layers",
+    binary = ":transitive_sources_app",
+    layer_tier = ":cheap_tier",
+    tags = ["manual"],
+)
+
+py_binary(
+    name = "wheel_wrapper_app",
+    srcs = ["app.py"],
+    main = "app.py",
+    tags = ["manual"],
+    deps = [":wheel_wrapper_foreign"],
+)
+
+py_image_layer(
+    name = "wheel_wrapper_layers",
+    binary = ":wheel_wrapper_app",
+    layer_tier = ":cheap_tier",
+    tags = ["manual"],
+)
+
+py_test(
+    name = "runfiles_only_fallback_test",
+    srcs = ["verify_layers_test.py"],
+    data = [":runfiles_only_layers"],
+    env = {"LAYERS": "$(rootpaths :runfiles_only_layers)"},
+    main = "verify_layers_test.py",
+    tags = ["skip-on-windows"],
+)
+
+py_test(
+    name = "transitive_sources_test",
+    srcs = ["verify_layers_test.py"],
+    data = [":transitive_sources_layers"],
+    env = {"LAYERS": "$(rootpaths :transitive_sources_layers)"},
+    main = "verify_layers_test.py",
+    tags = ["skip-on-windows"],
+)
+
+no_wheel_in_default_layer_inputs_test(
+    name = "no_wheel_in_default_layer_inputs_test",
+    target_under_test = ":wheel_wrapper_layers",
+)
