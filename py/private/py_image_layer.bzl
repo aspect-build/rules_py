@@ -434,7 +434,7 @@ def _build_pip_layers(ctx, plan, label, install_dir):
         all_patterns = [p for pats in subpath_for_this.values() for p in pats]
         for grp_name, patterns in subpath_for_this.items():
             codec = _codec_for(plan, grp_name)
-            tar_out = ctx.actions.declare_file("_pip_layer_{}{}".format(grp_name, codec.ext))
+            tar_out = ctx.actions.declare_file("{}_pip_layer_{}{}".format(ctx.label.name, grp_name, codec.ext))
             _run_tar_action(
                 ctx,
                 bsdtar,
@@ -450,7 +450,7 @@ def _build_pip_layers(ctx, plan, label, install_dir):
             layers.append(struct(tar = tar_out, group = grp_name))
 
         codec = _codec_for(plan, whole_group)
-        rest_tar = ctx.actions.declare_file("_pip_layer_tar" + codec.ext)
+        rest_tar = ctx.actions.declare_file("{}_pip_layer{}".format(ctx.label.name, codec.ext))
         _run_tar_action(
             ctx,
             bsdtar,
@@ -466,7 +466,7 @@ def _build_pip_layers(ctx, plan, label, install_dir):
         layers.append(struct(tar = rest_tar, group = whole_group))
     else:
         codec = _codec_for(plan, whole_group)
-        tar_out = ctx.actions.declare_file("_pip_layer_tar" + codec.ext)
+        tar_out = ctx.actions.declare_file("{}_pip_layer{}".format(ctx.label.name, codec.ext))
         _run_tar_action(
             ctx,
             bsdtar,
