@@ -1,0 +1,368 @@
+load("//py:defs.bzl", "py_binary", "py_image_layer", "py_library", "py_pex_binary", "py_test")
+load("//py/tests:analysis_failure_test.bzl", "analysis_failure_test")
+load(":virtual_deps_test.bzl", "colliding_wheel", "image_layer_closure_test", "pex_closure_test", "resolution_closure_test", "select_resolutions_probe")
+
+package(default_testonly = True)
+
+_SHARED_RESOLUTIONS = {
+    "cowsay": "@pypi//cowsay",
+    "pytest": "@pypi//pytest",
+    "unused_first_party": ":unused_first_party",
+}
+
+py_library(
+    name = "unused_first_party",
+    srcs = ["unused_pkg/mod.py"],
+    data = ["unused_data.txt"],
+    imports = ["unused_pkg"],
+)
+
+py_library(
+    name = "uses_cowsay",
+    virtual_deps = ["cowsay"],
+)
+
+py_library(
+    name = "shared_resolutions_lib",
+    resolutions = _SHARED_RESOLUTIONS,
+    deps = [":uses_cowsay"],
+)
+
+py_binary(
+    name = "app_bin",
+    srcs = ["app_main.py"],
+    main = "app_main.py",
+    resolutions = _SHARED_RESOLUTIONS,
+    deps = [":uses_cowsay"],
+)
+
+py_binary(
+    name = "app_via_lib_resolutions_bin",
+    srcs = ["app_main.py"],
+    main = "app_main.py",
+    deps = [":shared_resolutions_lib"],
+)
+
+py_binary(
+    name = "no_virtual_deps_bin",
+    srcs = ["app_main.py"],
+    main = "app_main.py",
+    resolutions = {
+        "pytest": "@pypi//pytest",
+        "unused_first_party": ":unused_first_party",
+    },
+    type_check = False,
+)
+
+py_test(
+    name = "unused_resolutions_excluded_test",
+    srcs = ["test_unused_resolutions.py"],
+    main = "test_unused_resolutions.py",
+    resolutions = _SHARED_RESOLUTIONS,
+    deps = [":uses_cowsay"],
+)
+
+resolution_closure_test(
+    name = "binary_resolutions_closure_test",
+    expected_in_runfiles = ["cowsay"],
+    forbidden = [
+        "pytest",
+        "unused_pkg",
+        "unused_data.txt",
+    ],
+    target_under_test = ":app_bin",
+)
+
+resolution_closure_test(
+    name = "library_resolutions_closure_test",
+    expected_in_runfiles = ["cowsay"],
+    forbidden = [
+        "pytest",
+        "unused_pkg",
+        "unused_data.txt",
+    ],
+    target_under_test = ":app_via_lib_resolutions_bin",
+)
+
+resolution_closure_test(
+    name = "library_py_wheels_excludes_resolutions_test",
+    forbidden = [
+        "cowsay",
+        "pytest",
+    ],
+    target_under_test = ":shared_resolutions_lib",
+)
+
+resolution_closure_test(
+    name = "no_virtual_deps_ignores_resolutions_test",
+    forbidden = [
+        "pytest",
+        "unused_pkg",
+        "unused_data.txt",
+    ],
+    target_under_test = ":no_virtual_deps_bin",
+)
+
+py_image_layer(
+    name = "app_image_layers",
+    binary = ":app_bin",
+)
+
+py_image_layer(
+    name = "app_via_lib_image_layers",
+    binary = ":app_via_lib_resolutions_bin",
+)
+
+image_layer_closure_test(
+    name = "image_layer_excludes_unused_resolutions_test",
+    expected = ["cowsay"],
+    forbidden = [
+        "pytest",
+        "unused_pkg",
+        "unused_data.txt",
+    ],
+    target_under_test = ":app_image_layers",
+)
+
+image_layer_closure_test(
+    name = "image_layer_lib_resolutions_excludes_unused_test",
+    expected = ["cowsay"],
+    forbidden = [
+        "pytest",
+        "unused_pkg",
+        "unused_data.txt",
+    ],
+    target_under_test = ":app_via_lib_image_layers",
+)
+
+py_pex_binary(
+    name = "app_pex",
+    binary = ":app_bin",
+)
+
+py_pex_binary(
+    name = "app_via_lib_pex",
+    binary = ":app_via_lib_resolutions_bin",
+)
+
+pex_closure_test(
+    name = "pex_excludes_unused_resolutions_test",
+    expected = ["cowsay"],
+    forbidden = [
+        "pytest",
+        "unused_pkg",
+        "unused_data.txt",
+    ],
+    target_under_test = ":app_pex",
+)
+
+pex_closure_test(
+    name = "pex_lib_resolutions_excludes_unused_test",
+    expected = ["cowsay"],
+    forbidden = [
+        "pytest",
+        "unused_pkg",
+        "unused_data.txt",
+    ],
+    target_under_test = ":app_via_lib_pex",
+)
+
+py_library(
+    name = "needs_outer",
+    virtual_deps = ["outer"],
+)
+
+py_library(
+    name = "outer_impl",
+    srcs = ["outer_mod.py"],
+    imports = ["."],
+    virtual_deps = ["inner"],
+)
+
+py_test(
+    name = "transitive_virtual_deps_test",
+    srcs = ["test_transitive_virtual_deps.py"],
+    main = "test_transitive_virtual_deps.py",
+    resolutions = {
+        "inner": "@pypi//cowsay",
+        "outer": ":outer_impl",
+        "pytest": "@pypi//pytest",
+    },
+    deps = [":needs_outer"],
+)
+
+py_library(
+    name = "outer_with_nested_resolutions_impl",
+    srcs = ["outer_mod.py"],
+    imports = ["."],
+    resolutions = {
+        "inner": "@pypi//cowsay",
+        "unused_nested": "@pypi//click",
+    },
+    virtual_deps = ["inner"],
+)
+
+py_binary(
+    name = "transitive_image_bin",
+    srcs = ["app_main.py"],
+    main = "app_main.py",
+    resolutions = {
+        "outer": ":outer_with_nested_resolutions_impl",
+        "pytest": "@pypi//pytest",
+        "unused_first_party": ":unused_first_party",
+    },
+    deps = [":needs_outer"],
+)
+
+py_image_layer(
+    name = "transitive_image_layers",
+    binary = ":transitive_image_bin",
+)
+
+image_layer_closure_test(
+    name = "image_layer_transitive_virtual_deps_test",
+    expected = [
+        "outer_mod.py",
+        "cowsay",
+    ],
+    forbidden = [
+        "click",
+        "pytest",
+        "unused_pkg",
+        "unused_data.txt",
+    ],
+    target_under_test = ":transitive_image_layers",
+)
+
+select_resolutions_probe(
+    name = "fixpoint_bound_probe",
+    max_steps = 1,
+    resolutions = {
+        "inner": "@pypi//cowsay",
+        "outer": ":outer_impl",
+    },
+    tags = ["manual"],
+    virtual_deps = ["outer"],
+)
+
+analysis_failure_test(
+    name = "fixpoint_bound_exceeded_fails_test",
+    expected_error = "Virtual dependency resolution did not converge within 1 iterations.",
+    target_under_test = ":fixpoint_bound_probe",
+)
+
+py_library(
+    name = "undeclared_a",
+    resolutions = {
+        "cowsay": "@pypi//cowsay",
+        "unused": "@pypi//pytest",
+    },
+    virtual_deps = ["cowsay"],
+)
+
+py_library(
+    name = "undeclared_b",
+    resolutions = {
+        "unused": "@pypi//click",
+    },
+)
+
+py_binary(
+    name = "undeclared_conflict_ignored_bin",
+    srcs = ["app_main.py"],
+    main = "app_main.py",
+    deps = [
+        ":undeclared_a",
+        ":undeclared_b",
+    ],
+)
+
+resolution_closure_test(
+    name = "undeclared_conflict_ignored_test",
+    expected_in_runfiles = ["cowsay"],
+    forbidden = [
+        "pytest",
+        "click",
+    ],
+    target_under_test = ":undeclared_conflict_ignored_bin",
+)
+
+py_library(
+    name = "conflict_a",
+    resolutions = {"cowsay": "@pypi//cowsay"},
+    virtual_deps = ["cowsay"],
+)
+
+py_library(
+    name = "conflict_b",
+    resolutions = {"cowsay": "@pypi//six"},
+)
+
+py_binary(
+    name = "declared_conflict_bin",
+    srcs = ["app_main.py"],
+    main = "app_main.py",
+    tags = ["manual"],
+    deps = [
+        ":conflict_a",
+        ":conflict_b",
+    ],
+)
+
+analysis_failure_test(
+    name = "declared_conflict_fails_test",
+    expected_error = "Conflict in virtual dependency resolutions while resolving 'cowsay'",
+    target_under_test = ":declared_conflict_bin",
+)
+
+py_library(
+    name = "missing_dep_lib",
+    virtual_deps = ["missing_pkg"],
+)
+
+py_binary(
+    name = "missing_dep_bin",
+    srcs = ["app_main.py"],
+    main = "app_main.py",
+    tags = ["manual"],
+    deps = [":missing_dep_lib"],
+)
+
+analysis_failure_test(
+    name = "missing_virtual_dep_fails_test",
+    expected_error = "The following dependencies were marked as virtual, but no concrete label providing them was given: missing_pkg",
+    target_under_test = ":missing_dep_bin",
+)
+
+colliding_wheel(
+    name = "colliding_wheel_a",
+    top_level = "dup_pkg",
+)
+
+colliding_wheel(
+    name = "colliding_wheel_b",
+    top_level = "dup_pkg",
+)
+
+py_binary(
+    name = "unused_colliding_wheels_bin",
+    srcs = ["app_main.py"],
+    main = "app_main.py",
+    package_collisions = "error",
+    resolutions = {
+        "cowsay": "@pypi//cowsay",
+        "unused_wheel_a": ":colliding_wheel_a",
+        "unused_wheel_b": ":colliding_wheel_b",
+    },
+    deps = [":uses_cowsay"],
+)
+
+resolution_closure_test(
+    name = "unused_colliding_wheels_do_not_collide_test",
+    expected_in_runfiles = ["cowsay"],
+    forbidden = [
+        "colliding_wheel_a",
+        "colliding_wheel_b",
+    ],
+    target_under_test = ":unused_colliding_wheels_bin",
+)
