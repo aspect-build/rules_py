@@ -50,4 +50,5 @@ launcher_stub_toolchains(
 bzl_library(
     name = "build",
     srcs = ["build.bzl"],
+    visibility = ["//visibility:public"],
 )
