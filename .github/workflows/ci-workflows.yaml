@@ -186,18 +186,26 @@ jobs:
     # costs down. Opt in via workflow_dispatch (inputs.windows=true) or by
     # including "windows" in the branch name.
     test-windows:
-        name: test (., windows-latest)
+        name: test (., windows-latest, ${{ matrix.files }})
         if: >-
             ${{ (github.event_name == 'workflow_dispatch' && inputs.windows)
                 || contains(github.head_ref || github.ref_name, 'windows') }}
         runs-on: windows-latest
         timeout-minutes: 45
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    # Bazel's default: outputs of `ctx.actions.symlink` are
+                    # copies, as they are on a remote execution worker.
+                    - { files: copies, startup: "--nowindows_enable_symlinks" }
+                    - { files: symlinks, startup: "--windows_enable_symlinks" }
         steps:
             - uses: actions/checkout@v6
             - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
               with:
                   bazelisk-cache: true
-                  disk-cache: test-windows
+                  disk-cache: test-windows-${{ matrix.files }}
                   repository-cache: true
             - name: Test
               shell: bash
@@ -206,13 +214,13 @@ jobs:
                   MSYS2_ARG_CONV_EXCL: "*"
               run: |
                   # Startup flags: short output paths under C:/b (overrides
-                  # setup-bazel's default output_base) and real NTFS symlinks
-                  # so pyvenv.cfg with empty `home =` resolves stdlib.
+                  # setup-bazel's default output_base), and whether symlink
+                  # actions make real NTFS symlinks.
                   # Build flags: enable runfiles on Windows, disable path
                   # mapping (unsupported without sandboxing), disable ty
                   # type_check (empty_python lacks Lib/site-packages), and
                   # prefer local MSVC over dev @llvm mingw clang.
-                  bazel --output_user_root=C:/b --output_base=C:/b/o --windows_enable_symlinks test \
+                  bazel --output_user_root=C:/b --output_base=C:/b/o ${{ matrix.startup }} test \
                     --build_tests_only \
                     --enable_runfiles \
                     --experimental_output_paths=off \

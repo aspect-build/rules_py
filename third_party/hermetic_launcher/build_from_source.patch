@@ -1,0 +1,97 @@
+diff --git a/BUILD.bazel b/BUILD.bazel
+index 04c80f3..ef16dcc 100644
+--- a/BUILD.bazel
++++ b/BUILD.bazel
+@@ -9,3 +9,9 @@ platform(
+         "OSFamily": "Linux",
+     },
+ )
++
++filegroup(
++    name = "finalizer_sources",
++    srcs = glob(["finalize-stub/*"]),
++    visibility = ["//visibility:public"],
++)
+diff --git a/MODULE.bazel b/MODULE.bazel
+index 842e792..a0bf128 100644
+--- a/MODULE.bazel
++++ b/MODULE.bazel
+@@ -4,7 +4,8 @@ module(
+ 
+ bazel_dep(name = "bazel_skylib", version = "1.9.2")
+ bazel_dep(name = "platforms", version = "1.1.0")
+-bazel_dep(name = "rules_cc", version = "0.2.31")
++# The llvm module that rules_py uses does not support newer versions yet.
++bazel_dep(name = "rules_cc", version = "0.2.18")
+ 
+ register_toolchains(
+     "//launcher/private/prebuilt:all",
+diff --git a/launcher/private/rules/BUILD.bazel b/launcher/private/rules/BUILD.bazel
+index 9d67c1f..31c904e 100644
+--- a/launcher/private/rules/BUILD.bazel
++++ b/launcher/private/rules/BUILD.bazel
+@@ -21,7 +21,7 @@ bzl_library(
+         "//launcher/private:toolchains_bzl",
+         "@rules_cc//cc:action_names_bzl",
+         "@rules_cc//cc:find_cc_toolchain_bzl",
+-        "@rules_cc//cc/common:cc_common",
++        "@rules_cc//cc/common",
+     ],
+ )
+ 
+diff --git a/launcher/private/runtime/BUILD.bazel b/launcher/private/runtime/BUILD.bazel
+index 4d041a7..f63d400 100644
+--- a/launcher/private/runtime/BUILD.bazel
++++ b/launcher/private/runtime/BUILD.bazel
+@@ -5,3 +5,9 @@ filegroup(
+ )
+ 
+ exports_files(["source.ld"])
++
++filegroup(
++    name = "stub_sources",
++    srcs = glob(["*"], exclude = ["BUILD.bazel"]),
++    visibility = ["//visibility:public"],
++)
+diff --git a/launcher/private/toolchains.bzl b/launcher/private/toolchains.bzl
+index 7afb8ac..6d449af 100644
+--- a/launcher/private/toolchains.bzl
++++ b/launcher/private/toolchains.bzl
+@@ -37,13 +37,13 @@ def launcher_stub_toolchains(name, *, templates, large_templates, finalizers):
+             name = "template_%s_%s_toolchain" % (platform, name),
+             target_compatible_with = constraints,
+             toolchain = ":template_%s_%s" % (platform, name),
+-            toolchain_type = "//launcher:template_toolchain_type",
++            toolchain_type = Label("//launcher:template_toolchain_type"),
+         )
+         native.toolchain(
+             name = "template_%s_%s_exec_toolchain" % (platform, name),
+             exec_compatible_with = constraints,
+             toolchain = ":template_%s_%s" % (platform, name),
+-            toolchain_type = "//launcher:template_exec_toolchain_type",
++            toolchain_type = Label("//launcher:template_exec_toolchain_type"),
+         )
+ 
+         stub_finalizer_toolchain(
+@@ -54,5 +54,5 @@ def launcher_stub_toolchains(name, *, templates, large_templates, finalizers):
+             name = "finalizer_%s_%s_toolchain" % (platform, name),
+             exec_compatible_with = constraints,
+             toolchain = ":finalizer_%s_%s" % (platform, name),
+-            toolchain_type = "//launcher:finalizer_toolchain_type",
++            toolchain_type = Label("//launcher:finalizer_toolchain_type"),
+         )
+diff --git a/tools/release/BUILD.bazel b/tools/release/BUILD.bazel
+new file mode 100644
+index 0000000..3aa4322
+--- /dev/null
++++ b/tools/release/BUILD.bazel
+@@ -0,0 +1,9 @@
++# Apart from //tools, which loads a dev dependency.
++filegroup(
++    name = "release_build",
++    srcs = [
++        "build.py",
++        "libSystem.tbd",
++    ],
++    visibility = ["//visibility:public"],
++)

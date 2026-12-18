@@ -92,6 +92,26 @@ register_toolchains("@python_interpreters//:all")
 ################################################################################
 # Dev deps are the remainder of the file
 
+# Not for merging: hermetic_launcher 1.0 is unreleased, and Windows venvs also
+# need the patched `prefer_own_runfiles`. Once both are released, bump the
+# bazel_dep above, then delete this block and //third_party/hermetic_launcher.
+archive_override(
+    module_name = "hermetic_launcher",
+    integrity = "sha256-uX+cgwFVMOcUb53D8fQJj24uvM9oOA+bsqVI2WLQTvA=",
+    patch_strip = 1,
+    patches = [
+        "//third_party/hermetic_launcher:prefer_own_runfiles.patch",
+        "//third_party/hermetic_launcher:build_from_source.patch",
+    ],
+    strip_prefix = "hermetic-launcher-0dc01c7a8a4656afb921fd99e1d1014e24daf104",
+    urls = ["https://github.com/hermeticbuild/hermetic-launcher/archive/0dc01c7a8a4656afb921fd99e1d1014e24daf104.tar.gz"],
+)
+
+register_toolchains(
+    "//third_party/hermetic_launcher:all",
+    dev_dependency = True,
+)
+
 # LLVM configuration
 bazel_dep(name = "llvm", version = "0.8.3", dev_dependency = True)
 

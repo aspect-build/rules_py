@@ -17,6 +17,7 @@ load("//py/private:py_semantics.bzl", _py_semantics = "semantics")
 load("//py/private:pyc.bzl", "PRECOMPILE_ATTRS", "PYC_OUTPUT_GROUP", "PycInfo", "data_pyc_of", "precompile_mode", "pyc_of")
 load("//py/private:transitions.bzl", "reset_python_flags_transition", "venv_python_transition")
 load(":types.bzl", "VirtualenvInfo", "venv_root")
+load(":windows_launcher.bzl", "compile_windows_venv_launcher")
 
 # Identifiers the launcher always sets to the analysing rule's contextual
 # values. Excluded from `inherited_environment` so that a stray
@@ -106,7 +107,13 @@ def _py_venv_exec_impl(ctx):
     if ctx.target_platform_has_constraint(ctx.attr._windows_constraint[platform_common.ConstraintValueInfo]):
         executable_name += ".exe"
     executable_launcher = ctx.actions.declare_file(executable_name)
-    embedded_args, transformed_args = launcher.args_from_entrypoint(vinfo.bin_python)
+
+    # A Windows venv's python.exe is itself a launcher, so start the
+    # interpreter directly rather than through two of them.
+    windows_python = vinfo.windows_python
+    embedded_args, transformed_args = launcher.args_from_entrypoint(
+        windows_python.interpreter if windows_python else vinfo.bin_python,
+    )
     for flag in flags:
         embedded_args, transformed_args = launcher.append_embedded_arg(
             arg = flag,
@@ -118,12 +125,21 @@ def _py_venv_exec_impl(ctx):
         embedded_args = embedded_args,
         transformed_args = transformed_args,
     )
-    launcher.compile_stub(
-        ctx = ctx,
-        embedded_args = embedded_args,
-        transformed_args = transformed_args,
-        output_file = executable_launcher,
-    )
+    if windows_python:
+        compile_windows_venv_launcher(
+            ctx,
+            windows_python,
+            executable_launcher,
+            embedded_args = embedded_args,
+            transformed_args = transformed_args,
+        )
+    else:
+        launcher.compile_stub(
+            ctx = ctx,
+            embedded_args = embedded_args,
+            transformed_args = transformed_args,
+            output_file = executable_launcher,
+        )
 
     # Merge runfiles, supporting `py_venv_exec(main)` not being in the `py_venv` runfiles.
     data_sources = [

@@ -20,7 +20,8 @@ the call into a sibling py_venv + a binary that consumes it. The
 binary's launcher exec's the venv's `bin_python`.
 """,
     fields = {
-        "bin_python": "File — the venv's bin/python symlink. Callers needing a launcher target point here.",
+        "bin_python": "File — the venv's bin/python: a symlink to the interpreter, or on Windows a launcher for it. Callers needing a launcher target point here.",
+        "windows_python": "struct or None — on Windows, how launchers start the interpreter in this venv directly, instead of through `bin_python` (see windows_launcher.bzl).",
         "imports": "depset[str] — rlocation-root-relative import paths covered by this venv. Mirrors `PyInfo.imports` of the venv's dep closure.",
         "pyi_imports": "depset[str] — import roots of `type_deps` in the transitive closure, for type checkers only. Surfaced by py_binary as `PyInfo.pyi_imports`.",
         "runtime_runfiles": "Runfiles — venv, wheels, and data without Python import sources.",

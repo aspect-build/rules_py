@@ -1,0 +1,48 @@
+load("//py:defs.bzl", "py_binary", "py_library", "py_test")
+
+_WINDOWS = ["@platforms//os:windows"]
+
+# Regression tests for #1804.
+py_test(
+    name = "regular_files_test",
+    srcs = ["regular_files_test.py"],
+    main = "regular_files_test.py",
+    target_compatible_with = _WINDOWS,
+    deps = ["@pypi//cowsay"],
+)
+
+py_library(
+    name = "first_party",
+    srcs = ["lib/first_party.py"],
+    imports = ["lib"],
+    target_compatible_with = _WINDOWS,
+)
+
+_VERSIONS = [
+    "3.12",
+    "3.13",
+]
+
+[
+    py_binary(
+        name = "app_" + version,
+        srcs = ["app.py"],
+        main = "app.py",
+        python_version = version,
+        target_compatible_with = _WINDOWS,
+        deps = [":first_party"],
+    )
+    for version in _VERSIONS
+]
+
+py_test(
+    name = "launch_test",
+    srcs = ["launch_test.py"],
+    args = [
+        "{0}=$(rootpath :app_{0})".format(version)
+        for version in _VERSIONS
+    ],
+    data = [":app_" + version for version in _VERSIONS],
+    main = "launch_test.py",
+    target_compatible_with = _WINDOWS,
+)

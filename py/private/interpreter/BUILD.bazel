@@ -115,6 +115,7 @@ bzl_library(
     srcs = ["repository.bzl"],
     deps = [
         ":exclude_feature_bzl",  # keep
+        ":windows_venv_hook",
         "@rules_python//python:features_bzl",
     ],
 )
@@ -163,4 +164,9 @@ bzl_library(
 bzl_library(
     name = "version_util",
     srcs = ["version_util.bzl"],
+)
+
+bzl_library(
+    name = "windows_venv_hook",
+    srcs = ["windows_venv_hook.bzl"],
 )

@@ -1,0 +1,54 @@
+"""Temporary: the unreleased hermetic_launcher 1.0 that Windows venvs need.
+
+Delete this directory, and its two uses in //:MODULE.bazel, once a
+hermetic_launcher release has `prefer_own_runfiles`.
+"""
+
+load("@bazel_lib//:bzl_library.bzl", "bzl_library")
+load("@hermetic_launcher//launcher/private:toolchains.bzl", "PLATFORMS", "artifact", "launcher_stub_toolchains")
+load(":build.bzl", "launcher_binaries")
+
+_KINDS = [
+    "runfiles-stub",
+    "runfiles-stub-large",
+    "finalize-stub",
+]
+
+_BINARIES = {
+    kind: {
+        platform: "bin/" + artifact(kind, platform).split("/")[-1]
+        for platform, _, _ in PLATFORMS
+    }
+    for kind in _KINDS
+}
+
+launcher_binaries(
+    name = "binaries",
+    srcs = [
+        "@hermetic_launcher//:finalizer_sources",
+        "@hermetic_launcher//launcher/private/runtime:stub_sources",
+        "@hermetic_launcher//tools/release:release_build",
+    ],
+    outs = [
+        path
+        for kind in _KINDS
+        for path in _BINARIES[kind].values()
+    ],
+    clang = "@llvm//tools:clang",
+    dlltool = "@llvm//tools:llvm-dlltool",
+    lld = "@llvm//tools:lld",
+    strip = "@llvm//tools:llvm-strip",
+)
+
+launcher_stub_toolchains(
+    name = "patched",
+    finalizers = _BINARIES["finalize-stub"],
+    large_templates = _BINARIES["runfiles-stub-large"],
+    templates = _BINARIES["runfiles-stub"],
+)
+
+bzl_library(
+    name = "build",
+    srcs = ["build.bzl"],
+    visibility = ["//visibility:public"],
+)

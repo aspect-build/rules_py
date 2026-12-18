@@ -1,0 +1,235 @@
+diff --git a/README.md b/README.md
+index 36b6b94..e35971a 100644
+--- a/README.md
++++ b/README.md
+@@ -375,6 +375,12 @@ marked `--transform` resolves only through the selected source (manifest lookup
+ directory join; tree-artifact prefixes supported), and only that source is exported to
+ the child. Absolute paths (leading `/`) pass through unchanged. The launcher appends runtime arguments and starts the target.
+ 
++A launcher that is itself a runfile can set `prefer_own_runfiles = True` in
++`launcher.compile_stub`. It then first checks `<executable>.runfiles/` and the
++innermost `*.runfiles` directory that contains it, and uses that tree if it holds
++the program to start. This ignores the inherited variables, so the launcher also
++works when it is started directly or by an unrelated program.
++
+ ---
+ 
+ For compatibility, the launcher reports startup errors on stdout and exits
+diff --git a/finalize-stub/main.cc b/finalize-stub/main.cc
+index 325eea4..a7f2aeb 100644
+--- a/finalize-stub/main.cc
++++ b/finalize-stub/main.cc
+@@ -43,7 +43,7 @@ struct Reader {
+   }
+   bool validate() {
+     int flags = take();
+-    if (flags & ~7)
++    if ((flags & ~15) || (flags & 9) == 8)
+       fail("invalid configuration flags");
+     bool large = flags & 4, lookup = false;
+     if (ptr == end || (*ptr != 'a' && *ptr != 'r') || ptr + 1 == end || !ptr[1])
+diff --git a/integration-tests/integration_test.py b/integration-tests/integration_test.py
+index d8455e4..bc239cb 100644
+--- a/integration-tests/integration_test.py
++++ b/integration-tests/integration_test.py
+@@ -149,6 +149,33 @@ class ReleaseTests(unittest.TestCase):
+             self.assertEqual((values, directory, manifest, java),
+                              ([str(external / "repo/document")], str(external), None, str(external)))
+ 
++    def test_own_runfiles(self):
++        other = self.root / "other.runfiles"
++        other.mkdir()
++        self.manifest.write_text("repo/data " + other.as_posix() + "\n")
++        inherited = [{}, {"RUNFILES_DIR": str(other)}, {"RUNFILES_MANIFEST_FILE": str(self.manifest)}]
++        tree = self.root / "app.runfiles"
++        nested = tree / "_main" / ("tool" + EXE)
++        beside = self.root / ("app2" + EXE)
++        beside_tree = Path(str(beside) + ".runfiles")
++        config = self.root / "config"
++        config.write_bytes(b"\x0brrepo/inner" + EXE.encode() + b"\0rrepo/data\0\0\0")
++        for launcher, own in [(nested, tree), (beside, beside_tree)]:
++            (own / "repo").mkdir(parents=True)
++            launcher.parent.mkdir(exist_ok=True)
++            self.patch(PYTHON, "-c", REPORT, dest=own / "repo" / ("inner" + EXE))
++            for size in ["", "large-"]:
++                invoke(FINALIZER, "-t", FILES / ("runfiles-stub-" + size + TARGET), "--config", config, "-o", launcher)
++                self.output = launcher
++                for env in inherited:
++                    self.assertEqual(self.child(**env),
++                                     [[str(own / "repo/data")], str(self.root), str(own), None, str(own)])
++
++        # Without the executable in its own tree, the normal discovery applies.
++        (other / "repo").mkdir()
++        (beside_tree / "repo" / ("inner" + EXE)).replace(other / "repo" / ("inner" + EXE))
++        self.assertEqual(self.child(RUNFILES_DIR=str(other))[0], [str(other / "repo/data")])
++
+     def test_runfiles_sources_do_not_mix(self):
+         self.tree.mkdir()
+         (self.tree / "dir-only").touch()
+diff --git a/launcher/private/rules/invocation.bzl b/launcher/private/rules/invocation.bzl
+index 5d5b7c8..04697dc 100644
+--- a/launcher/private/rules/invocation.bzl
++++ b/launcher/private/rules/invocation.bzl
+@@ -1,7 +1,7 @@
+ """Normalize the public rule, builder and helper APIs to one byte stream."""
+ 
+ _NUL = json.decode('"\\u0000"')
+-_FLAGS = [json.decode('"\\u000' + str(i) + '"') for i in range(8)]
++_FLAGS = [json.decode('"\\u000' + i + '"') for i in "0123456789abcdef".elems()]
+ 
+ def to_rlocation_path(f):
+     if f.short_path.startswith("../"):
+@@ -108,7 +108,7 @@ def _env_operations(embedded_env, prepend_env, append_env, windows):
+             operations[name] = tag
+     return operations
+ 
+-def invocation(ctx, *, args, transformed_args, templated_args, embedded_env, transformed_env, templated_env, prepend_env, append_env, windows, export_runfiles_env, direct, search, data, targets, expand):
++def invocation(ctx, *, args, transformed_args, templated_args, embedded_env, transformed_env, templated_env, prepend_env, append_env, windows, export_runfiles_env, prefer_own_runfiles, direct, search, data, targets, expand):
+     """Return the exact payload and the independently selectable runtime features."""
+     if not args or not args[0]:
+         fail("an executable is required")
+@@ -122,6 +122,8 @@ def invocation(ctx, *, args, transformed_args, templated_args, embedded_env, tra
+     transforms = _indices(transformed_args, len(args), "transformed_args")
+     if direct and 0 in transforms:
+         fail("a direct command cannot be transformed")
++    if prefer_own_runfiles and 0 not in transforms:
++        fail("prefer_own_runfiles requires an executable from the runfiles")
+     has_templates = bool(templates or templated_env)
+     lookup = bool(transforms or has_templates)
+     chunks = [""]  # Set the flags after encoding the environment.
+@@ -157,7 +159,7 @@ def invocation(ctx, *, args, transformed_args, templated_args, embedded_env, tra
+         chunks.append(_encode(ctx, embedded_env[key], key, transform, key in templated_env, targets, expand and (transform or key in templated_env)))
+     chunks.append(_NUL)
+     export = export_runfiles_env == "always" or (export_runfiles_env == "auto" and (not direct or lookup or data))
+-    flags = (1 if lookup else 0) + (2 if export else 0) + (4 if search else 0)
++    flags = (1 if lookup else 0) + (2 if export else 0) + (4 if search else 0) + (8 if prefer_own_runfiles else 0)
+     chunks[0] = _FLAGS[flags]
+     return struct(
+         payload = "".join(chunks),
+@@ -171,6 +173,7 @@ def invocation(ctx, *, args, transformed_args, templated_args, embedded_env, tra
+             "LOOKUP": lookup,
+             "IDENTITY": 0 in transforms,
+             "EXPORT": bool(export),
++            "OWN": bool(prefer_own_runfiles),
+             "SEARCH": search,
+             "TEMPLATES": has_templates,
+             "ENV": bool(embedded_env),
+diff --git a/launcher/private/rules/lib.bzl b/launcher/private/rules/lib.bzl
+index 4a72c05..287b741 100644
+--- a/launcher/private/rules/lib.bzl
++++ b/launcher/private/rules/lib.bzl
+@@ -126,6 +126,7 @@ def _compile_stub(
+         prepend_env = [],
+         append_env = [],
+         export_runfiles_env = "auto",
++        prefer_own_runfiles = False,
+         data = [],
+         _targets = [],
+         _expand = False):
+@@ -144,6 +145,12 @@ def _compile_stub(
+         prepend_env = ["PATH"], append_env = ["NODE_PATH"],
+     )
+     ```
++
++    With prefer_own_runfiles, the launcher uses the runfiles tree beside it, or
++    else the innermost `*.runfiles` directory around it, when that tree holds
++    the executable. Otherwise it uses the normal discovery. This suits a
++    launcher that is itself a runfile and must work when it is started directly,
++    or by a process with another program's RUNFILES_DIR.
+     """
+     if build_mode not in ["auto", "prebuilt", "source"]:
+         fail("build_mode must be auto, prebuilt or source")
+@@ -170,6 +177,7 @@ def _compile_stub(
+         append_env = append_env,
+         windows = windows,
+         export_runfiles_env = export_runfiles_env,
++        prefer_own_runfiles = prefer_own_runfiles,
+         direct = command != None,
+         search = search and not (windows and windows_path),
+         data = data,
+diff --git a/launcher/private/runtime/launcher.h b/launcher/private/runtime/launcher.h
+index dfed70b..d8157de 100644
+--- a/launcher/private/runtime/launcher.h
++++ b/launcher/private/runtime/launcher.h
+@@ -164,7 +164,7 @@ extern "C" [[noreturn]] void start_linux(usize *stack) {
+   Runfiles rf;
+ #if HL_RUNFILES
+   if (flags & 3)
+-    rf.discover(p);
++    rf.discover(p, flags & 8 ? cur + 1 : nullptr);
+ #endif
+   Str identity = nullptr;
+ #ifdef HL_ARGC
+diff --git a/launcher/private/runtime/runfiles.h b/launcher/private/runtime/runfiles.h
+index 3adf060..1317e09 100644
+--- a/launcher/private/runtime/runfiles.h
++++ b/launcher/private/runtime/runfiles.h
+@@ -117,12 +117,9 @@ struct Runfiles {
+     }
+     return false;
+   }
+-  void discover(Process &p) {
++  // The launcher's absolute path, as it was started.
++  static Str launcherPath(Process &p) {
+     Arena &a = p.mem;
+-    if (select(a, envValue(p.env, "RUNFILES_DIR"),
+-               envValue(p.env, "RUNFILES_MANIFEST_FILE"), false,
+-               envValue(p.env, "RUNFILES_MANIFEST_ONLY")))
+-      return;
+     Str file = p.exe ? p.exe : p.argv[0];
+ #ifndef _WIN32
+ #ifdef HL_POSIX
+@@ -153,6 +150,41 @@ struct Runfiles {
+       }
+     }
+ #endif
++    return file;
++  }
++#if HL_OWN
++  // Use the tree beside the launcher, or else the innermost tree around it,
++  // when that tree holds `key`. Neither depends on inherited variables.
++  bool selectOwn(Arena &a, Str file, Str key) {
++    Str tree = a.cat(file, ".runfiles");
++    bool found = exists(joinPath(a, tree, key));
++    for (usize n = len(file); !found && n-- > 9;) {
++      bool separator = file[n] == '/';
++#ifdef _WIN32
++      separator = separator || file[n] == '\\';
++#endif
++      if (separator && prefix(file + n - 9, ".runfiles")) {
++        tree = a.copy(file, n);
++        found = exists(joinPath(a, tree, key));
++      }
++    }
++    if (found)
++      dir = tree;
++    return found;
++  }
++#endif
++  // `own` is the runfile to look for in the launcher's own tree first.
++  void discover(Process &p, Str own) {
++    Arena &a = p.mem;
++#if HL_OWN
++    if (own && selectOwn(a, launcherPath(p), own))
++      return;
++#endif
++    if (select(a, envValue(p.env, "RUNFILES_DIR"),
++               envValue(p.env, "RUNFILES_MANIFEST_FILE"), false,
++               envValue(p.env, "RUNFILES_MANIFEST_ONLY")))
++      return;
++    Str file = launcherPath(p);
+     Str d = a.cat(file, ".runfiles");
+     if (!select(a, d, a.cat(d, "_manifest"), true))
+       fail("Failed to initialize runfiles for ", file);
+diff --git a/launcher/private/runtime/stub.cc b/launcher/private/runtime/stub.cc
+index 2349697..ca015ae 100644
+--- a/launcher/private/runtime/stub.cc
++++ b/launcher/private/runtime/stub.cc
+@@ -2,6 +2,7 @@
+ #define HL_LOOKUP 1
+ #define HL_IDENTITY 1
+ #define HL_EXPORT 1
++#define HL_OWN 1
+ #define HL_SEARCH HL_LARGE
+ #define HL_TEMPLATES HL_LARGE
+ #define HL_ENV HL_LARGE
