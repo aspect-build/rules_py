@@ -50,6 +50,13 @@ Duplicate dependency edges do not create another precedence position. Fields:
     `sys.prefix`. Validated by `make_wheel_record`. May be absent on structs
     from older producers; consumers use `getattr` with `()`.
   * `install_tree`: File — complete installed wheel tree.
+  * `site_packages_subdir`: str — `install_tree`-relative path to site-packages
+    (e.g. `lib/python3.12/site-packages`, `site-packages`, or `""` when
+    site-packages is directly at the root of `install_tree`). Defaults to the
+    last three segments of `site_packages_rfpath` when omitted.
+  * `data_subdir`: str — `install_tree`-relative directory holding PEP 427
+    `.data/data/` files (empty string when unpacked directly at the root of
+    `install_tree`, e.g. `"data"` when placed under `<install_tree>/data/`).
   * `tl_claims`, `metadata_top_levels`, `cs_claims`: derived fields
     precomputed by `make_wheel_record` so venv assembly's collision
     resolution does per-wheel parsing once instead of per consuming binary.
@@ -88,10 +95,24 @@ def _validate_data_files(data_files, site_packages_rfpath, install_tree):
                   "environment prefix. PEP 427 `.data/data/` paths must be relative " +
                   "and free of `.`/`..` components.").format(site_packages_rfpath, path))
 
+def _validate_subdir(subdir, name, site_packages_rfpath):
+    if not subdir:
+        return
+    for seg in subdir.split("/"):
+        if not seg or seg in (".", ".."):
+            fail(("wheel {} declares invalid {} `{}`: must be a clean relative path " +
+                  "without leading/trailing `/` or `.`/`..` components.").format(
+                site_packages_rfpath,
+                name,
+                subdir,
+            ))
+
 def make_wheel_record(
         *,
         site_packages_rfpath,
         install_tree = None,
+        site_packages_subdir = None,
+        data_subdir = "",
         top_levels = (),
         top_level_dirs = (),
         namespace_top_levels = (),
@@ -110,6 +131,11 @@ def make_wheel_record(
     Args:
         site_packages_rfpath: runfiles-root-relative path to the wheel's site-packages.
         install_tree: File holding the complete installed wheel tree.
+        site_packages_subdir: optional `install_tree`-relative path to site-packages
+            (empty string when site-packages lives directly at `install_tree` root).
+            Defaults to the last three segments of `site_packages_rfpath`.
+        data_subdir: optional `install_tree`-relative prefix for `data_files`.
+            Empty string means `data_files` live directly under `install_tree`.
         top_levels: immediate site-packages entry names; empty means unknown layout.
         top_level_dirs: directory-valued non-metadata top-level entries.
         namespace_top_levels: subset of top_levels that are PEP 420 namespaces.
@@ -125,6 +151,11 @@ def make_wheel_record(
         A struct for PyWheelsInfo.wheels.
     """
     _validate_data_files(data_files, site_packages_rfpath, install_tree)
+    if site_packages_subdir == None:
+        parts = site_packages_rfpath.split("/")
+        site_packages_subdir = "/".join(parts[-3:]) if len(parts) >= 3 else site_packages_rfpath
+    _validate_subdir(site_packages_subdir, "site_packages_subdir", site_packages_rfpath)
+    _validate_subdir(data_subdir, "data_subdir", site_packages_rfpath)
 
     ns_set = set(namespace_top_levels)
     top_level_dir_set = set(top_level_dirs)
@@ -180,6 +211,8 @@ def make_wheel_record(
         regular_roots = tuple(regular_roots),
         native_roots = tuple(native_roots),
         site_packages_rfpath = site_packages_rfpath,
+        site_packages_subdir = site_packages_subdir,
+        data_subdir = data_subdir,
         console_scripts = tuple(console_scripts),
         data_files = tuple(data_files),
         install_tree = install_tree,
