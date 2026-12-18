@@ -2,8 +2,9 @@
 """
 
 load("//py/private:import_dirs_info.bzl", "ImportDirsInfo")
-load("//py/private:providers.bzl", "PyWheelsInfo", "make_wheel_record")
+load("//py/private:providers.bzl", "PyWheelsInfo", "make_wheel_record", "site_packages_rfpath_of")
 load("//py/private:py_info.bzl", "PyInfo")
+load("//py/private:wheel_layout.bzl", "derive_layout")
 load("//py/private/toolchain:types.bzl", "EXEC_TOOLS_TOOLCHAIN", "PY_TOOLCHAIN")
 
 # SourceBuiltWheelInfo carries console scripts the pep517 builder detected in
@@ -12,7 +13,7 @@ load("//uv/private:source_built_wheel.bzl", "SourceBuiltWheelInfo")
 
 # Wheels shared by consumers with different exclusions require analysis-time
 # layout derivation; all other layouts are derived by the wheel repository.
-load(":metadata.bzl", "derive_layout", "parse_exclude_glob", "record_path_excluded")
+load(":metadata.bzl", "parse_exclude_glob", "record_path_excluded")
 
 PyWheelMetadataInfo = provider(
     doc = """Analysis-time site-packages layout of a single wheel.
@@ -256,17 +257,11 @@ def _whl_install(ctx):
     )
 
     # Runfiles-root-relative path to the install tree's site-packages.
-    # Derived from the same label components as `install_dir` above so the
-    # two can never drift apart.
     site_packages_rel = "lib/python{}.{}/site-packages".format(
         py_toolchain.interpreter_version_info.major,
         py_toolchain.interpreter_version_info.minor,
     )
-    site_packages_rfpath = "/".join([
-        segment
-        for segment in [ctx.label.repo_name, ctx.label.package, ctx.label.name + ".install"]
-        if segment
-    ] + [site_packages_rel])
+    site_packages_rfpath = site_packages_rfpath_of(install_dir, site_packages_rel)
 
     providers = [
         DefaultInfo(
@@ -314,6 +309,7 @@ def _whl_install(ctx):
             regular_roots = layout.regular_roots,
             native_roots = layout.native_roots,
             site_packages_rfpath = site_packages_rfpath,
+            site_packages_subdir = site_packages_rel,
             console_scripts = meta.console_scripts,
             # unpack.py's data-file manifest guard (above) fails the build if a
             # patch alters the data set, so this list always matches the tree.

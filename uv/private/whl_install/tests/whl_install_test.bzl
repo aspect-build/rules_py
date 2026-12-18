@@ -2,10 +2,12 @@
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
+load("//py:defs.bzl", "py_test")
 load("//py/private:providers.bzl", "PyWheelsInfo")
+load("//py/private:wheel_layout.bzl", "derive_layout", "native_roots_for_segments")
 load("//py/tools/unpack:exclude_glob_test_vectors.bzl", "CACHE_SOURCE_VECTORS", "EXCLUDE_GLOB_VECTORS", "RECORD_PATH_EXCLUDE_VECTORS")
 load("//uv/private:source_built_wheel.bzl", "SourceBuiltWheelInfo")
-load("//uv/private/whl_install:metadata.bzl", "cache_source_path", "canonical_version", "data_directory_for", "data_scheme_segments", "data_segments_contained", "derive_layout", "exclude_glob_matches", "metadata_directory_hint", "native_roots_for_segments", "parse_console_script", "parse_exclude_glob", "parse_record", "parse_record_path", "record_path_excluded", "site_packages_segments")
+load("//uv/private/whl_install:metadata.bzl", "cache_source_path", "canonical_version", "data_directory_for", "data_scheme_segments", "data_segments_contained", "exclude_glob_matches", "metadata_directory_hint", "parse_console_script", "parse_exclude_glob", "parse_record", "parse_record_path", "record_path_excluded", "site_packages_segments")
 load("//uv/private/whl_install:repository.bzl", "compatible_python_tags", "select_key", "sort_select_arms", "source_specificity")
 load("//uv/private/whl_install:rule.bzl", "pyc_compile_version_compatible", "source_built_wheel", "whl_dist", "whl_install")
 
@@ -1219,4 +1221,50 @@ def whl_install_suite():
     unittest.suite(
         "data_directory_tests",
         data_directory_test,
+    )
+
+def main_workspace_import_suite(name):
+    """A wheel installed by a whl_install of the main workspace, imported from a venv.
+
+    The wheel itself is zipped by the genrule of the same name prefix in the BUILD file.
+
+    Args:
+        name: prefix for the generated targets.
+    """
+    fixture = "__main_workspace_import"
+    write_file(
+        name = fixture + "_module",
+        testonly = True,
+        out = fixture + "/demo/__init__.py",
+        content = ["NAME = 'demo'\n"],
+    )
+    write_file(
+        name = fixture + "_metadata",
+        testonly = True,
+        out = fixture + "/demo-1.0.dist-info/METADATA",
+        content = [
+            "Metadata-Version: 2.1\n",
+            "Name: demo\n",
+            "Version: 1.0\n",
+        ],
+    )
+    whl_dist(
+        name = fixture + "_dist",
+        testonly = True,
+        src = ":" + fixture + "_wheel",
+        top_levels = [
+            "demo",
+            "demo-1.0.dist-info",
+        ],
+    )
+    whl_install(
+        name = fixture + "_install",
+        testonly = True,
+        src = ":" + fixture + "_dist",
+    )
+    py_test(
+        name = name + "_test",
+        srcs = ["main_workspace_import_test.py"],
+        main = "main_workspace_import_test.py",
+        deps = [":" + fixture + "_install"],
     )
