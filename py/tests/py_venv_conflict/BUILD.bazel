@@ -1,5 +1,8 @@
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
+load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+load("@rules_cc//cc:cc_import.bzl", "cc_import")
 load("//py:defs.bzl", "py_library", "py_test", "py_venv")
+load("//py/tests/indexed-imports:defs.bzl", "fixture_wheel", "indexed_imports_test")
 load("//py/tests/py_venv_conflict:collision_order_test.bzl", "collision_order_test_suite")
 load("//py/tests/py_venv_conflict:site_merge_order_test.bzl", "site_merge_order_test_suite")
 
@@ -86,4 +89,138 @@ py_test(
         "//py/tests/py_venv_conflict/a",
         "//py/tests/py_venv_conflict/b",
     ],
+)
+
+_WINDOWS_INCOMPATIBLE = select({
+    "@platforms//os:windows": ["@platforms//:incompatible"],
+    "//conditions:default": [],
+})
+
+cc_binary(
+    name = "libnative_helper.so",
+    srcs = ["native_helper.c"],
+    linkopts = select({
+        "@platforms//os:osx": ["-Wl,-install_name,@rpath/libnative_helper.so"],
+        "//conditions:default": ["-Wl,-soname,libnative_helper.so"],
+    }),
+    linkshared = True,
+    tags = ["manual"],
+    target_compatible_with = _WINDOWS_INCOMPATIBLE,
+)
+
+cc_import(
+    name = "_native_helper_import",
+    shared_library = ":libnative_helper.so",
+    tags = ["manual"],
+    target_compatible_with = _WINDOWS_INCOMPATIBLE,
+)
+
+cc_binary(
+    name = "_ext_native.so",
+    srcs = ["native_ext.c"],
+    linkopts = select({
+        "@platforms//os:osx": ["-Wl,-rpath,@loader_path/../../../../rt13/lib"],
+        "//conditions:default": ["-Wl,-rpath,$$ORIGIN/../../../../rt13/lib"],
+    }),
+    linkshared = True,
+    tags = ["manual"],
+    target_compatible_with = _WINDOWS_INCOMPATIBLE,
+    deps = [":_native_helper_import"],
+)
+
+fixture_wheel(
+    name = "_dsl_pth_wheel",
+    distribution = "dsl_pkg",
+    files = {
+        "dsl_pkg_paths.pth": "import sys, os, dsl_ns; sys.path.insert(0, os.path.join(dsl_ns.__path__[0], 'dsl_packages'))\n",
+    },
+    tags = ["manual"],
+)
+
+fixture_wheel(
+    name = "_dsl_core_wheel",
+    distribution = "dsl_pkg_core",
+    files = {
+        "dsl_ns/dsl_packages/dsl_pkg/__init__.py": "from ._backend._backend_libs import load_native\n",
+        "dsl_ns/dsl_packages/dsl_pkg/runtime.py": "from pathlib import Path\n\ndef find_runtime_lib():\n    for ancestor in Path(__file__).resolve().parents:\n        candidate = ancestor / 'rt13' / 'lib' / 'libnative_helper.so'\n        if candidate.is_file():\n            return candidate\n    return None\n",
+    },
+    tags = ["manual"],
+)
+
+fixture_wheel(
+    name = "_dsl_base_wheel",
+    distribution = "dsl_pkg_base",
+    files = {
+        "dsl_ns/dsl_packages/dsl_pkg/_backend/ir.py": "IR_VERSION = 1\n",
+        "dsl_ns/dsl_packages/dsl_pkg/_backend/_backend_libs/__init__.py": "import ctypes\nfrom pathlib import Path\n\ndef load_native():\n    this_dir = Path(__file__).parent\n    natives = sorted(p for p in this_dir.iterdir() if p.name.startswith('_ext.') and p.name.endswith('.so'))\n    if not natives:\n        raise RuntimeError('missing native extension in ' + str(this_dir))\n    lib = ctypes.CDLL(str(natives[0]))\n    lib.native_ext_answer.restype = ctypes.c_int\n    return lib.native_ext_answer()\n",
+    },
+    tags = ["manual"],
+)
+
+fixture_wheel(
+    name = "_dsl_native_wheel",
+    distribution = "dsl_pkg_native",
+    file_srcs = {
+        ":libnative_helper.so": "dsl_ns/rt13/lib/libnative_helper.so",
+        ":_ext_native.so": "dsl_ns/dsl_packages/dsl_pkg/_backend/_backend_libs/_ext.rt13.so",
+    },
+    files = {
+        "dsl_ns/dsl_packages/dsl_pkg/_backend/_backend_libs/_ext_version.py": "VERSION = 13\n",
+    },
+    tags = ["manual"],
+    target_compatible_with = _WINDOWS_INCOMPATIBLE,
+)
+
+fixture_wheel(
+    name = "_dsl_unrelated_wheel",
+    distribution = "dsl_pkg_unrelated",
+    files = {
+        "dsl_ns/unrelated/mod.py": "VALUE = 'unrelated'\n",
+    },
+    tags = ["manual"],
+)
+
+py_test(
+    name = "native_namespace_span_test",
+    srcs = ["test_native_namespace_span.py"],
+    main = "test_native_namespace_span.py",
+    package_collisions = "error",
+    tags = ["skip-on-windows"],
+    target_compatible_with = _WINDOWS_INCOMPATIBLE,
+    type_check = False,
+    deps = [
+        ":_dsl_base_wheel",
+        ":_dsl_core_wheel",
+        ":_dsl_native_wheel",
+        ":_dsl_pth_wheel",
+        ":_dsl_unrelated_wheel",
+    ],
+)
+
+indexed_imports_test(
+    name = "native_namespace_span_test_indexed",
+    binary = ":native_namespace_span_test",
+    tags = ["skip-on-windows"],
+)
+
+py_test(
+    name = "native_namespace_span_no_pth_test",
+    srcs = ["test_native_namespace_span_no_pth.py"],
+    main = "test_native_namespace_span_no_pth.py",
+    package_collisions = "error",
+    tags = ["skip-on-windows"],
+    target_compatible_with = _WINDOWS_INCOMPATIBLE,
+    type_check = False,
+    deps = [
+        ":_dsl_base_wheel",
+        ":_dsl_core_wheel",
+        ":_dsl_native_wheel",
+        ":_dsl_unrelated_wheel",
+    ],
+)
+
+indexed_imports_test(
+    name = "native_namespace_span_no_pth_test_indexed",
+    binary = ":native_namespace_span_no_pth_test",
+    tags = ["skip-on-windows"],
 )
