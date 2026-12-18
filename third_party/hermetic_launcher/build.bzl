@@ -1,9 +1,9 @@
 """Builds hermetic_launcher's binaries from its patched sources."""
 
-load("//py/private/toolchain:types.bzl", "EXEC_TOOLS_TOOLCHAIN")
+_EXEC_TOOLS_TOOLCHAIN = "//py/private/toolchain:exec_tools_toolchain_type"
 
 def _launcher_binaries_impl(ctx):
-    python = ctx.toolchains[EXEC_TOOLS_TOOLCHAIN].exec_runtime
+    python = ctx.toolchains[_EXEC_TOOLS_TOOLCHAIN].exec_runtime
     script = [f for f in ctx.files.srcs if f.basename == "build.py"][0]
     ctx.actions.run(
         executable = python.interpreter,
@@ -18,7 +18,7 @@ def _launcher_binaries_impl(ctx):
         tools = [ctx.file.clang, ctx.file.dlltool, ctx.file.lld, ctx.file.strip],
         outputs = ctx.outputs.outs,
         mnemonic = "HermeticLauncherBuild",
-        toolchain = EXEC_TOOLS_TOOLCHAIN,
+        toolchain = _EXEC_TOOLS_TOOLCHAIN,
     )
 
 launcher_binaries = rule(
@@ -31,5 +31,5 @@ launcher_binaries = rule(
         "srcs": attr.label_list(allow_files = True),
         "strip": attr.label(allow_single_file = True, cfg = "exec"),
     },
-    toolchains = [EXEC_TOOLS_TOOLCHAIN],
+    toolchains = [_EXEC_TOOLS_TOOLCHAIN],
 )

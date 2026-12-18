@@ -4,6 +4,7 @@ Delete this directory, and its two uses in //:MODULE.bazel, once a
 hermetic_launcher release has `prefer_own_runfiles`.
 """
 
+load("@bazel_lib//:bzl_library.bzl", "bzl_library")
 load("@hermetic_launcher//launcher/private:toolchains.bzl", "PLATFORMS", "artifact", "launcher_stub_toolchains")
 load(":build.bzl", "launcher_binaries")
 
@@ -44,4 +45,9 @@ launcher_stub_toolchains(
     finalizers = _BINARIES["finalize-stub"],
     large_templates = _BINARIES["runfiles-stub-large"],
     templates = _BINARIES["runfiles-stub"],
+)
+
+bzl_library(
+    name = "build",
+    srcs = ["build.bzl"],
 )

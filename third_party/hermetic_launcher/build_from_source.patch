@@ -26,6 +26,19 @@ index 842e792..a0bf128 100644
  
  register_toolchains(
      "//launcher/private/prebuilt:all",
+diff --git a/launcher/private/rules/BUILD.bazel b/launcher/private/rules/BUILD.bazel
+index 9d67c1f..31c904e 100644
+--- a/launcher/private/rules/BUILD.bazel
++++ b/launcher/private/rules/BUILD.bazel
+@@ -21,7 +21,7 @@ bzl_library(
+         "//launcher/private:toolchains_bzl",
+         "@rules_cc//cc:action_names_bzl",
+         "@rules_cc//cc:find_cc_toolchain_bzl",
+-        "@rules_cc//cc/common:cc_common",
++        "@rules_cc//cc/common",
+     ],
+ )
+ 
 diff --git a/launcher/private/runtime/BUILD.bazel b/launcher/private/runtime/BUILD.bazel
 index 4d041a7..f63d400 100644
 --- a/launcher/private/runtime/BUILD.bazel
