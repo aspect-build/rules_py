@@ -198,13 +198,15 @@ def _make_imports_depset(ctx, extra_imports_depsets = []):
         # A library with neither sources nor data puts nothing at its
         # repository's root, and Python 3.15 reports every `.pth` path that does
         # not exist. Data can hold an importable file, such as a prebuilt
-        # extension module, and a dep without rules_py's PyInfo (such as a
+        # extension module. A dep without rules_py's PyInfo (such as a
         # @rules_python target or a cc_library) does not add its repo root to
-        # `imports`, so a wrapper over it must keep it.
+        # `imports`, so a wrapper over such a dep from the same repo must keep
+        # the root. A dep from another repo needs that other repo's root, not
+        # this one.
         include_repo_root = bool(
             getattr(ctx.attr, "srcs", []) or
             getattr(ctx.attr, "data", []) or
-            any([PyInfo not in target for target in deps]),
+            any([PyInfo not in target and target.label.repo_name == ctx.label.repo_name for target in deps]),
         ),
     )
 
