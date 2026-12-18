@@ -239,6 +239,16 @@ bzl_library(
     ],
 )
 
+# keep
+bzl_library(
+    name = "wheel_layout",
+    srcs = ["wheel_layout.bzl"],
+    visibility = [
+        "//py:__subpackages__",
+        "//uv:__subpackages__",
+    ],
+)
+
 bzl_library(
     name = "py_info_interop",
     srcs = ["py_info_interop.bzl"],

@@ -4,6 +4,7 @@
 load("//py/private:import_dirs_info.bzl", "ImportDirsInfo")
 load("//py/private:providers.bzl", "PyWheelsInfo", "make_wheel_record")
 load("//py/private:py_info.bzl", "PyInfo")
+load("//py/private:wheel_layout.bzl", "derive_layout")
 load("//py/private/toolchain:types.bzl", "EXEC_TOOLS_TOOLCHAIN", "PY_TOOLCHAIN")
 
 # SourceBuiltWheelInfo carries console scripts the pep517 builder detected in
@@ -12,7 +13,7 @@ load("//uv/private:source_built_wheel.bzl", "SourceBuiltWheelInfo")
 
 # Wheels shared by consumers with different exclusions require analysis-time
 # layout derivation; all other layouts are derived by the wheel repository.
-load(":metadata.bzl", "derive_layout", "parse_exclude_glob", "record_path_excluded")
+load(":metadata.bzl", "parse_exclude_glob", "record_path_excluded")
 
 PyWheelMetadataInfo = provider(
     doc = """Analysis-time site-packages layout of a single wheel.
