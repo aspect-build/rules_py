@@ -16,9 +16,9 @@ distutils, etc.) treat it as a real venv:
         python                                  symlink -> py_toolchain.python
         python3                                 symlink -> python
         python3.<MAJ>.<MIN>                     symlink -> python
-        python.exe                              Windows only: symlink -> python
-        python*.dll, vcruntime*.dll             Windows only: symlinks to the
-                                                interpreter's DLLs
+        python.exe                              Windows only: launcher that starts
+                                                py_toolchain.python in this venv;
+                                                the names above are links to it
         activate                                bash/zsh activation script
         <console_script>                        one per wheel-declared entry point
       lib/python<MAJ>.<MIN>/site-packages/      Lib/site-packages/ on Windows
@@ -42,6 +42,7 @@ Bazel's action cache treats each piece independently (no tree-artifact
 load("//py/private/toolchain:types.bzl", "EXEC_TOOLS_TOOLCHAIN")
 load(":toolchains_resolver.bzl", "resolve_venv_toolchain")
 load(":virtuals_resolvers.bzl", "enforce_collision_policy", "resolve_wheel_collisions")
+load(":windows_launcher.bzl", "compile_windows_venv_launcher", "windows_venv_python")
 
 # `site.addsitedir(dir)` called without `known_paths` builds that set from
 # scratch via `site._init_pathinfo()`, which stats every entry already on
@@ -267,8 +268,10 @@ def assemble_venv(
 
     Returns:
       struct with:
-        bin_python: File — the venv's bin/python symlink, for launchers
-            to rlocation-resolve and exec.
+        bin_python: File — the venv's bin/python, for launchers to
+            rlocation-resolve and exec.
+        windows_python: struct or None — on Windows, how launchers start the
+            interpreter directly (see windows_launcher.bzl).
         declared_outputs: list[File] — every declared output, ready for runfiles
             / DefaultInfo aggregation, except `activate` and `console_scripts`.
         activate: File or None — `bin/activate`.
@@ -625,25 +628,31 @@ def assemble_venv(
     # exist inside an OCI container, leaving a dangling symlink. The
     # target path itself is computed by resolve_venv_toolchain.
     #
-    # On Windows Bazel builds the runfiles tree's symlink from where the
-    # output lives, not from the runfiles tree, so a relative target through
-    # the runfiles root dangles. There the `bin/` links are file symlinks to
-    # the interpreter and its DLLs instead.
+    # Windows can't rely on a symlink to the interpreter. A relative one
+    # dangles, since Bazel builds the runfiles tree's symlink from where the
+    # output lives. One made with `target_file` is a regular file under remote
+    # execution, and without `--windows_enable_symlinks`, where CPython then
+    # looks for its standard library beside the venv. So `python.exe` is a
+    # launcher for the interpreter (see windows_launcher.bzl), which works as a
+    # link or a copy.
+    windows_python = None
     if is_windows:
+        python_exe = ctx.actions.declare_file("{}/bin/python.exe".format(venv_name))
+        windows_python = windows_venv_python(py_toolchain, python_exe)
+        compile_windows_venv_launcher(ctx, windows_python, python_exe)
+        declared.append(python_exe)
+
         bin_python = ctx.actions.declare_file("{}/bin/python".format(venv_name))
         ctx.actions.symlink(
             output = bin_python,
-            target_file = py_toolchain.python,
+            target_file = python_exe,
         )
         declared.append(bin_python)
-        windows_links = dict(tc.windows_bin_links)
         for versioned_name in tc.versioned_python_names:
-            windows_links[versioned_name] = py_toolchain.python
-        for name, target in windows_links.items():
-            sym = ctx.actions.declare_file("{}/bin/{}".format(venv_name, name))
+            sym = ctx.actions.declare_file("{}/bin/{}".format(venv_name, versioned_name))
             ctx.actions.symlink(
                 output = sym,
-                target_file = target,
+                target_file = python_exe,
             )
             declared.append(sym)
     else:
@@ -697,6 +706,7 @@ def assemble_venv(
 
     return struct(
         bin_python = bin_python,
+        windows_python = windows_python,
         declared_outputs = declared,
         activate = bin_activate,
         console_scripts = console_scripts,

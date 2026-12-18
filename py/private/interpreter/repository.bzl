@@ -2,6 +2,7 @@
 
 load("@rules_python//python:features.bzl", rules_python_features = "features")
 load(":exclude_feature.bzl", "INTERPRETER_FEATURES")
+load(":windows_venv_hook.bzl", "install_windows_venv_hook")
 
 _PYTHON_VERSION_FLAG = "@rules_py//py/private/interpreter:python_version"
 _RPY_VERSION_FLAG = "@rules_python//python/config_settings:python_version"
@@ -68,6 +69,9 @@ def _python_interpreter_impl(rctx):
             break
 
     sys_platform, platform_machine, libc = _platform_markers(platform)
+
+    if is_windows and (int(major), int(minor)) < (3, 11):
+        install_windows_venv_hook(rctx)
 
     # Delete terminfo symlink loops on newer PBS releases (linux only)
     if "linux" in platform:
