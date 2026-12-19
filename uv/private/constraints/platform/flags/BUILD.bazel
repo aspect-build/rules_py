@@ -1,0 +1,21 @@
+load("@bazel_skylib//rules:common_settings.bzl", "string_flag")
+load("@rules_py_uv_host//:defs.bzl", "CURRENT_PLATFORM_LIBC", "CURRENT_PLATFORM_VERSION")
+
+# The flags we transition and select on.
+#
+# The registered interpreter toolchains read these, so Bazel loads this package
+# whenever it resolves any toolchain. Keep it small: the thousands of wheel tag
+# config_settings stay in the parent package, which only Python builds need.
+string_flag(
+    name = "platform_libc",
+    build_setting_default = CURRENT_PLATFORM_LIBC,
+    scope = "target",
+    visibility = ["//visibility:public"],
+)
+
+string_flag(
+    name = "platform_version",
+    build_setting_default = CURRENT_PLATFORM_VERSION,
+    scope = "target",
+    visibility = ["//visibility:public"],
+)

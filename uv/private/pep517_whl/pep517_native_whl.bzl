@@ -570,7 +570,7 @@ constraints of the target platform.
                   "the toolchain's compile and link flags are passed too.",
         ),
         "_platform_libc": attr.label(
-            default = "//uv/private/constraints/platform:platform_libc",
+            default = "//uv/private/constraints/platform/flags:platform_libc",
             doc = "Read in cross mode to pick the rust target triple (gnu vs musl).",
         ),
     } | CC_LAYER_ATTRS,
