@@ -4,7 +4,7 @@ All four are thin launchers that consume a sibling `py_venv` (passed via the
 internal `venv` attr) and exec its `bin/python`. The public `py_binary`,
 `py_test`, `py_pytest_test`, and `py_unittest_test` macros expand to the
 `py_binary` / `py_test` rules so Bazel rule-kind queries and aspects such as
-`aspect_rules_lint` see standard Python kinds and `deps` / `pyi_deps`. Direct
+`aspect_rules_lint` see standard Python kinds and `deps` / `type_deps`. Direct
 launchers such as `py_venv_link` continue to use `py_venv_exec`.
 """
 
@@ -285,7 +285,7 @@ False to match their historical permissive behaviour.""",
     # `data` is the only py_library attr the launcher reads (env-var
     # location expansion, runfiles merge, coverage walk). `imports`,
     # `resolutions`, and `virtual_deps` live only on the sibling py_venv;
-    # `py_binary` / `py_test` also carry `deps` and `pyi_deps` solely so
+    # `py_binary` / `py_test` also carry `deps` and `type_deps` solely so
     # aspects visiting the rule see them, without the launcher reading them.
     "data": attr.label_list(
         doc = """Runtime dependencies of the program.
@@ -355,7 +355,7 @@ _binary_attrs = _attrs | dict({
         doc = "Python dependencies exposed on the rule for aspects such as `aspect_rules_lint`; runtime closure comes from `venv`.",
         providers = [[PyInfo], [RulesPythonPyInfo], [CcInfo]],
     ),
-    "pyi_deps": attr.label_list(
+    "type_deps": attr.label_list(
         doc = "Type-checking-only dependencies exposed on the rule for aspects such as `aspect_rules_lint`; runtime closure comes from `venv`.",
         providers = [[PyInfo], [RulesPythonPyInfo]],
     ),

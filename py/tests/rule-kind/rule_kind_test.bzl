@@ -11,7 +11,7 @@ _ConfigProbeInfo = provider(
 
 _RuleInspectionInfo = provider(
     doc = "Rule kind and aspect-visible dependency attributes reported by an aspect.",
-    fields = ["data_configs", "dep_configs", "dep_labels", "kind", "pyi_dep_configs", "pyi_dep_labels"],
+    fields = ["data_configs", "dep_configs", "dep_labels", "kind", "type_dep_configs", "type_dep_labels"],
 )
 
 def _config_probe_library_impl(ctx):
@@ -51,20 +51,20 @@ def _format_config(dep):
 def _inspect_aspect_impl(_target, ctx):
     data = getattr(ctx.rule.attr, "data", [])
     deps = getattr(ctx.rule.attr, "deps", [])
-    pyi_deps = getattr(ctx.rule.attr, "pyi_deps", [])
+    type_deps = getattr(ctx.rule.attr, "type_deps", [])
     return [
         _RuleInspectionInfo(
             kind = ctx.rule.kind,
             dep_labels = [dep.label.name for dep in deps],
-            pyi_dep_labels = [dep.label.name for dep in pyi_deps],
+            type_dep_labels = [dep.label.name for dep in type_deps],
             data_configs = [_format_config(dep) for dep in data if _ConfigProbeInfo in dep],
             dep_configs = [_format_config(dep) for dep in deps if _ConfigProbeInfo in dep],
-            pyi_dep_configs = [_format_config(dep) for dep in pyi_deps if _ConfigProbeInfo in dep],
+            type_dep_configs = [_format_config(dep) for dep in type_deps if _ConfigProbeInfo in dep],
         ),
     ]
 
 _inspect_aspect = aspect(
-    doc = "Captures ctx.rule.kind and aspect-visible deps/pyi_deps.",
+    doc = "Captures ctx.rule.kind and aspect-visible deps/type_deps.",
     implementation = _inspect_aspect_impl,
 )
 
@@ -79,16 +79,16 @@ def _rule_kind_test_impl(ctx):
             dep_name in info.dep_labels,
             "expected {} in ctx.rule.attr.deps, got {}".format(dep_name, info.dep_labels),
         )
-    for dep_name in ctx.attr.expected_pyi_deps:
+    for dep_name in ctx.attr.expected_type_deps:
         asserts.true(
             env,
-            dep_name in info.pyi_dep_labels,
-            "expected {} in ctx.rule.attr.pyi_deps, got {}".format(dep_name, info.pyi_dep_labels),
+            dep_name in info.type_dep_labels,
+            "expected {} in ctx.rule.attr.type_deps, got {}".format(dep_name, info.type_dep_labels),
         )
     if ctx.attr.expected_dep_config:
         asserts.equals(env, [ctx.attr.expected_dep_config], info.dep_configs)
-    if ctx.attr.expected_pyi_dep_config:
-        asserts.equals(env, [ctx.attr.expected_pyi_dep_config], info.pyi_dep_configs)
+    if ctx.attr.expected_type_dep_config:
+        asserts.equals(env, [ctx.attr.expected_type_dep_config], info.type_dep_configs)
     if ctx.attr.expect_data_matches_caller:
         caller_config = "{}:{}:{}".format(
             ctx.attr._python_version[BuildSettingInfo].value,
@@ -105,8 +105,8 @@ rule_kind_test = analysistest.make(
         "expected_dep_config": attr.string(default = ""),
         "expected_deps": attr.string_list(default = []),
         "expected_kind": attr.string(mandatory = True),
-        "expected_pyi_dep_config": attr.string(default = ""),
-        "expected_pyi_deps": attr.string_list(default = []),
+        "expected_type_dep_config": attr.string(default = ""),
+        "expected_type_deps": attr.string_list(default = []),
         "_dep_group": attr.label(default = "//uv/private/constraints/dep_group:dep_group"),
         "_freethreaded": attr.label(default = "//py/private/interpreter:freethreaded"),
         "_python_version": attr.label(default = "//py/private/interpreter:python_version"),

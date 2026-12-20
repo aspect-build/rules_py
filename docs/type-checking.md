@@ -54,7 +54,7 @@ there, so one file can serve both the build and your editor. A few differences r
 - `[[overrides]] include` and `[src] exclude` patterns match the paths Bazel passes to ty, which for
   generated files start with `bazel-out/<config>/bin/`.
 - A directory in `[environment] extra-paths` exists in the sandbox only if one of the target's
-  inputs is inside it. Prefer `deps` or `pyi_deps` for anything a check should see.
+  inputs is inside it. Prefer `deps` or `type_deps` for anything a check should see.
 - The build ignores `[environment] python` and `root`: imports resolve only against the target's
   dependencies.
 
@@ -76,20 +76,20 @@ tools.rules_py_tools(ty_version = "0.0.84")
 
 ## Type-check-only dependencies
 
-Imports guarded by `typing.TYPE_CHECKING` resolve against `pyi_deps`, which reach the checker but
+Imports guarded by `typing.TYPE_CHECKING` resolve against `type_deps`, which reach the checker but
 never the runnable program:
 
 ```starlark
 py_library(
     name = "typed",
     srcs = ["typed.py"],
-    pyi_deps = ["@pypi//types_requests"],
+    type_deps = ["@pypi//types_requests"],
 )
 ```
 
 A package that ships no stubs, or that defines its API at runtime where a checker cannot see it, can
-be described with your own `.pyi` files in a `py_library` passed through `pyi_deps`. Search paths
-from `pyi_deps` come first, so these stubs take precedence over the package itself:
+be described with your own `.pyi` files in a `py_library` passed through `type_deps`. Search paths
+from `type_deps` come first, so these stubs take precedence over the package itself:
 
 ```starlark
 # stubs/cowsay/__init__.pyi declares the functions cowsay creates at import time.
@@ -102,7 +102,7 @@ py_library(
 py_binary(
     name = "app",
     srcs = ["app.py"],
-    pyi_deps = [":cowsay_stubs"],
+    type_deps = [":cowsay_stubs"],
     deps = ["@pypi//cowsay"],
 )
 ```
@@ -112,7 +112,7 @@ A stub directory stands in for the whole package, so declare every module and na
 ## What the checker sees
 
 A target's search paths mirror its runtime `sys.path`: its import roots (`imports`) and those of
-its `deps` and `pyi_deps`, and each wheel's `site-packages`. A `py_binary` or `py_test` runs Python
+its `deps` and `type_deps`, and each wheel's `site-packages`. A `py_binary` or `py_test` runs Python
 with `-I`, which keeps the main's directory off `sys.path`, so a module beside it is importable only
 through an import root. With `isolated = False` each source's own directory is on the path too, as
 the script's directory is for `python main.py`.
@@ -135,7 +135,7 @@ Some imports work at runtime but cannot be resolved statically:
   package, the venv merges them physically, but the checker sees each wheel's copy separately. Opt
   the affected targets out.
 - **Compiled extensions without stubs**: ty does not read `.so` / `.pyd` modules. Ship `.pyi` stubs
-  alongside them, for example in `srcs` or `pyi_deps`.
+  alongside them, for example in `srcs` or `type_deps`.
 - **Dependency groups**: a library built on its own, outside any binary's `dep_group`, is checked
   against whatever the hub resolves without one, which may be no packages at all. Set a default
   with `--@pypi//dep_group=...`.

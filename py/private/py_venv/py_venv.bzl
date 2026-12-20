@@ -495,7 +495,7 @@ _VENV_ONLY_ATTRS = [
 ]
 
 _ALWAYS_SHARED_ATTRS = [
-    "pyi_deps",
+    "type_deps",
     "python_version",
     "dep_group",
 ]

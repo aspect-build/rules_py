@@ -29,7 +29,7 @@ config_probe_library(
 )
 
 config_probe_library(
-    name = "probe_pyi_dep",
+    name = "probe_type_dep",
 )
 
 py_binary(
@@ -37,8 +37,8 @@ py_binary(
     srcs = ["main.py"],
     expose_venv_link = True,
     main = "main.py",
-    pyi_deps = [":stub"],
     tags = ["manual"],
+    type_deps = [":stub"],
     deps = [":lib"],
 )
 
@@ -49,11 +49,11 @@ py_binary(
     dep_group = "custom_group",
     freethreaded = True,
     main = "main.py",
-    pyi_deps = select({
-        ":is_custom_group": [":probe_pyi_dep"],
-    }),
     python_version = "3.13",
     tags = ["manual"],
+    type_deps = select({
+        ":is_custom_group": [":probe_type_dep"],
+    }),
     deps = select({
         ":is_custom_group": [":probe_dep"],
     }),
@@ -66,11 +66,11 @@ py_test(
     dep_group = "custom_group",
     freethreaded = True,
     main = "main.py",
-    pyi_deps = select({
-        ":is_custom_group": [":probe_pyi_dep"],
-    }),
     python_version = "3.13",
     tags = ["manual"],
+    type_deps = select({
+        ":is_custom_group": [":probe_type_dep"],
+    }),
     deps = select({
         ":is_custom_group": [":probe_dep"],
     }),
@@ -80,8 +80,8 @@ py_test(
     name = "_test",
     srcs = ["main.py"],
     main = "main.py",
-    pyi_deps = [":stub"],
     tags = ["manual"],
+    type_deps = [":stub"],
     deps = [":lib"],
 )
 
@@ -103,7 +103,7 @@ rule_kind_test(
     name = "py_binary_rule_kind_test",
     expected_deps = ["lib"],
     expected_kind = "py_binary",
-    expected_pyi_deps = ["stub"],
+    expected_type_deps = ["stub"],
     target_under_test = ":_bin",
 )
 
@@ -113,8 +113,8 @@ rule_kind_test(
     expected_dep_config = "3.13:True:custom_group",
     expected_deps = ["probe_dep"],
     expected_kind = "py_binary",
-    expected_pyi_dep_config = "3.13:True:custom_group",
-    expected_pyi_deps = ["probe_pyi_dep"],
+    expected_type_dep_config = "3.13:True:custom_group",
+    expected_type_deps = ["probe_type_dep"],
     target_under_test = ":_bin_transitioned",
 )
 
@@ -124,8 +124,8 @@ rule_kind_test(
     expected_dep_config = "3.13:True:custom_group",
     expected_deps = ["probe_dep"],
     expected_kind = "py_test",
-    expected_pyi_dep_config = "3.13:True:custom_group",
-    expected_pyi_deps = ["probe_pyi_dep"],
+    expected_type_dep_config = "3.13:True:custom_group",
+    expected_type_deps = ["probe_type_dep"],
     target_under_test = ":_test_transitioned",
 )
 
@@ -133,7 +133,7 @@ rule_kind_test(
     name = "py_test_rule_kind_test",
     expected_deps = ["lib"],
     expected_kind = "py_test",
-    expected_pyi_deps = ["stub"],
+    expected_type_deps = ["stub"],
     target_under_test = ":_test",
 )
 
