@@ -69,6 +69,7 @@ load("//uv/private/whl_install:metadata.bzl", "parse_console_script")
 load("//uv/private/whl_install:repository.bzl", "whl_install")
 load(":graph_utils.bzl", "activate_extras", "collect_build_deps", "collect_sccs")
 load(":lockfile.bzl", "build_marker_graph", "collect_bdists", "collect_configurations", "collect_sdists", "normalize_deps", "url_basename")
+load(":marker_simplify.bzl", "conflict_group_extras")
 load(":projectfile.bzl", "collate_versions_by_name", "collect_activated_extras", "extract_requirement_marker_pairs")
 
 # attr.string_dict cannot distinguish omission from an explicitly empty map.
@@ -233,6 +234,29 @@ def _parse_hubs(module_ctx):
 
     return hub_specs
 
+def select_sdist(package, sdist, no_build_packages, no_binary_packages, lock):
+    """Applies `[tool.uv] no-build-package` to a lock package's sdist.
+
+    Args:
+        package: the `[[package]]` record from the lockfile.
+        sdist: the sdist repo for the package, or None if the lock has none.
+        no_build_packages: dict keyed by normalized name from `no-build-package`.
+        no_binary_packages: dict keyed by normalized name from `no-binary-package`.
+        lock: the lockfile label, for error messages.
+
+    Returns:
+        A `(sdist, error)` pair. `sdist` is None when the package must never
+        be built from source. `error` is a message to fail with, or None.
+    """
+    name = normalize_name(package["name"])
+    if name not in no_build_packages:
+        return sdist, None
+    if name in no_binary_packages:
+        return None, "Package {} in lockfile {} is in both [tool.uv] no-build-package and no-binary-package, so it can be neither built nor installed from a wheel".format(package["name"], lock)
+    if not package.get("wheels"):
+        return None, "Package {} is in [tool.uv] no-build-package but lockfile {} has no wheel for it".format(package["name"], lock)
+    return None, None
+
 def _parse_projects(module_ctx, hub_specs):
     """Resolve every `uv.project()` declaration into repository-rule inputs.
 
@@ -331,6 +355,11 @@ def _parse_projects(module_ctx, hub_specs):
 
             if project.hub_name not in hub_specs:
                 fail("Project {} in {} refers to hub {} which is not configured for that module. Please declare it.".format(project_name, mod.name, project.hub_name))
+
+            no_build_packages = {
+                normalize_name(p): True
+                for p in project_data.get("tool", {}).get("uv", {}).get("no-build-package", [])
+            }
 
             no_binary_packages = {
                 normalize_name(p): True
@@ -450,7 +479,16 @@ def _parse_projects(module_ctx, hub_specs):
 
             whl_configurations.update(collect_configurations(lock_data))
 
-            configuration_names, activated_extras = collect_activated_extras(project.lock, project_id, project_data, lock_data, default_versions, marker_graph, package_versions)
+            configuration_names, activated_extras = collect_activated_extras(
+                project.lock,
+                project_id,
+                project_data,
+                lock_data,
+                default_versions,
+                marker_graph,
+                package_versions,
+                include_project_dependencies = project.include_project_dependencies,
+            )
             version_activations = collate_versions_by_name(activated_extras)
 
             # SCC graph shapes:
@@ -464,8 +502,9 @@ def _parse_projects(module_ctx, hub_specs):
             # Shared across configurations so SCCs with identical content share
             # one id; content differing only in deps/markers stays distinct.
             scc_id_state = {}
+            conflict_extras = conflict_group_extras(project_data, lock_data, configuration_names)
             for cfg in configuration_names:
-                cfgd_marker_graph = activate_extras(marker_graph, activated_extras, cfg)
+                cfgd_marker_graph = activate_extras(marker_graph, activated_extras, cfg, conflict_extras.get(cfg))
                 cfgd_dep_to_scc, cfgd_scc_graph, cfgd_scc_deps = collect_sccs(cfgd_marker_graph, scc_id_state)
 
                 # Aggregated across configurations; markers that vary per graph
@@ -559,7 +598,9 @@ def _parse_projects(module_ctx, hub_specs):
 
                 install_table[install_key] = install_target
                 sbuild_id = "sdist_build__{}__{}__{}".format(project_stamp, package["name"], normalize_version(package["version"]))
-                sdist = sdist_table.get(sbuild_id)
+                sdist, no_build_error = select_sdist(package, sdist_table.get(sbuild_id), no_build_packages, no_binary_packages, project.lock)
+                if no_build_error:
+                    fail(no_build_error)
                 override_key = (normalize_name(package["name"]), package["version"])
                 pkg_override = package_overrides.get(override_key)
                 sbuild_console_scripts = package_console_scripts.get(override_key)
@@ -578,10 +619,11 @@ def _parse_projects(module_ctx, hub_specs):
                         resource_set = pkg_override.resource_set,
                         env = pkg_override.env,
                         config_settings = pkg_override.config_settings,
-                        error = "uv.override_package() for '{}=={}' in lock '{}': build-only attributes require a source distribution, but the lock record has only wheels: {{}}".format(
+                        error = "uv.override_package() for '{}=={}' in lock '{}': build-only attributes require a source distribution, but {}: {{}}".format(
                             package["name"],
                             package["version"],
                             project.lock,
+                            "the package is in [tool.uv] no-build-package" if normalize_name(package["name"]) in no_build_packages else "the lock record has only wheels",
                         ),
                         monitor_memory = pkg_override.monitor_memory,
                         pre_build_patches = pkg_override.pre_build_patches,
@@ -1038,6 +1080,12 @@ _project_tag = tag_class(
                   "for sdists that build a wheel. Only demanded when an sbuild is " +
                   "guaranteed to be selected (forced builds or sdist-only packages).",
         ),
+        "include_project_dependencies": attr.bool(
+            default = True,
+            doc = "Whether `project.dependencies` remain available in every explicit " +
+                  "dependency group. Set to false to make selected groups expose only " +
+                  "their own requirements.",
+        ),
     },
     doc = """Register a `pyproject.toml` + `uv.lock` pair into a hub, resolving the project's locked dependency graph.""",
 )
@@ -1091,7 +1139,7 @@ _override_package_tag = tag_class(
         ),
         "toolchains": attr.label_list(
             default = [],
-            doc = "Extra toolchain targets forwarded to the generated pep517_native_whl(...) call's `toolchains` list. Each target's TemplateVariableInfo make-variables become available for $(VAR) expansion in `env`; the well-known ones (CARGO, RUSTC, RUST_HOST_SYSROOT, JAVA, JAVABASE, ANT_HOME, ANT_BIN_DIR) reach the build environment automatically.",
+            doc = "Extra toolchain targets forwarded to the generated pep517_native_whl(...) call's `build_toolchains` list. Each target's TemplateVariableInfo make-variables become available for $(VAR) expansion in `env`; the well-known ones (CARGO, RUSTC, RUST_HOST_SYSROOT, JAVA, JAVABASE, ANT_HOME, ANT_BIN_DIR) reach the build environment automatically.",
         ),
         "env": attr.string_dict(
             default = {},

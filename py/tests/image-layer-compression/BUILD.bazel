@@ -13,6 +13,8 @@ load(
     "oci_compressor_test",
     "pip_layers_flag_zstd_test",
     "pip_layers_unset_flag_test",
+    "relative_group_key_test",
+    "relative_group_layer_test",
     "rule_attrs_test",
     "tier_compression_test",
     "tier_default_test",
@@ -625,6 +627,30 @@ analysis_failure_test(
     target_under_test = ":rival_compressors_tier",
 )
 
+py_layer_tier(
+    name = "bare_group_tier",
+    groups = {"branding": "branding"},
+    tags = ["manual"],
+)
+
+analysis_failure_test(
+    name = "bare_group_test",
+    expected_error = "py_layer_tier.groups key \"branding\" is not a label",
+    target_under_test = ":bare_group_tier",
+)
+
+py_layer_tier(
+    name = "empty_group_tier",
+    groups = {":": "branding"},
+    tags = ["manual"],
+)
+
+analysis_failure_test(
+    name = "empty_group_test",
+    expected_error = "py_layer_tier.groups key \":\" is not a label",
+    target_under_test = ":empty_group_tier",
+)
+
 py_layer_compressor(
     name = "bare_extension",
     extension = "lolz",
@@ -841,4 +867,25 @@ pip_layers_unset_flag_test(
 pip_layers_flag_zstd_test(
     name = "pip_layers_flag_zstd_test",
     target_under_test = ":default_pip_layers",
+)
+
+py_layer_tier(
+    name = "relative_group_tier",
+    groups = {":branding": "branding"},
+)
+
+py_image_layer(
+    name = "relative_group_layers",
+    binary = ":app",
+    layer_tier = ":relative_group_tier",
+)
+
+relative_group_key_test(
+    name = "relative_group_key_test",
+    target_under_test = ":relative_group_tier",
+)
+
+relative_group_layer_test(
+    name = "relative_group_layer_test",
+    target_under_test = ":relative_group_layers",
 )
