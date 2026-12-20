@@ -1,0 +1,16 @@
+[project]
+name = "project-deps-with-groups"
+version = "0.0.0"
+requires-python = ">=3.11"
+dependencies = [
+    "colorama==0.4.6",
+]
+
+[dependency-groups]
+prod = [
+    "iniconfig==2.3.0",
+]
+dev = [
+    { include-group = "prod" },
+    "pluggy==1.6.0",
+]

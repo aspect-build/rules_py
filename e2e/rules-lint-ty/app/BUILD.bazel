@@ -5,7 +5,7 @@ py_library(
     name = "app",
     srcs = ["app.py"],
     # This dep is needed for type checking only.
-    pyi_deps = ["//shapes:geometry"],
+    type_deps = ["//shapes:geometry"],
 )
 
 ty_test(
@@ -13,29 +13,29 @@ ty_test(
     srcs = [":app"],
 )
 
-# The same source without pyi_deps: ty cannot resolve the import.
+# The same source without type_deps: ty cannot resolve the import.
 py_library(
-    name = "app_without_pyi_deps",
+    name = "app_without_type_deps",
     srcs = ["app.py"],
 )
 
 ty_test(
-    name = "app_without_pyi_deps_ty_test",
-    srcs = [":app_without_pyi_deps"],
+    name = "app_without_type_deps_ty_test",
+    srcs = [":app_without_type_deps"],
     expected_exit_code = 1,
 )
 
 ty_diagnostic_test(
-    name = "app_without_pyi_deps_diagnostic_test",
-    src = ":app_without_pyi_deps",
+    name = "app_without_type_deps_diagnostic_test",
+    src = ":app_without_type_deps",
     expected = "unresolved-import",
 )
 
-# A type error can be detected using the type information from pyi_deps.
+# A type error can be detected using the type information from type_deps.
 py_library(
     name = "misuse",
     srcs = ["misuse.py"],
-    pyi_deps = ["//shapes:geometry"],
+    type_deps = ["//shapes:geometry"],
 )
 
 ty_test(
