@@ -106,11 +106,11 @@ _can_resolve_path_in_workspace_test = unittest.make(
 def _external_repo_root_requires_files_test_impl(ctx):
     env = unittest.begin(ctx)
 
-    def external_ctx(srcs = [], data = [], deps = []):
+    def external_ctx(srcs = [], data = [], deps = [], label = Label("@@other_repo//foo:bar")):
         return struct(
             attr = struct(deps = deps, imports = [], srcs = srcs, data = data),
             workspace_name = "_main",
-            label = Label("@@other_repo//foo:bar"),
+            label = label,
         )
 
     # A library without srcs or data puts no files at its repo root, and
@@ -131,12 +131,21 @@ def _external_repo_root_requires_files_test_impl(ctx):
     asserts.equals(env, ["_main"], imports)
 
     # Deps without rules_py's PyInfo (@rules_python or CcInfo targets) do not
-    # add their repo root to `imports`, so a wrapper over them must keep it.
+    # add their repo root to `imports`, so a wrapper over them from the same
+    # repo must keep it.
+    same_repo = ctx.attr.same_repo_dep.label
+    imports = py_library.make_imports_depset(external_ctx(
+        deps = [ctx.attr.same_repo_dep],
+        label = same_repo.same_package_label("bar"),
+    )).to_list()
+    asserts.equals(env, ["_main", same_repo.repo_name], imports)
+
+    # The root of a wrapper's own repo does not help a dep from another repo.
     imports = py_library.make_imports_depset(external_ctx(deps = [ctx.attr.rules_python_dep])).to_list()
-    asserts.equals(env, ["_main", "other_repo"], imports)
+    asserts.equals(env, ["_main"], imports)
 
     imports = py_library.make_imports_depset(external_ctx(deps = [ctx.attr.cc_dep])).to_list()
-    asserts.equals(env, ["_main", "other_repo"], imports)
+    asserts.equals(env, ["_main"], imports)
 
     return unittest.end(env)
 
@@ -151,6 +160,9 @@ _external_repo_root_requires_files_test = unittest.make(
         ),
         "rules_python_dep": attr.label(
             default = "@//py/tests/import-pathing:__rules_python_dep_for_test",
+        ),
+        "same_repo_dep": attr.label(
+            default = "@rules_python//python:defs_bzl",
         ),
     },
 )

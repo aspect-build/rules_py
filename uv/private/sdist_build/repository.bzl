@@ -315,7 +315,7 @@ def _sdist_build_impl(repository_ctx):
         cc_deps = repository_ctx.attr.extra_cc_deps
         if toolchains:
             toolchain_attrs = """
-    toolchains = [
+    build_toolchains = [
 {toolchains}
     ],""".format(
                 toolchains = "\n".join(["        {},".format(repr(t)) for t in toolchains]),
@@ -447,7 +447,7 @@ sdist_build = repository_rule(
         "pre_build_patch_strip": attr.int(default = 1),
         "extra_toolchains": attr.string_list(
             default = [],
-            doc = "Toolchain labels forwarded to the generated pep517_native_whl(...) `toolchains` list. Set via `uv.override_package(toolchains = [...])`.",
+            doc = "Toolchain labels forwarded to the generated pep517_native_whl(...) `build_toolchains` list. Set via `uv.override_package(toolchains = [...])`.",
         ),
         "extra_env": attr.string_dict(
             default = {},
