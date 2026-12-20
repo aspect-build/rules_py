@@ -27,8 +27,8 @@ py_test(
     name = "test_pyo3_ext_rr",
     srcs = ["test_pyo3_ext_rr.py"],
     main = "test_pyo3_ext_rr.py",
-    pyi_deps = [":pyo3_ext_rr_stubs"],
     python_version = "3.12",
+    type_deps = [":pyo3_ext_rr_stubs"],
     deps = [":pyo3_ext_rr"],
 )
 
@@ -39,8 +39,8 @@ py_binary(
     name = "pyo3_app_rr",
     srcs = ["__main__.py"],
     main = "__main__.py",
-    pyi_deps = [":pyo3_ext_rr_stubs"],
     python_version = "3.12",
+    type_deps = [":pyo3_ext_rr_stubs"],
     deps = [":pyo3_ext_rr"],
 )
 

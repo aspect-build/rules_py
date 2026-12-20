@@ -58,13 +58,13 @@ def install() -> None:
             sys.meta_path[index] = _LongExtensionPathFinder
             return
 ---
-LINK Lib/site-packages/cowsay -> ../../../../../../../../+uv+whl_install__rules_py__cowsay__6_1/actual_install.install/lib/python3.13/site-packages/cowsay
-LINK Lib/site-packages/cowsay-6.1.dist-info -> ../../../../../../../../+uv+whl_install__rules_py__cowsay__6_1/actual_install.install/lib/python3.13/site-packages/cowsay-6.1.dist-info
 FILE Lib/site-packages/venv.pth
 ---
 ../../../../../../../..
 import _rules_py_windows_long_paths; _rules_py_windows_long_paths.install()
 import os, sys; _venv_bin = os.path.dirname(sys.executable); _path = os.environ.get("PATH", ""); os.environ["PATH"] = _path if _venv_bin in _path.split(os.pathsep) else _venv_bin + os.pathsep + _path; del _venv_bin, _path
+../../../../../../../../+uv+whl_install__rules_py__cowsay__6_1/actual_install.install/lib/python3.13/site-packages
+import os, sys, site; site.addsitedir(os.path.normpath(os.path.join(sys.prefix, "../../../../../..", "+uv+whl_install__rules_py__cowsay__6_1/actual_install.install/lib/python3.13/site-packages")), vars().get("known_paths"))
 ../../../../../../../../_main
 ---
 FILE bin/activate

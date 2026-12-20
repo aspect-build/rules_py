@@ -8,7 +8,10 @@ guard — before it, importing the module ran the build.
 
 import base64
 import hashlib
+import io
+import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -39,6 +42,12 @@ class AbsolutizePathTest(unittest.TestCase):
 
     def test_absolute_untouched(self) -> None:
         self.assertEqual(build_helper._absolutize_path("/usr/bin/cc"), "/usr/bin/cc")
+
+    def test_bazel_placeholder_untouched(self) -> None:
+        self.assertEqual(
+            build_helper._absolutize_path("__BAZEL_XCODE_SDKROOT__"),
+            "__BAZEL_XCODE_SDKROOT__",
+        )
 
     def test_relative_resolves_against_cwd(self) -> None:
         self.assertEqual(
@@ -887,6 +896,159 @@ class MsvcCompilerEnvTest(unittest.TestCase):
         self.assertIn("CC", env)
 
 
+class ClangClCompilerEnvTest(unittest.TestCase):
+    _MSVC_MODULES = (
+        "distutils._msvccompiler",
+        "distutils.compilers.C.msvc",
+        "setuptools._distutils._msvccompiler",
+        "setuptools._distutils.compilers.C.msvc",
+    )
+
+    def setUp(self) -> None:
+        # The toolchain hands over execroot-relative paths; run from a fake execroot.
+        self.execroot = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.execroot)
+        cwd = os.getcwd()
+        os.chdir(self.execroot)
+        self.addCleanup(os.chdir, cwd)
+        for directory in ("llvm/bin", "llvm/include", "llvm/libcxx", "llvm/sysroot/lib", "llvm/resource/lib/windows"):
+            makedirs(directory)
+        self.tmp = path.join(self.execroot, "tmp")
+        makedirs(self.tmp)
+
+    def _env(self, flags: dict[str, list[str]] | None = None, extra: dict[str, str] | None = None) -> dict[str, str]:
+        flags_path = path.join(self.execroot, "clang_cl_flags.json")
+        with open(flags_path, "w") as f:
+            json.dump(flags or {}, f)
+        ambient = {
+            "CC": "llvm/bin/clang-cl.exe",
+            "CXX": "llvm/bin/clang-cl.exe",
+            "AR": "llvm/bin/llvm-lib.exe",
+            "CPP": "cpp",
+            "LDSHARED": "gcc -shared",
+            "PYTHONPATH": "/existing",
+        } | (extra or {})
+        with mock.patch.dict(os.environ, ambient):
+            return build_helper._compiler_env(self.tmp, "__EXECROOT__", toolchain_flags=True, clang_cl_flags=flags_path)
+
+    def _abs(self, *parts: str) -> str:
+        return path.abspath(path.join(*parts))
+
+    def test_tells_setuptools_no_visual_studio_is_needed(self) -> None:
+        env = self._env()
+        for key in ("CC", "CXX", "CPP", "AR", "LDSHARED", "LDCXXSHARED"):
+            self.assertNotIn(key, env)
+        self.assertEqual("1", env["DISTUTILS_USE_SDK"])
+        self.assertEqual("1", env["MSSdk"])
+
+    def test_cargo_links_with_the_toolchains_lld_link(self) -> None:
+        env = self._env(extra={"CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER": "link.exe"})
+        lld_link = self._abs("llvm", "bin", "lld-link.exe")
+        self.assertEqual(lld_link, env["CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER"])
+        self.assertEqual(lld_link, env["CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_LINKER"])
+
+    def test_missing_compiler_fails_clearly(self) -> None:
+        stderr = io.StringIO()
+        with mock.patch.dict(os.environ, {}), mock.patch("sys.stderr", stderr), self.assertRaises(SystemExit):
+            os.environ.pop("CC", None)
+            flags_path = path.join(self.execroot, "clang_cl_flags.json")
+            with open(flags_path, "w") as f:
+                json.dump({}, f)
+            build_helper._compiler_env(self.tmp, toolchain_flags=True, clang_cl_flags=flags_path)
+        self.assertIn("has no c_compile tool", stderr.getvalue())
+
+    def test_toolchain_flags_reach_cl_and_link(self) -> None:
+        env = self._env({
+            "cflags": ["/imsvcllvm/include", "-fPIC", "__EXECROOT__/llvm/include/x.h", "/DFOO"],
+            "cxxflags": ["/imsvcllvm/include", "/clang:-isystem", "/clang:llvm/libcxx"],
+            "ldshared_flags": [
+                "/clang:-Xlinker",
+                "/clang:/DLL",
+                "/clang:-Xlinker",
+                "/clang:/LIBPATH:llvm/sysroot/lib",
+                "-resource-dir=__EXECROOT__/llvm/resource",
+            ],
+        })
+        self.assertEqual(
+            subprocess.list2cmdline([
+                "/imsvc" + self._abs("llvm", "include"),
+                os.getcwd() + "/llvm/include/x.h",
+                "/DFOO",
+                "/clang:-isystem",
+                "/clang:" + self._abs("llvm", "libcxx"),
+            ]),
+            env["CL"],
+        )
+        self.assertEqual(
+            subprocess.list2cmdline([
+                "/LIBPATH:" + self._abs("llvm", "sysroot", "lib"),
+                "/LIBPATH:" + self._abs(os.getcwd() + "/llvm/resource", "lib/windows"),
+            ]),
+            env["_LINK_"],
+        )
+
+    def test_flags_with_spaces_stay_one_argument(self) -> None:
+        makedirs("Program Files/LLVM/include")
+        env = self._env({
+            "cflags": ["/imsvcProgram Files/LLVM/include", "/imsvc__EXECROOT__/Program Files/LLVM/include"],
+            "cxxflags": [],
+            "ldshared_flags": ["/clang:-Xlinker", "/clang:/LIBPATH:C:/Program Files/LLVM/lib"],
+        })
+        include = "/imsvc" + self._abs("Program Files", "LLVM", "include")
+        self.assertEqual(
+            '"{}" "/imsvc{}/Program Files/LLVM/include"'.format(include, os.getcwd()),
+            env["CL"],
+        )
+        self.assertEqual('"/LIBPATH:C:/Program Files/LLVM/lib"', env["_LINK_"])
+
+    def test_sitecustomize_points_every_msvc_module_at_the_toolchain(self) -> None:
+        env = self._env()
+        site_dir = path.join(self.tmp, ".clang_cl_site")
+        self.assertEqual([site_dir, "/existing"], env["PYTHONPATH"].split(os.pathsep))
+
+        # Stand-ins for the stdlib, distutils-hack and setuptools layouts;
+        # setuptools >= 75's _msvccompiler is a shim without _find_exe.
+        fakes = path.join(self.execroot, "fakes")
+        find_exe = "def _find_exe(exe, paths=None):\n    return 'searched:' + exe\n"
+        for name in self._MSVC_MODULES:
+            parts = name.split(".")
+            for depth in range(1, len(parts)):
+                package = path.join(fakes, *parts[:depth])
+                makedirs(package, exist_ok=True)
+                open(path.join(package, "__init__.py"), "a").close()
+            shim = name == "setuptools._distutils._msvccompiler"
+            with open(path.join(fakes, *parts) + ".py", "w") as f:
+                f.write("" if shim else find_exe)
+
+        probe = "\n".join([
+            "import importlib",
+            "for name in {!r}:".format(self._MSVC_MODULES),
+            "    module = importlib.import_module(name)",
+            "    if not hasattr(module, '_find_exe'):",
+            "        print(name, 'shim')",
+            "        continue",
+            "    print(name, module._find_exe('CL.exe'), module._find_exe('link.exe', []), module._find_exe('rc.exe'))",
+        ])
+        # sitecustomize is imported only by site, so run a fresh interpreter;
+        # -s keeps a user site-packages from shadowing the fakes.
+        child_env = {"PYTHONPATH": os.pathsep.join([site_dir, fakes]), "SETUPTOOLS_USE_DISTUTILS": "stdlib"}
+        if "SYSTEMROOT" in os.environ:
+            child_env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
+        output = subprocess.check_output([sys.executable, "-s", "-c", probe], env=child_env, cwd=self.execroot, text=True)
+        clang_cl = self._abs("llvm", "bin", "clang-cl.exe")
+        lld_link = self._abs("llvm", "bin", "lld-link.exe")
+        hooked = "{} " + clang_cl + " " + lld_link + " searched:rc.exe"
+        self.assertEqual(
+            [
+                hooked.format("distutils._msvccompiler"),
+                hooked.format("distutils.compilers.C.msvc"),
+                "setuptools._distutils._msvccompiler shim",
+                hooked.format("setuptools._distutils.compilers.C.msvc"),
+            ],
+            output.splitlines(),
+        )
+
+
 @unittest.skipIf(os.name == "nt", "the rustc wrapper is a script")
 class RemapRustPathsTest(unittest.TestCase):
     def _echo_rustc(self, tmp: str) -> str:
@@ -1006,6 +1168,102 @@ class StabilizeSbomsTest(unittest.TestCase):
             build_helper._stabilize_sboms(wheel, "/sandbox/worktree/pkg-1.0")
             with open(wheel, "rb") as f:
                 self.assertEqual(before, f.read())
+
+
+class ShortInterpreterTest(unittest.TestCase):
+    LONG_EXECUTABLE = "C:/" + "d/" * 130 + "python.exe"
+
+    def _short_interpreter(self, env: dict[str, str], tmpdir: str, executable: str, base_executable: str) -> str:
+        return build_helper._short_interpreter(
+            env, tmpdir, executable, base_executable, "/venv", ["/venv/site-packages", "", "/lib"]
+        )
+
+    def test_short_executable_is_kept(self) -> None:
+        env: dict[str, str] = {}
+        self.assertEqual(self._short_interpreter(env, "/unused", "C:/py/venv/python.exe", "C:/py/python.exe"), "C:/py/venv/python.exe")
+        self.assertEqual(env, {})
+
+    def test_long_executable_is_kept_without_a_shorter_base_interpreter(self) -> None:
+        for base_executable in ("", self.LONG_EXECUTABLE, self.LONG_EXECUTABLE + "w"):
+            env: dict[str, str] = {}
+            self.assertEqual(self._short_interpreter(env, "/unused", self.LONG_EXECUTABLE, base_executable), self.LONG_EXECUTABLE)
+            self.assertEqual(env, {})
+
+    def test_long_executable_falls_back_to_the_base_interpreter(self) -> None:
+        self.assertGreaterEqual(len(self.LONG_EXECUTABLE), 250)
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {"PYTHONPATH": "/from/env", "PYTHONNOUSERSITE": "1"}
+            result = self._short_interpreter(env, tmp, self.LONG_EXECUTABLE, "C:/py/python.exe")
+            self.assertEqual(result, "C:/py/python.exe")
+            site_dir = path.join(tmp, ".venv_pth_site")
+            self.assertTrue(path.isfile(path.join(site_dir, "usercustomize.py")))
+            self.assertEqual(env["PYTHONPATH"], os.pathsep.join([site_dir, "/venv/site-packages", "/lib", "/from/env"]))
+            self.assertNotIn("PYTHONNOUSERSITE", env)
+
+    def test_base_interpreter_runs_the_venv_pth_files(self) -> None:
+        # PYTHONPATH alone skips .pth files; their code lines must still run,
+        # against the venv's sys.prefix and sys.executable.
+        import site
+
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix = path.join(tmp, "venv")
+            site_packages = site.getsitepackages([prefix])[-1]
+            makedirs(site_packages)
+            with open(path.join(site_packages, "hook.pth"), "w") as f:
+                f.write('import os, sys; os.environ["PTH_RAN"] = sys.prefix + "|" + sys.executable\n')
+            env = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
+            env["PYTHONNOUSERSITE"] = "1"
+            base_executable = build_helper._short_interpreter(
+                env, tmp, self.LONG_EXECUTABLE, getattr(sys, "_base_executable", sys.executable), prefix, []
+            )
+            out = subprocess.run(
+                [base_executable, "-c", "import os, sys; print(os.environ.get('PTH_RAN')); print(sys.prefix)"],
+                env=env,
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.splitlines()
+            self.assertEqual(out[0], prefix + "|" + self.LONG_EXECUTABLE)
+            # The base interpreter's own prefix is restored afterwards.
+            self.assertNotEqual(out[1], prefix)
+
+
+class ShortWorktreeTest(unittest.TestCase):
+    def test_root_is_short_and_per_output(self) -> None:
+        a = build_helper._short_worktree_root("bazel-out/a/pkg.whl")
+        self.assertEqual(a, build_helper._short_worktree_root("bazel-out/a/pkg.whl"))
+        self.assertNotEqual(a, build_helper._short_worktree_root("bazel-out/b/pkg.whl"))
+        self.assertLess(len(a), len(tempfile.gettempdir()) + 20)
+
+    def test_only_whl_install_bin_dirs_are_copied(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bin_dir = path.join(tmp, "deep", "actual_install.install", "bin")
+            other = path.join(tmp, "other", "bin")
+            for d in (bin_dir, other):
+                makedirs(d)
+            _make_executable(bin_dir, "maturin")
+            short_root = path.join(tmp, "short")
+            env = {"PATH": os.pathsep.join([other, bin_dir, "/usr/bin"])}
+            build_helper._shorten_bin_dirs(env, short_root)
+            entries = env["PATH"].split(os.pathsep)
+            self.assertEqual(entries[0], other)
+            self.assertEqual(entries[2], "/usr/bin")
+            self.assertTrue(entries[1].startswith(short_root))
+            self.assertTrue(path.isfile(path.join(entries[1], "maturin")))
+
+    def test_read_only_tree_is_removed(self) -> None:
+        # copytree keeps the read-only modes of Bazel inputs; a tree left
+        # behind would make the next copytree into it fail.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = path.join(tmp, "short")
+            bin_dir = path.join(root, "bin", "0")
+            makedirs(bin_dir)
+            exe = _make_executable(bin_dir, "maturin")
+            os.chmod(exe, 0o444)
+            os.chmod(bin_dir, 0o555)
+            build_helper._remove_tree(root)
+            self.assertFalse(path.lexists(root))
+            build_helper._remove_tree(root)
 
 
 if __name__ == "__main__":

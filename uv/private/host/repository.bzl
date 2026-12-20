@@ -146,7 +146,13 @@ def _platform(rctx):
         return host_libc(os, stdout, has_musl_loader = stdout == None and _has_musl_loader(rctx))
     return host_libc(os, None)
 
+_HOST_PLATFORM_PARENT = Label("@platforms//host")
+_PLATFORM_LIBC_FLAG = Label("//uv/private/constraints/platform:platform_libc")
+_PLATFORM_VERSION_FLAG = Label("//uv/private/constraints/platform:platform_version")
+
 def _host_platform_repo_impl(rctx):
+    libc, version = _platform(rctx)
+
     rctx.file("BUILD.bazel", """
 # DO NOT EDIT: automatically generated BUILD file
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
@@ -156,9 +162,21 @@ bzl_library(
     srcs = ["defs.bzl"],
     visibility = ["//visibility:public"],
 )
-""")
 
-    libc, version = _platform(rctx)
+platform(
+    name = "host_platform",
+    flags = [
+        {libc_flag},
+        {version_flag},
+    ],
+    parents = [{host_parent}],
+    visibility = ["//visibility:public"],
+)
+""".format(
+        libc_flag = repr("--{}={}".format(_PLATFORM_LIBC_FLAG, libc)),
+        version_flag = repr("--{}={}".format(_PLATFORM_VERSION_FLAG, version)),
+        host_parent = repr(str(_HOST_PLATFORM_PARENT)),
+    ))
 
     rctx.file("defs.bzl", """
 # DO NOT EDIT: automatically generated constraints list

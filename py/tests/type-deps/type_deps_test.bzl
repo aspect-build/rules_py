@@ -1,4 +1,4 @@
-"""Analysis tests for `pyi_deps`.
+"""Analysis tests for `type_deps`.
 
 Each test names path fragments that must reach type checkers only, and
 fragments that must still reach the runnable program.

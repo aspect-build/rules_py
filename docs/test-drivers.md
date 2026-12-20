@@ -110,3 +110,17 @@ fnmatch (a wildcard-free pattern is a substring match). Bazel's `--test_filter`
 narrows further (ANDed as a substring over the test id). Unknown args are
 rejected rather than silently ignored, and a filter that matches no tests fails
 the run, matching pytest's "no tests collected" behavior.
+
+## Coverage
+
+Under `bazel coverage`, both drivers measure the files Bazel instruments with
+the [`coverage`](https://coverage.readthedocs.io) package and write LCOV.
+Coverage reads its config as usual: from the test's working directory, or from
+the file `COVERAGE_RCFILE` names, relative to the runfiles root.
+
+To measure branches in every test of a build without giving each one a config
+file, set `RULES_PY_COVERAGE_BRANCH=1` in the test environment:
+
+```sh
+bazel coverage --test_env=RULES_PY_COVERAGE_BRANCH=1 //...
+```

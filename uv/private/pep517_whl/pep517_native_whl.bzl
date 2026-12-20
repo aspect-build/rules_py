@@ -9,6 +9,7 @@ load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@rules_cc//cc:action_names.bzl", "ACTION_NAMES")
 load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
+load("//py/private:transitions.bzl", "reset_dep_group_transition")
 load("//py/private/interpreter:versions.bzl", "PLATFORMS")
 load("//py/private/toolchain:types.bzl", "EXEC_TOOLS_TOOLCHAIN", "NATIVE_BUILD_TOOLCHAIN", "PY_TOOLCHAIN")
 load(":cc_deps.bzl", "cc_deps_args_and_inputs")
@@ -48,10 +49,10 @@ _INFER_CXX_COMPANION = "RULES_PY_INFER_CXX_COMPANION"
 _MSVC_COMPILERS = ["msvc-cl"]
 
 def _collect_toolchain_inputs_and_vars(ctx):
-    """Gather files + Make-variable substitutions from `ctx.attr.toolchains`.
+    """Gather files + Make-variable substitutions from the toolchain attributes.
 
-    Each target passed via the rule's `toolchains = [...]` attribute is
-    inspected for providers:
+    Each target passed via the rule's `toolchains = [...]` or
+    `build_toolchains = [...]` attribute is inspected for providers:
       - DefaultInfo            -> files + default_runfiles added to action inputs
       - ToolchainInfo.all_files -> added to action inputs
       - TemplateVariableInfo   -> variables collected for `$(VAR)` expansion in `env`
@@ -61,7 +62,7 @@ def _collect_toolchain_inputs_and_vars(ctx):
     """
     extra_inputs = []
     known_variables = {}
-    for target in ctx.attr.toolchains:
+    for target in ctx.attr.toolchains + ctx.attr.build_toolchains:
         if DefaultInfo in target:
             extra_inputs.append(target[DefaultInfo].files)
 
@@ -312,13 +313,18 @@ def _pep517_native_whl(ctx):
     extra_inputs, known_variables = _collect_toolchain_inputs_and_vars(ctx)
 
     if "EXECROOT" in known_variables:
-        fail("A toolchain listed in `toolchains` exports the reserved `EXECROOT` make-variable.")
+        fail("A toolchain listed in `toolchains` or `build_toolchains` exports the reserved `EXECROOT` make-variable.")
     known_variables["EXECROOT"] = _EXECROOT_MARKER
 
     cc_toolchain = cc_toolchain_raw
     if hasattr(cc_toolchain, "cc_provider_in_toolchain") and hasattr(cc_toolchain, "cc"):
         cc_toolchain = cc_toolchain.cc
-    msvc = getattr(cc_toolchain, "compiler", None) in _MSVC_COMPILERS
+    compiler = getattr(cc_toolchain, "compiler", None)
+    msvc = compiler in _MSVC_COMPILERS
+
+    # clang-cl takes the toolchain-flags path below; the helper then points
+    # setuptools' MSVC compiler, which ignores CC, at the toolchain's tools.
+    clang_cl = compiler == "clang-cl"
 
     cc_files, cc_tools, infer_cxx = _cc_toolchain_inputs_and_tools(ctx)
     if cc_files:
@@ -401,15 +407,17 @@ def _pep517_native_whl(ctx):
         # additions must survive, and trailing position lets them override.
         # Values inherited from the ambient shell env stay excluded — only
         # an explicit `env` entry merges.
+        package_flag_lists = {}
         for key, toolchain_flags in (
             ("CFLAGS", cc_layer.cflags),
             ("CXXFLAGS", cc_layer.cxxflags),
             ("LDFLAGS", cc_layer.ldflags),
             ("LDSHAREDFLAGS", cc_layer.ldshared_flags),
         ):
+            package_flags = env.get(key) if key in ctx.attr.env else None
+            package_flag_lists[key] = [flag for flag in package_flags.split(" ") if flag] if package_flags else []
             if not toolchain_flags:
                 continue
-            package_flags = env.get(key) if key in ctx.attr.env else None
             env[key] = toolchain_flags + " " + package_flags if package_flags else toolchain_flags
 
         # The toolchain's env (Xcode's XCODE_VERSION_OVERRIDE and
@@ -431,6 +439,19 @@ def _pep517_native_whl(ctx):
 
         if not cross:
             cross_args = ["--toolchain-flags"]
+            if clang_cl:
+                # The toolchain's flags go to the helper unjoined: CL and
+                # _LINK_ must quote a flag whose path has a space. Package
+                # flags from `env` split on spaces, as backends split
+                # CFLAGS.
+                clang_cl_flags = ctx.actions.declare_file(ctx.label.name + ".clang_cl_flags.json")
+                ctx.actions.write(clang_cl_flags, json.encode({
+                    "cflags": cc_layer.flag_lists.cflags + package_flag_lists["CFLAGS"],
+                    "cxxflags": cc_layer.flag_lists.cxxflags + package_flag_lists["CXXFLAGS"],
+                    "ldshared_flags": cc_layer.flag_lists.ldshared_flags + package_flag_lists["LDSHAREDFLAGS"],
+                }))
+                extra_inputs.append(depset([clang_cl_flags]))
+                cross_args += ["--clang-cl-flags", clang_cl_flags.path]
         else:
             cross_args = [
                 "--cross",
@@ -494,18 +515,28 @@ Consumes a sdist artifact and performs a build of that artifact with the
 specified Python dependencies under the configured Python toolchain to produce a
 platform-specific bdist we can subsequently install or deploy.
 
-Extra toolchains the build action depends on are passed via the standard `toolchains`
-attribute and each target's `DefaultInfo.files`, `ToolchainInfo.all_files`, and
-`TemplateVariableInfo.variables` are forwarded to the action. The `env`
-attribute maps environment variable names to strings that may reference
-`$(VAR)` make-variables sourced from those toolchains. This mirrors the
-pattern used by `rules_rust`'s `cargo_build_script`.
+Extra toolchains the build action depends on are passed via `build_toolchains`
+or the standard `toolchains` attribute and each target's `DefaultInfo.files`,
+`ToolchainInfo.all_files`, and `TemplateVariableInfo.variables` are forwarded to
+the action. The `env` attribute maps environment variable names to strings that
+may reference `$(VAR)` make-variables sourced from those toolchains. This
+mirrors the pattern used by `rules_rust`'s `cargo_build_script`.
 
 The build is guaranteed to occur on an execution platform matching the
 constraints of the target platform.
 
 """,
     attrs = PEP517_WHL_ATTRS | {
+        "build_toolchains": attr.label_list(
+            cfg = reset_dep_group_transition,
+            providers = [platform_common.TemplateVariableInfo],
+            doc = "Like `toolchains`, but configured with the `dep_group` the " +
+                  "consuming target inherited rather than the one it set. Build " +
+                  "toolchains never select wheels, so this keeps them, and the " +
+                  "exec tools they build, out of a configuration per dependency " +
+                  "group. Generated sdist_build targets pass " +
+                  "`uv.override_package(toolchains = [...])` here.",
+        ),
         "args": attr.string_list(),
         "cc_deps": attr.label_list(
             providers = [[CcInfo]],
@@ -530,7 +561,8 @@ constraints of the target platform.
             doc = "Environment variables to set on the build action. Values may " +
                   "contain `$(VAR)` references to the configured C++ action tools " +
                   "or make-variables exposed by any target in the rule's " +
-                  "`toolchains` attribute (via `TemplateVariableInfo`). Prefix an " +
+                  "`toolchains` or `build_toolchains` attribute (via " +
+                  "`TemplateVariableInfo`). Prefix an " +
                   "execroot-relative path with " +
                   "`$(EXECROOT)/` so it remains valid after the backend changes into " +
                   "the unpacked source tree. Omit CC/CXX/AR/LD/STRIP to use the " +

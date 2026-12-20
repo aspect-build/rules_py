@@ -32,6 +32,8 @@ class StartCoverageTest(unittest.TestCase):
         env = {"COVERAGE_MANIFEST": path, **env}
         with mock.patch.dict(os.environ, env):
             os.environ.pop("COVERAGE_RCFILE", None)
+            if "RULES_PY_COVERAGE_BRANCH" not in env:
+                os.environ.pop("RULES_PY_COVERAGE_BRANCH", None)
             if "COVERAGE_PROCESS_CONFIG" not in env:
                 os.environ.pop("COVERAGE_PROCESS_CONFIG", None)
             os.environ.pop("COVERAGE_PROCESS_START", None)
@@ -89,6 +91,16 @@ class StartCoverageTest(unittest.TestCase):
         self.assertIs(True, self.coverage.Coverage.call_args.kwargs["data_suffix"])
         self.coverage.Coverage.return_value.start.assert_called_once_with()
         self.assertEqual("{}", self.process_config)
+
+    def test_branch_is_left_to_the_coverage_config_by_default(self) -> None:
+        self.start_coverage("pkg/a.py\n")
+        self.assertIsNone(self.coverage.Coverage.call_args.kwargs["branch"])
+        self.start_coverage("pkg/a.py\n", RULES_PY_COVERAGE_BRANCH="0")
+        self.assertIsNone(self.coverage.Coverage.call_args.kwargs["branch"])
+
+    def test_branch_env_turns_branch_measurement_on(self) -> None:
+        self.start_coverage("pkg/a.py\n", RULES_PY_COVERAGE_BRANCH="1")
+        self.assertIs(True, self.coverage.Coverage.call_args.kwargs["branch"])
 
     def test_process_config_that_fits_is_exported(self) -> None:
         # One past the longest NAME=value string a child can be started with.

@@ -31,18 +31,20 @@ def _absolutize_flag(flag):
 
     The marker is replaced with os.getcwd() at execution time by
     build_helper.py's _compiler_env, so paths survive the backend's
-    chdir into the unpacked sdist worktree.
+    chdir into the unpacked sdist worktree. `__BAZEL_*__` placeholders (e.g.
+    `__BAZEL_XCODE_SDKROOT__`) are not paths and are left for the wrapper to
+    substitute.
     """
     if not flag:
         return flag
     if not flag.startswith("-"):
-        if "/" in flag and not flag.startswith("/"):
+        if "/" in flag and not flag.startswith(("/", "__BAZEL_")):
             return _EXECROOT_MARKER + "/" + flag
         return flag
     for pfx in _PATH_FLAG_PREFIXES:
         if flag.startswith(pfx) and len(flag) > len(pfx):
             rest = flag[len(pfx):]
-            if rest and not rest.startswith("/") and "/" in rest:
+            if rest and not rest.startswith(("/", "__BAZEL_")) and "/" in rest:
                 return pfx + _EXECROOT_MARKER + "/" + rest
 
     # `-resource-dir=`, `-fsanitize-ignorelist=`, `-Wl,--opt=` and similar
@@ -99,6 +101,9 @@ def extract_cc_layer(ctx, cc_toolchain):
             cflags, cxxflags  — joined compile flags (absolutized),
             ldflags           — joined executable linker flags (absolutized),
             ldshared_flags    — joined shared-lib linker flags (absolutized),
+            flag_lists        — struct(cflags, cxxflags, ldshared_flags) of the
+                                same flags unjoined, for drivers that need each
+                                flag whole (clang-cl),
             action_env        — the toolchain's env for its compile and link actions,
             execution_requirements — what those actions need of the executor,
             ccshared          — "-fPIC" or "",
@@ -172,6 +177,7 @@ def extract_cc_layer(ctx, cc_toolchain):
     }
 
     flags = {}
+    flag_lists = {}
 
     # Xcode toolchains name the Xcode and SDK through env and execution
     # requirements, from which Bazel sets DEVELOPER_DIR and SDKROOT for
@@ -189,7 +195,8 @@ def extract_cc_layer(ctx, cc_toolchain):
             action_name = action_name,
             variables = vars_map[key],
         )
-        flags[key] = " ".join([_absolutize_flag(f) for f in raw])
+        flag_lists[key] = [_absolutize_flag(f) for f in raw]
+        flags[key] = " ".join(flag_lists[key])
         action_env.update(cc_common.get_environment_variables(
             feature_configuration = feature_configuration,
             action_name = action_name,
@@ -237,6 +244,11 @@ def extract_cc_layer(ctx, cc_toolchain):
         cxxflags = flags.get("cxx", ""),
         ldflags = flags.get("ld", ""),
         ldshared_flags = flags.get("ldshared", ""),
+        flag_lists = struct(
+            cflags = flag_lists.get("cc", []),
+            cxxflags = flag_lists.get("cxx", []),
+            ldshared_flags = flag_lists.get("ldshared", []),
+        ),
         action_env = action_env,
         execution_requirements = execution_requirements,
         ccshared = "-fPIC" if needs_pic else "",

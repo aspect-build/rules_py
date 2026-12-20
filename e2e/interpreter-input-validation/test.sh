@@ -75,6 +75,25 @@ expect_no_cached_index() {
     rm -f "$lock"
 }
 
+# Like expect_success, for a query other than the interpreters one.
+expect_query_success() {
+    local fixture="$1"
+    local query="$2"
+    local expected="$3"
+
+    if ! (
+        cd "$case_dir/$fixture" &&
+            "$BAZEL" query --lockfile_mode=off -- "$query"
+    ) >"$failure_log" 2>&1; then
+        cat "$failure_log" >&2
+        fail "$fixture unexpectedly failed"
+    fi
+    if ! grep -Fq "$expected" "$failure_log"; then
+        cat "$failure_log" >&2
+        fail "$fixture did not list: $expected"
+    fi
+}
+
 # Like expect_failure, but the failure is a rule-analysis error (not a
 # module-extension evaluation error), so drive it with `build` on a target.
 expect_analysis_failure() {
@@ -119,6 +138,12 @@ expect_no_cached_index \
 expect_failure \
     dependency-invalid-release \
     "module 'dependency_invalid_release' requested invalid python_version '3.14.0a'"
+# rules_py and another dependency both register the default rules_py_tools,
+# and the root registers none: the repository is created once (#1582).
+expect_query_success \
+    dependency-default-tools \
+    '@rules_py_tools//:*' \
+    "@rules_py_tools//"
 # A target Python toolchain whose runtime lacks an in-build interpreter (a
 # system interpreter) must be rejected; rules_py does not support them. Cover
 # both guards: current_py_toolchain (:probe) and py_semantics (:venv_sys, the

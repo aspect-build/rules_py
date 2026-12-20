@@ -1,0 +1,17 @@
+uv = use_extension("@rules_py//uv:extensions.bzl", "uv")
+uv.declare_hub(hub_name = "pypi_uv_project_deps_with_groups")
+uv.project(
+    hub_name = "pypi_uv_project_deps_with_groups",
+    lock = "//uv-project-deps-with-groups:default/uv.lock",
+    pyproject = "//uv-project-deps-with-groups:default/pyproject.toml",
+)
+use_repo(uv, "pypi_uv_project_deps_with_groups")
+
+uv.declare_hub(hub_name = "pypi_uv_project_deps_group_only")
+uv.project(
+    hub_name = "pypi_uv_project_deps_group_only",
+    include_project_dependencies = False,
+    lock = "//uv-project-deps-with-groups:group_only/uv.lock",
+    pyproject = "//uv-project-deps-with-groups:group_only/pyproject.toml",
+)
+use_repo(uv, "pypi_uv_project_deps_group_only")

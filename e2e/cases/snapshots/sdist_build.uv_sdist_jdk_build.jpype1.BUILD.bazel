@@ -21,7 +21,7 @@ pep517_native_whl(
     src = "@@rules_py++uv+sdist__jpype1__3cd88838dc3d2d54//file:file",
     tool = ":frontend",
     version = "1.7.1",
-    toolchains = [
+    build_toolchains = [
         "@@bazel_tools//tools/jdk:current_java_runtime",
     ],
     visibility = ["//visibility:public"],

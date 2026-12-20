@@ -523,8 +523,7 @@ def _pyc_aspect_impl(target, ctx):
             if out.extension == "pyc":
                 existing[out.short_path] = out
     deps = getattr(ctx.rule.attr, "deps", [])
-    if type(deps) != "list":
-        deps = []
+    deps = [dep for dep in deps if type(dep) == "Target"] if type(deps) == "list" else []
     if hasattr(ctx.rule.files, "srcs"):
         srcs = ctx.rule.files.srcs
     else:

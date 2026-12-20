@@ -26,6 +26,20 @@ or opt individual targets out with `type_check = False`. If you type check with
 aspect_rules_lint's ty aspect today, this replaces it. See
 [Type checking](type-checking.md).
 
+## Rename `pyi_deps` to `type_deps`
+
+Type-check-only dependencies use the `type_deps` attribute on `py_library`,
+`py_venv`, `py_binary`, and `py_test`.
+
+If you are migrating from `rules_python` or from an earlier rules_py v2.0
+pre-release (`v2.0.0-alpha.8` through `v2.0.0-rc0`), rename `pyi_deps` to
+`type_deps` in your BUILD files. There is no compatibility alias; leaving
+`pyi_deps` fails during package loading (`no such attribute 'pyi_deps'`).
+
+If you still run `aspect_rules_lint`'s `ty` aspect instead of rules_py's
+built-in type checking, make sure your `aspect_rules_lint` version reads
+`type_deps` in addition to `pyi_deps`.
+
 ## Update virtualenv paths
 
 In rules_py v2.0, `py_venv_link` links the target's complete runfiles tree into

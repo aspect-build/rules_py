@@ -28,6 +28,7 @@ _DEFAULT_DATA_FILE = ".coverage"
 
 _PROCESS_CONFIG_ENV = "COVERAGE_PROCESS_CONFIG"
 _PROCESS_START_ENV = "COVERAGE_PROCESS_START"
+_BRANCH_ENV = "RULES_PY_COVERAGE_BRANCH"
 _PROCESS_CONFIG_FILE = "rules_py_coverage_process_config.%d.toml"
 
 # Coverage looks a section up by splitting its name on dots.
@@ -236,7 +237,8 @@ def start_coverage(runfiles_root: str = os.curdir) -> "Coverage | None":
     (https://bazel.build/rules/lib/providers/InstrumentedFilesInfo); its lines
     are the files that matched --instrumentation_filter, relative to
     `runfiles_root`, as is a relative COVERAGE_RCFILE. Otherwise coverage
-    config is discovered from the CWD. Returns None when coverage is not
+    config is discovered from the CWD. RULES_PY_COVERAGE_BRANCH=1 turns branch
+    measurement on whatever the config says. Returns None when coverage is not
     enabled, the manifest is empty, or the `coverage` package is not a
     dependency.
     """
@@ -276,6 +278,8 @@ def start_coverage(runfiles_root: str = os.curdir) -> "Coverage | None":
         include=list(_absfile_mapping.keys()),
         source=[],
         source_pkgs=[],
+        # None leaves `branch` to the coverage config.
+        branch=True if os.environ.get(_BRANCH_ENV) == "1" else None,
     )
     try:
         cov.set_option("run:source_dirs", [])

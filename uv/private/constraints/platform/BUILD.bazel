@@ -44,12 +44,14 @@ alias(
 string_flag(
     name = "platform_libc",
     build_setting_default = CURRENT_PLATFORM_LIBC,
+    scope = "target",
     visibility = ["//visibility:public"],
 )
 
 string_flag(
     name = "platform_version",
     build_setting_default = CURRENT_PLATFORM_VERSION,
+    scope = "target",
     visibility = ["//visibility:public"],
 )
 

@@ -1,7 +1,7 @@
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    import cowsay  # noqa: F401 - a wheel pyi_dep, imported only for type checking
+    import cowsay  # noqa: F401 - a wheel type_dep, imported only for type checking
     from heavy import Heavy
 
 

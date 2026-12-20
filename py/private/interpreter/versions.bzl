@@ -54,7 +54,7 @@ PLATFORMS = {
     "aarch64-apple-darwin": {
         "freethreaded_suffix": "freethreaded+pgo+lto-full",
         "compatible_with": [
-            "@platforms//os:macos",
+            "@platforms//os:osx",
             "@platforms//cpu:aarch64",
         ],
         "register_exec_tools": True,
@@ -84,7 +84,7 @@ PLATFORMS = {
     "x86_64-apple-darwin": {
         "freethreaded_suffix": "freethreaded+pgo+lto-full",
         "compatible_with": [
-            "@platforms//os:macos",
+            "@platforms//os:osx",
             "@platforms//cpu:x86_64",
         ],
         "register_exec_tools": True,
@@ -252,7 +252,7 @@ def validate_build_config(suffix):
         fail(
             "build_config '{}' must not select free-threading. ".format(suffix) +
             "Free-threading is an orthogonal axis chosen at build time via " +
-            "--@rules_py//py/private/interpreter:freethreaded; pass the " +
+            "--@rules_py//py:freethreaded; pass the " +
             "non-free-threaded suffix instead{}.".format(example),
         )
     return parsed

@@ -50,9 +50,9 @@ py_test(
     name = "test_smoke",
     srcs = ["test_smoke.py"],
     imports = ["."],
-    pyi_deps = [":example_library_stubs"],
     python_version = "3.13",
     target_compatible_with = _WINDOWS_INCOMPATIBLE,
+    type_deps = [":example_library_stubs"],
     deps = [":example_library.so"],
 )
 
@@ -60,9 +60,9 @@ py_test(
     name = "test_limited_api",
     srcs = ["test_limited_api.py"],
     imports = ["."],
-    pyi_deps = [":limited_api_library_stubs"],
     python_version = "3.13",
     target_compatible_with = _WINDOWS_INCOMPATIBLE,
+    type_deps = [":limited_api_library_stubs"],
     deps = [":limited_api_library.so"],
 )
 

@@ -141,6 +141,30 @@ def _validate_numeric_id(value, attr_name):
     if not value.isdigit():
         fail("py_layer_tier.%s must be a numeric id, got %r" % (attr_name, value))
 
+def _resolve_group_key(tier_label, key):
+    """Resolve one `py_layer_tier.groups` key to the spelling the layer aspect looks up.
+
+    A `:name` key is relative to the package of the tier, as it would be in a
+    label attribute, so it is anchored on the tier's own label: `Label()` called
+    from this file would resolve it against `//py/private` instead. Every other
+    key must already be absolute. One that is not can never match a target, so
+    it fails here rather than being ignored.
+
+    Args:
+        tier_label: the label of the `py_layer_tier` target being analyzed.
+        key: one entry of `py_layer_tier.groups`, without its subpath glob.
+
+    Returns:
+        The key as `normalize_label` spells it.
+    """
+    if key.startswith(":") and len(key) > 1:
+        return normalize_label("{}{}".format(str(tier_label).rsplit(":", 1)[0], key))
+    if not key.startswith(("//", "@")):
+        fail(("py_layer_tier.groups key %r is not a label. Write \":name\" for a target in the " +
+              "package of this tier, \"//pkg:name\" for one elsewhere, or \"@pip//pkg\" for a " +
+              "pip package.") % key)
+    return normalize_label(key)
+
 def _py_layer_tier_impl(ctx):
     if ctx.attr.testonly:
         fail("py_layer_tier targets cannot be testonly: py_image_layer transitions " +
@@ -153,9 +177,10 @@ def _py_layer_tier_impl(ctx):
     for key, group_name in ctx.attr.groups.items():
         label_part, pattern = _split_glob_key(key)
         if pattern != None:
-            subpath_groups.setdefault(normalize_label(label_part), {}).setdefault(group_name, []).append(pattern)
+            label = _resolve_group_key(ctx.label, label_part)
+            subpath_groups.setdefault(label, {}).setdefault(group_name, []).append(pattern)
         else:
-            whole_groups[normalize_label(key)] = group_name
+            whole_groups[_resolve_group_key(ctx.label, key)] = group_name
 
     group_counts = {}
     for group_name in whole_groups.values():
@@ -228,8 +253,10 @@ py_layer_tier = rule(
                    "name works too, e.g. @pypi//package), " +
                    "@pip//package:glob → group name (pip subpath split), or " +
                    "//some/first_party:lib → group name (first-party PyInfo target). " +
-                   "First-party main-repo labels may be written as //pkg:name; " +
-                   "fully-qualified forms like @@//pkg:name are also accepted. " +
+                   "First-party main-repo labels may be written as //pkg:name, as :name (a target " +
+                   "in the package of this tier, as in any label attribute), or fully-qualified " +
+                   "as @@//pkg:name. A key starting with anything else fails at analysis instead " +
+                   "of matching nothing. " +
                    "A pip package may appear as a whole-package key OR with subpath globs, not both."),
         ),
         "compression": attr.string_list_dict(

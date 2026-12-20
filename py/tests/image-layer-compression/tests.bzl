@@ -6,6 +6,7 @@ covered separately by `assert_compression.py`, which runs over the built tars.
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
+load("//py:defs.bzl", "PyLayerTierInfo")
 load(
     "//py/private:compression.bzl",
     "ALGORITHMS",
@@ -130,6 +131,28 @@ def _tier_compression_impl(ctx):
     return analysistest.end(env)
 
 tier_compression_test = analysistest.make(_tier_compression_impl)
+
+def _relative_group_key_impl(ctx):
+    env = analysistest.begin(ctx)
+
+    asserts.equals(
+        env,
+        {"//py/tests/image-layer-compression:branding": "branding"},
+        analysistest.target_under_test(env)[PyLayerTierInfo].whole_groups,
+    )
+
+    return analysistest.end(env)
+
+relative_group_key_test = analysistest.make(_relative_group_key_impl)
+
+def _relative_group_layer_impl(ctx):
+    env = analysistest.begin(ctx)
+
+    _assert_tar_flags(env, "_branding.tar.gz", ["--gzip"])
+
+    return analysistest.end(env)
+
+relative_group_layer_test = analysistest.make(_relative_group_layer_impl)
 
 def _custom_compressor_impl(ctx):
     env = analysistest.begin(ctx)
