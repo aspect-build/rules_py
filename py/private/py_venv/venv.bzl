@@ -30,6 +30,9 @@ distutils, etc.) treat it as a real venv:
         <dist>-<ver>.dist-info                  symlink when the wheel needs no
                                                 whole-wheel fallback
 
+On Windows those site-packages symlinks would dangle, so no top-levels or
+metadata are projected: the `.pth` lists every wheel's site-packages instead.
+
 The whole tree is declared at analysis time as individual
 `ctx.actions.declare_file` / `ctx.actions.declare_symlink` outputs so
 Bazel's action cache treats each piece independently (no tree-artifact
@@ -179,6 +182,38 @@ def _indexed_projection_plan(wheels, wheel_by_site_packages, fully_covered, proj
             records.append("W\t" + name + "\t" + site_packages)
     return retained_projections, records
 
+def add_import_roots(args, imports, listed, map_each = None, other_map_each = None, **kwargs):
+    """Adds the import roots to `args`, listing `listed` first when non-empty.
+
+    `listed` roots (the Windows wheel site-packages) are added up front and
+    `other_map_each` drops them from `imports` afterwards. When `listed` is
+    empty `other_map_each` is never passed, so on other platforms the
+    action key is unchanged by the Windows handling.
+
+    Args:
+        args: the `ctx.actions.args()` to extend.
+        imports: depset of import roots.
+        listed: dict (used as an ordered set) of roots to list first.
+        map_each: `map_each` for `listed` roots, and for `imports` when
+            `listed` is empty; omitted when None.
+        other_map_each: `map_each` for `imports` when `listed` is non-empty.
+        **kwargs: forwarded to every `add_all`, e.g. `format_each`.
+    """
+    base = dict(kwargs)
+    if map_each:
+        base["map_each"] = map_each
+        base["allow_closure"] = True
+    if not listed:
+        args.add_all(imports, **base)
+        return
+    args.add_all(list(listed), **base)
+    args.add_all(
+        imports,
+        map_each = other_map_each,
+        allow_closure = True,
+        **kwargs
+    )
+
 def assemble_venv(
         ctx,
         *,
@@ -259,6 +294,23 @@ def assemble_venv(
     # path line. Wheels without a known layout (e.g. source-built scripts)
     # project nothing and must use `site.addsitedir`.
     known_layout_site_pkgs = resolution.known_layout_site_pkgs
+
+    # On Windows the per-top-level site-packages symlinks dangle (see the
+    # `bin/` links below), so project nothing and reach every wheel through
+    # its `.pth` line instead. With nothing projected, each wheel's root
+    # `.pth` files only run via `site.addsitedir`. The first sys.path entry
+    # wins, whereas collision resolution lets the last wheel win, so list the
+    # wheels last-first, ahead of the other import roots, as the projected
+    # winners are on other platforms. Physical merges still land in the venv
+    # site-packages, which precedes the `.pth` entries. Limitation: a losing
+    # wheel's `.dist-info` stays visible, so `importlib.metadata` can find a
+    # distribution twice; the winner is still found first.
+    pth_wheel_site_pkgs = {}
+    if is_windows:
+        top_level_to_site_pkgs = {}
+        fully_covered_site_pkgs = set()
+        known_layout_site_pkgs = set()
+        pth_wheel_site_pkgs = {w.site_packages_rfpath: None for w in reversed(wheels)}
 
     # All toolchain-derived path/flag math (runfiles escape arithmetic,
     # wheel/venv lib-dir names, pyvenv.cfg home, versioned python names,
@@ -430,6 +482,13 @@ def assemble_venv(
             ]
         return "{}/{}".format(escape, imp)
 
+    # `imports_depset` minus the wheels already listed up front on Windows.
+    def _other_root(imp):
+        return None if imp in pth_wheel_site_pkgs else imp
+
+    def _format_other_imp(imp):
+        return None if imp in pth_wheel_site_pkgs else _format_imp(imp)
+
     # Lines that open the .pth in both physical and indexed venvs.
     startup_pth_lines = []
     if is_windows:
@@ -471,7 +530,13 @@ def assemble_venv(
         records.use_param_file("%s", use_always = True)
         records.set_param_file_format("multiline")
         records.add_all(startup_pth_lines, format_each = "E\t%s")
-        records.add_all(imports_depset, format_each = "R\t%s")
+        add_import_roots(
+            records,
+            imports_depset,
+            pth_wheel_site_pkgs,
+            other_map_each = _other_root,
+            format_each = "R\t%s",
+        )
         records.add_all(list(fully_covered_site_pkgs), format_each = "C\t%s")
         records.add_all(list(known_layout_site_pkgs), format_each = "H\t%s")
         records.add_all(
@@ -523,7 +588,13 @@ def assemble_venv(
         pth_lines.set_param_file_format("multiline")
         pth_lines.add(escape)
         pth_lines.add_all(startup_pth_lines)
-        pth_lines.add_all(imports_depset, map_each = _format_imp, allow_closure = True)
+        add_import_roots(
+            pth_lines,
+            imports_depset,
+            pth_wheel_site_pkgs,
+            map_each = _format_imp,
+            other_map_each = _format_other_imp,
+        )
         ctx.actions.write(
             output = site_packages_pth_file,
             content = pth_lines,

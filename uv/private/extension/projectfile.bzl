@@ -6,6 +6,7 @@ load("//uv/private:normalize_name.bzl", "normalize_name")
 load("//uv/private/versions:versions.bzl", "find_matching_version", "version_satisfies")
 load(":dep_groups.bzl", "resolve_dependency_group_specs")
 load(":lockfile.bzl", "collect_package_resolution_markers", "conjoin_markers")
+load(":marker_simplify.bzl", "conflict_group_extras", "simplify_conflict_markers")
 
 def extract_requirement_marker_pairs(
         projectfile,
@@ -28,6 +29,12 @@ def extract_requirement_marker_pairs(
         req_string: The requirement string to parse.
         version_map: A dictionary mapping package names to their default version
             dependency tuples.
+        candidate_versions: The versions a configuration locks a package at,
+            each under a marker, as `collect_activated_extras` decides them. A
+            requirement on such a package yields every version its specifier
+            admits, under that version's marker.
+        package_resolution_markers: Map of base dependency tuples to effective
+            per-package resolution markers from `uv.lock`.
         fail_if_missing: If True (the default), fail when the requirement's
             package can't be located in the lockfile. If False, return an empty
             list — useful for advisory requirements like the project-level
@@ -174,7 +181,8 @@ def _extract_lockfile_root_candidates(lock_id, project_name, lock_data, pkg_res_
 
     Args:
         lock_id: The lockfile identifier used in dependency tuples.
-        project_name: The project name from `pyproject.toml`.
+        project_name: The project name from `pyproject.toml`, or `""` for a
+            virtual workspace root without `[project]`.
         lock_data: The parsed content of the `uv.lock` file.
         pkg_res_markers: Map of base dependency tuples to effective resolution markers.
 
@@ -183,12 +191,12 @@ def _extract_lockfile_root_candidates(lock_id, project_name, lock_data, pkg_res_
         `project_candidates` maps `{pkg_name: [(dep, marker), ...]}` and
         `group_candidates` maps `{group_name: {pkg_name: [(dep, marker), ...]}}`.
     """
-    normalized_project = normalize_name(project_name)
+    normalized_project = normalize_name(project_name) if project_name else ""
     project_candidates = {}
     group_candidates = {}
     for pkg in lock_data.get("package", []):
         source = pkg.get("source", {})
-        is_project_root = normalize_name(pkg.get("name", "")) == normalized_project
+        is_project_root = bool(normalized_project) and normalize_name(pkg.get("name", "")) == normalized_project
         if "virtual" not in source and not ("editable" in source and is_project_root):
             continue
         if is_project_root:
@@ -211,6 +219,42 @@ def _extract_lockfile_root_candidates(lock_id, project_name, lock_data, pkg_res_
                     eff_marker = conjoin_markers(dep.get("marker", ""), pkg_res_markers.get(dep_tuple, ""))
                     _append_candidate(group_map, pkg_name, (dep_tuple, eff_marker))
     return project_candidates, group_candidates
+
+def _decide_group_candidates(raw_candidates, conflict):
+    """Decides uv's conflict-routing markers for a group's locked candidates.
+
+    Drops entries whose conflict-routing marker evaluates false for this group,
+    simplifies remaining routing markers, and marks a package as preferred when
+    it reduces to a single version (matching main's `_decide_group_versions`).
+
+    Args:
+        raw_candidates: `{pkg_name: [(dep_tuple, marker), ...]}` before conflict
+            simplification.
+        conflict: The group's entry from `conflict_group_extras`, or None when
+            the lockfile has no conflicts.
+
+    Returns:
+        A tuple `(candidates, preferences)` where `candidates` maps
+        `{pkg_name: [(dep_tuple, marker), ...]}` and `preferences` maps
+        `{pkg_name: dep_tuple}`.
+    """
+    candidates = {}
+    preferences = {}
+    for pkg_name, entries in raw_candidates.items():
+        kept = []
+        distinct_deps = {}
+        for dep_tuple, marker in entries:
+            decided = simplify_conflict_markers({marker: 1}, conflict)
+            for simplified in decided:
+                entry = (dep_tuple, simplified)
+                if entry not in kept:
+                    kept.append(entry)
+                    distinct_deps[dep_tuple] = 1
+        if kept:
+            candidates[pkg_name] = kept
+            if len(distinct_deps) == 1:
+                preferences[pkg_name] = kept[0][0]
+    return candidates, preferences
 
 def _marker_clause(marker):
     """Returns a canonical conjunction clause for a marker expression."""
@@ -281,12 +325,15 @@ def collect_activated_extras(
     # unless the project explicitly opts out.
     # PEP 735 groups add requirements to a project; they do not replace
     # `project.dependencies`.
-    dep_groups = project_data.get("dependency-groups", {
-        project_data["project"]["name"]: lock_data.get("manifest", {}).get("members", [
-            project_data["project"]["name"],
-        ]),
-    })
-    default_specs = project_data["project"].get("dependencies", []) if (
+    if "dependency-groups" in project_data:
+        dep_groups = project_data["dependency-groups"]
+    else:
+        dep_groups = {
+            project_data["project"]["name"]: lock_data.get("manifest", {}).get("members", [
+                project_data["project"]["name"],
+            ]),
+        }
+    default_specs = project_data.get("project", {}).get("dependencies", []) if (
         include_project_dependencies and "dependency-groups" in project_data
     ) else []
 
@@ -299,19 +346,22 @@ def collect_activated_extras(
     pkg_res_markers = collect_package_resolution_markers(lock_id, lock_data)
     project_candidates, lockfile_group_candidates = _extract_lockfile_root_candidates(
         lock_id,
-        project_data["project"]["name"],
+        project_data.get("project", {}).get("name", ""),
         lock_data,
         pkg_res_markers,
     )
 
+    # uv's conflict-routing label for each configuration, when the lock has conflicts.
+    conflict_extras = conflict_group_extras(project_data, lock_data, dep_groups)
+
     for group_name in dep_groups:
         resolved_specs = default_specs + resolve_dependency_group_specs(dep_groups, group_name)
 
-        candidates = dict(project_candidates) if (
+        raw_candidates = dict(project_candidates) if (
             include_project_dependencies and "dependency-groups" in project_data
         ) else {}
         for pkg_name, group_entries in lockfile_group_candidates.get(normalize_name(group_name), {}).items():
-            existing = candidates.get(pkg_name)
+            existing = raw_candidates.get(pkg_name)
             if (
                 existing and
                 all([marker != "" for _, marker in existing]) and
@@ -321,15 +371,12 @@ def collect_activated_extras(
                 for entry in group_entries:
                     if entry not in merged:
                         merged.append(entry)
-                candidates[pkg_name] = merged
+                raw_candidates[pkg_name] = merged
             else:
-                candidates[pkg_name] = group_entries
+                raw_candidates[pkg_name] = group_entries
 
-        group_preferences = {
-            pkg_name: entries[0][0]
-            for pkg_name, entries in candidates.items()
-            if len(entries) == 1 and entries[0][1] == ""
-        }
+        conflict = conflict_extras.get(group_name)
+        candidates, group_preferences = _decide_group_candidates(raw_candidates, conflict)
 
         direct_versions = {}
         direct_has_marker = {}
@@ -379,6 +426,7 @@ def collect_activated_extras(
             for clause in clauses
         ]
         group_prefs = all_group_preferences.get(group_name, {})
+        conflict = conflict_extras.get(group_name)
 
         # Every minimal clause has a simple-path witness, so one round per
         # node plus one to drain reaches the fixed point.
@@ -392,6 +440,12 @@ def collect_activated_extras(
                     continue
 
                 for next_dep, edge_markers in graph.get(parent_dep, {}).items():
+                    # Decide uv's conflict-routing terms for this group; an
+                    # edge uv never takes while the group is active is gone.
+                    edge_markers = simplify_conflict_markers(edge_markers, conflict)
+                    if not edge_markers:
+                        continue
+
                     pkg_name = next_dep[1]
                     pref = group_prefs.get(pkg_name)
                     target_dep = next_dep
