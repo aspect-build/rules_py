@@ -1170,5 +1170,101 @@ class StabilizeSbomsTest(unittest.TestCase):
                 self.assertEqual(before, f.read())
 
 
+class ShortInterpreterTest(unittest.TestCase):
+    LONG_EXECUTABLE = "C:/" + "d/" * 130 + "python.exe"
+
+    def _short_interpreter(self, env: dict[str, str], tmpdir: str, executable: str, base_executable: str) -> str:
+        return build_helper._short_interpreter(
+            env, tmpdir, executable, base_executable, "/venv", ["/venv/site-packages", "", "/lib"]
+        )
+
+    def test_short_executable_is_kept(self) -> None:
+        env: dict[str, str] = {}
+        self.assertEqual(self._short_interpreter(env, "/unused", "C:/py/venv/python.exe", "C:/py/python.exe"), "C:/py/venv/python.exe")
+        self.assertEqual(env, {})
+
+    def test_long_executable_is_kept_without_a_shorter_base_interpreter(self) -> None:
+        for base_executable in ("", self.LONG_EXECUTABLE, self.LONG_EXECUTABLE + "w"):
+            env: dict[str, str] = {}
+            self.assertEqual(self._short_interpreter(env, "/unused", self.LONG_EXECUTABLE, base_executable), self.LONG_EXECUTABLE)
+            self.assertEqual(env, {})
+
+    def test_long_executable_falls_back_to_the_base_interpreter(self) -> None:
+        self.assertGreaterEqual(len(self.LONG_EXECUTABLE), 250)
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {"PYTHONPATH": "/from/env", "PYTHONNOUSERSITE": "1"}
+            result = self._short_interpreter(env, tmp, self.LONG_EXECUTABLE, "C:/py/python.exe")
+            self.assertEqual(result, "C:/py/python.exe")
+            site_dir = path.join(tmp, ".venv_pth_site")
+            self.assertTrue(path.isfile(path.join(site_dir, "usercustomize.py")))
+            self.assertEqual(env["PYTHONPATH"], os.pathsep.join([site_dir, "/venv/site-packages", "/lib", "/from/env"]))
+            self.assertNotIn("PYTHONNOUSERSITE", env)
+
+    def test_base_interpreter_runs_the_venv_pth_files(self) -> None:
+        # PYTHONPATH alone skips .pth files; their code lines must still run,
+        # against the venv's sys.prefix and sys.executable.
+        import site
+
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix = path.join(tmp, "venv")
+            site_packages = site.getsitepackages([prefix])[-1]
+            makedirs(site_packages)
+            with open(path.join(site_packages, "hook.pth"), "w") as f:
+                f.write('import os, sys; os.environ["PTH_RAN"] = sys.prefix + "|" + sys.executable\n')
+            env = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
+            env["PYTHONNOUSERSITE"] = "1"
+            base_executable = build_helper._short_interpreter(
+                env, tmp, self.LONG_EXECUTABLE, getattr(sys, "_base_executable", sys.executable), prefix, []
+            )
+            out = subprocess.run(
+                [base_executable, "-c", "import os, sys; print(os.environ.get('PTH_RAN')); print(sys.prefix)"],
+                env=env,
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.splitlines()
+            self.assertEqual(out[0], prefix + "|" + self.LONG_EXECUTABLE)
+            # The base interpreter's own prefix is restored afterwards.
+            self.assertNotEqual(out[1], prefix)
+
+
+class ShortWorktreeTest(unittest.TestCase):
+    def test_root_is_short_and_per_output(self) -> None:
+        a = build_helper._short_worktree_root("bazel-out/a/pkg.whl")
+        self.assertEqual(a, build_helper._short_worktree_root("bazel-out/a/pkg.whl"))
+        self.assertNotEqual(a, build_helper._short_worktree_root("bazel-out/b/pkg.whl"))
+        self.assertLess(len(a), len(tempfile.gettempdir()) + 20)
+
+    def test_only_whl_install_bin_dirs_are_copied(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bin_dir = path.join(tmp, "deep", "actual_install.install", "bin")
+            other = path.join(tmp, "other", "bin")
+            for d in (bin_dir, other):
+                makedirs(d)
+            _make_executable(bin_dir, "maturin")
+            short_root = path.join(tmp, "short")
+            env = {"PATH": os.pathsep.join([other, bin_dir, "/usr/bin"])}
+            build_helper._shorten_bin_dirs(env, short_root)
+            entries = env["PATH"].split(os.pathsep)
+            self.assertEqual(entries[0], other)
+            self.assertEqual(entries[2], "/usr/bin")
+            self.assertTrue(entries[1].startswith(short_root))
+            self.assertTrue(path.isfile(path.join(entries[1], "maturin")))
+
+    def test_read_only_tree_is_removed(self) -> None:
+        # copytree keeps the read-only modes of Bazel inputs; a tree left
+        # behind would make the next copytree into it fail.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = path.join(tmp, "short")
+            bin_dir = path.join(root, "bin", "0")
+            makedirs(bin_dir)
+            exe = _make_executable(bin_dir, "maturin")
+            os.chmod(exe, 0o444)
+            os.chmod(bin_dir, 0o555)
+            build_helper._remove_tree(root)
+            self.assertFalse(path.lexists(root))
+            build_helper._remove_tree(root)
+
+
 if __name__ == "__main__":
     unittest.main()

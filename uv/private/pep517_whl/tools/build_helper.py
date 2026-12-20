@@ -9,7 +9,8 @@ Mostly exists to allow debugging.
 from __future__ import annotations
 
 from argparse import ArgumentParser
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+import atexit
 import base64
 import csv
 import hashlib
@@ -20,12 +21,13 @@ import platform as _platform
 import re
 import shlex
 import shutil
+import stat
 import sys
 import textwrap
 import zipfile
 from os import chmod, defpath, listdir, makedirs, path, pathsep
 from subprocess import CalledProcessError, check_call, check_output, list2cmdline, STDOUT, run
-from tempfile import TemporaryFile
+from tempfile import TemporaryFile, gettempdir
 from urllib.parse import quote
 
 try:
@@ -768,6 +770,58 @@ def _clang_cl_env(env: dict[str, str], tmpdir: str, flags: dict[str, list[str]])
         env["CARGO_TARGET_{}_PC_WINDOWS_MSVC_LINKER".format(arch)] = tools["link.exe"]
 
 
+# CreateProcess fails with WinError 206 for a command line whose program path
+# reaches MAX_PATH (260); stay clear of it with some room for the extension.
+_WINDOWS_EXECUTABLE_LIMIT = 250
+
+# PYTHONPATH gives the base interpreter the venv's sys.path, but not the code
+# lines of the venv's .pth files, such as rules_py's Windows long path finder
+# or setuptools' distutils-precedence.pth. Run them once site has set up
+# sys.path, with the venv's sys.prefix and sys.executable they resolve
+# against. usercustomize rather than sitecustomize, which the clang-cl
+# toolchain and the venv itself may provide.
+_VENV_PTH_USERCUSTOMIZE = """\
+import site
+import sys
+
+_saved = sys.prefix, sys.exec_prefix, sys.executable
+sys.prefix = sys.exec_prefix = {prefix!r}
+sys.executable = {executable!r}
+try:
+    for _site_dir in site.getsitepackages([sys.prefix]):
+        site.addsitedir(_site_dir)
+finally:
+    sys.prefix, sys.exec_prefix, sys.executable = _saved
+"""
+
+
+def _short_interpreter(
+    env: dict[str, str],
+    tmpdir: str,
+    executable: str,
+    base_executable: str,
+    prefix: str,
+    sys_path: list[str],
+) -> str:
+    """Return the interpreter to launch build tools with.
+
+    The venv interpreter sits under a deep runfiles tree on Windows and can be
+    too long for CreateProcess. The base interpreter is short, but does not see
+    the venv's packages, so hand it the helper's own sys.path and .pth files.
+    """
+    if len(executable) < _WINDOWS_EXECUTABLE_LIMIT or not base_executable or len(base_executable) >= len(executable):
+        return executable
+    site_dir = path.join(tmpdir, ".venv_pth_site")
+    _write_generated_file(
+        path.join(site_dir, "usercustomize.py"),
+        _VENV_PTH_USERCUSTOMIZE.format(prefix=prefix, executable=executable),
+    )
+    # It would keep site from importing usercustomize.
+    env.pop("PYTHONNOUSERSITE", None)
+    env["PYTHONPATH"] = pathsep.join(entry for entry in (site_dir, *sys_path, env.get("PYTHONPATH")) if entry)
+    return base_executable
+
+
 def _compiler_env(
     tmpdir: str,
     execroot_marker: str | None = None,
@@ -823,6 +877,8 @@ def _compiler_env(
     # helper still runs there; bare tool names deliberately remain on PATH.
     _absolutize_tool_paths(env)
 
+    if os.name == "nt":
+        sys.executable = _short_interpreter(env, tmpdir, sys.executable, sys._base_executable, sys.prefix, sys.path)
     if clang_cl_flags:
         _clang_cl_env(env, tmpdir, _load_clang_cl_flags(clang_cl_flags, execroot_marker))
         msvc = True
@@ -1731,6 +1787,56 @@ def _open_build_log() -> io.TextIOWrapper:
     return TemporaryFile(mode="w+", encoding="utf-8", errors="replace")
 
 
+def _short_worktree_root(output: str) -> str:
+    """A per-output directory short enough for Windows MAX_PATH.
+
+    Outside the execroot, whose Cargo.toml cargo would otherwise claim as the
+    workspace of the unpacked package.
+    """
+    digest = hashlib.sha256(path.abspath(output).encode()).hexdigest()[:10]
+    return path.join(gettempdir(), "_pep517", digest)
+
+
+def _shorten_bin_dirs(env: dict[str, str], short_root: str) -> None:
+    """Copy the whl_install bin/ dirs on PATH under short_root.
+
+    They sit deep in the runfiles tree and hold maturin.exe and friends, which
+    CreateProcess cannot start past MAX_PATH (WinError 206).
+    """
+    entries = env.get("PATH", "").split(pathsep)
+    for i, entry in enumerate(entries):
+        if entry.endswith("actual_install.install" + os.sep + "bin") and path.isdir(entry):
+            entries[i] = path.join(short_root, "bin", str(i))
+            shutil.copytree(entry, entries[i])
+    env["PATH"] = pathsep.join(entries)
+
+
+def _remove_tree(root: str) -> None:
+    """Remove root, best effort, including read-only entries.
+
+    copytree and unpack_archive keep the read-only modes of Bazel inputs and
+    archive members. Windows refuses to delete a read-only file, so clear the
+    mode and retry rather than leave a stale tree that the next copytree
+    into the same short root trips over.
+    """
+
+    def make_writable_and_retry(function: Callable[[str], object], failed_path: str, _exc: object) -> None:
+        try:
+            # The parent too: POSIX needs a writable directory to unlink from.
+            for p in (path.dirname(failed_path), failed_path):
+                chmod(p, os.lstat(p).st_mode | stat.S_IWRITE)
+            function(failed_path)
+        except OSError:
+            pass
+
+    if not path.lexists(root):
+        return
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(root, onexc=make_writable_and_retry)
+    else:
+        shutil.rmtree(root, onerror=make_writable_and_retry)
+
+
 def main() -> None:
     opts, _ = PARSER.parse_known_args()
 
@@ -1739,6 +1845,14 @@ def main() -> None:
     makedirs(tmp_root, exist_ok=False)
 
     t = path.join(tmp_root, "worktree")
+    short_root = None
+    if os.name == "nt":
+        # Unpacked deep under the execroot, sdist paths overflow MAX_PATH
+        # (LNK1104, WinError 206).
+        short_root = _short_worktree_root(opts.output)
+        _remove_tree(short_root)
+        atexit.register(_remove_tree, short_root)
+        t = path.join(short_root, "w")
 
     shutil.unpack_archive(opts.srcarchive, t)
 
@@ -1787,6 +1901,8 @@ def main() -> None:
         toolchain_flags=opts.toolchain_flags,
         clang_cl_flags=opts.clang_cl_flags,
     )
+    if short_root:
+        _shorten_bin_dirs(build_env, short_root)
 
     # cc_deps rides the same execroot cwd as _compiler_env: substitute the marker
     # and inject the setuptools [build_ext] config before the backend chdirs.

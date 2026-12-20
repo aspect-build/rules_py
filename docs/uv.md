@@ -279,27 +279,52 @@ platform_transition_filegroup(
 
 ### Execution platforms in a crossbuild
 
-`platform_libc` and `platform_version` are Starlark flags, and Bazel carries
-Starlark flags unchanged into exec configurations. Once a target platform sets
-them, every Python tool built with `cfg = "exec"` for that build inherits the
-_target's_ values while running on the _execution_ machine. The tool's venv
-then resolves wheels for the wrong platform: a macOS client building for
-linux/glibc gets `platform_libc=glibc` in its tools, so neither `macosx_*`
-wheels (they need `libsystem`) nor `manylinux_*` wheels (they need `os:linux`)
-match, and the package falls back to its sdist. A Linux client targeting a
-newer glibc is worse: the tool picks `manylinux` wheels the client cannot load.
+`platform_libc` and `platform_version` are Starlark flags. When a target
+platform sets them, an exec-configured Python tool (`cfg = "exec"`) that
+inherits those values while running on a different execution machine resolves
+wheels for the wrong platform: a macOS client building for linux/glibc gets
+`platform_libc=glibc` in its tools, so neither `macosx_*` wheels (they need
+`libsystem`) nor `manylinux_*` wheels (they need `os:linux`) match, and the
+package falls back to its sdist. A Linux client targeting a newer glibc is
+worse: the tool picks `manylinux` wheels the client cannot load.
 
-rules_py resets both flags to the host's values for the frontend of every
-native sdist build (the `pep517_frontend` wrapper). The frontend of a pure
-sdist build gets no reset, and neither does any other exec tool, such as a
-`py_binary` behind a `cfg = "exec"` attribute of your own rules.
+On Bazel 9 and later, both flags set `scope = "target"`, so Bazel drops the
+target platform's overrides during the exec transition. Local exec tools
+automatically fall back to the host-probed defaults without configuring
+`--host_platform`, while explicit `flags` on `--host_platform` or
+`--extra_execution_platforms` still take precedence.
 
-The fix is to declare the flags on the execution platform as well. A
-platform's `flags` are merged into every configuration that selects it
-through `--platforms`, and the exec transition sets `--platforms` to the
-chosen execution platform after any Starlark transition has run, so the
+Bazel 8 ignores `scope = "target"` and carries Starlark flags unchanged into
+exec configurations. rules_py resets both flags to the host's values for the
+frontend of every native sdist build (the `pep517_frontend` wrapper), but pure
+sdist frontends and user-defined exec tools (such as a `py_binary` behind a
+`cfg = "exec"` attribute) do not get that reset automatically.
+
+To fix local crossbuilds on Bazel 8 across macOS, Linux, and Windows, point
+`--host_platform` at `@rules_py//py:host_platform`:
+
+```
+# .bazelrc
+common --host_platform=@rules_py//py:host_platform
+```
+
+`@rules_py//py:host_platform` inherits from `@platforms//host` and declares
+`platform_libc` and `platform_version` with the values probed from the build
+host. Because a platform's `flags` are merged into every configuration that
+selects it through `--platforms`, and the exec transition sets `--platforms`
+to the chosen execution platform after any Starlark transition has run, the
 execution platform's values win for user tools and generated frontends alike.
-For local builds that is one host platform per operating system, selected
+
+Note the compatibility and cache tradeoff: when `--platforms` is not set,
+`--host_platform` is also the target platform, so each machine's probed OS/libc
+version applies to local builds (just as the default `platform_libc` and
+`platform_version` values do without `--host_platform`) and overrides those
+flags on the command line. Output paths and actions stay identical for targets
+that resolve the same wheel across OS versions, but machines on different OS
+versions can select different native wheels (for example `manylinux_2_28` vs
+`manylinux_2_38`) and miss remote cache on those packages. If you want a
+uniform compatibility floor and identical wheel selection across developer
+machines and CI, declare fixed per-OS host platforms instead and select them
 with a platform-specific config:
 
 ```starlark
@@ -336,9 +361,16 @@ that does not set `--platforms`, so these `flags` apply to local builds that
 are not crossbuilds too, and they take precedence over the same flags given on
 the command line. A platform's `flags` cannot use `select()`, which is why a
 single checked-in host platform only works when every machine runs the same OS.
+
 The same declaration belongs on any platform registered with
-`--extra_execution_platforms`, such as a remote execution pool; without it,
-that pool's tools inherit whatever the target platform set.
+`--extra_execution_platforms`, such as a remote execution pool. On Bazel 9+,
+this is a behavior change for pools without `flags`: a macOS client building for
+a Linux target on a Linux RBE pool without `flags` previously worked by accident
+because exec tools inherited `glibc` from the target platform, whereas with
+`scope = "target"` those tools now fall back to the client's `libsystem` on the
+Linux worker. Declare `platform_libc` and `platform_version` on every remote
+execution platform so exec tools match the worker regardless of client OS or
+Bazel version.
 
 ## Example: Constraining library compatibility
 
