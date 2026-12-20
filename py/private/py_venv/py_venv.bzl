@@ -515,7 +515,7 @@ _py_venv_for_test = _wrap_with_debug(_py_venv_test_sibling)
 # shared (copied into venv kwargs but kept in kwargs so they also reach
 # the launcher rule).
 _VENV_ONLY_ATTRS = [
-    "pyi_deps",
+    "type_deps",
     "type_check",
     "resolutions",
     "virtual_deps",

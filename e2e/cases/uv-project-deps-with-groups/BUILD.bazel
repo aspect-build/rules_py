@@ -1,0 +1,65 @@
+load(
+    "@pypi_uv_project_deps_group_only//:defs.bzl",
+    group_only_group_deps = "group_deps",
+)
+load(
+    "@pypi_uv_project_deps_with_groups//:defs.bzl",
+    default_group_deps = "group_deps",
+)
+load("@rules_py//py:defs.bzl", "py_test")
+load(":group_deps_test.bzl", "group_deps_membership_test")
+
+exports_files([
+    "default/pyproject.toml",
+    "default/uv.lock",
+    "group_only/pyproject.toml",
+    "group_only/uv.lock",
+    "setup.MODULE.bazel",
+])
+
+py_test(
+    name = "prod_includes_project_deps",
+    srcs = ["prod_test.py"],
+    dep_group = "prod",
+    main = "prod_test.py",
+    python_version = "3.11",
+    deps = [
+        "@pypi_uv_project_deps_with_groups//colorama",
+        "@pypi_uv_project_deps_with_groups//iniconfig",
+    ],
+)
+
+py_test(
+    name = "prod_group_deps_includes_project_deps",
+    srcs = ["prod_test.py"],
+    dep_group = "prod",
+    main = "prod_test.py",
+    python_version = "3.11",
+    deps = default_group_deps(),
+)
+
+py_test(
+    name = "dev_includes_project_deps",
+    srcs = ["dev_test.py"],
+    dep_group = "dev",
+    main = "dev_test.py",
+    python_version = "3.11",
+    deps = [
+        "@pypi_uv_project_deps_with_groups//colorama",
+        "@pypi_uv_project_deps_with_groups//iniconfig",
+        "@pypi_uv_project_deps_with_groups//pluggy",
+    ],
+)
+
+py_test(
+    name = "group_only_prod_excludes_project_deps",
+    srcs = ["group_only_prod_test.py"],
+    dep_group = "prod",
+    main = "group_only_prod_test.py",
+    python_version = "3.11",
+    deps = group_only_group_deps(),
+)
+
+group_deps_membership_test(
+    name = "group_deps_membership_test",
+)

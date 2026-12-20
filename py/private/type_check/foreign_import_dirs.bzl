@@ -23,6 +23,26 @@ def _own_files(target):
     # modules.
     return files or target[DefaultInfo].files.to_list()
 
+def _target_list_attr(rule_attr, attr_name):
+    """Target elements of a list-valued dependency attribute, ignoring non-label values."""
+    value = getattr(rule_attr, attr_name, None)
+    if type(value) != "list":
+        return []
+    return [dep for dep in value if type(dep) == "Target"]
+
+def _forwarded_actual_target(rule_attr):
+    """Single Target forwarded via `actual` (scalar label or 1:1 transition).
+
+    Non-label `actual` attributes are ignored, and 1:N split transitions are
+    skipped so un-forwarded split output roots never reach `ty` as search paths.
+    """
+    actual = getattr(rule_attr, "actual", None)
+    if type(actual) == "Target":
+        return [actual]
+    if type(actual) == "list" and len(actual) == 1 and type(actual[0]) == "Target":
+        return actual
+    return []
+
 def _foreign_import_dirs_aspect_impl(target, ctx):
     # A rules_py target that also emits `@rules_python`'s `PyInfo` (under
     # --emit_rules_python_providers) already returns its own.
@@ -40,9 +60,12 @@ def _foreign_import_dirs_aspect_impl(target, ctx):
     # another repository than the target, as a proto_library's do.
     import_paths += [f.owner.repo_name for f in files if f.owner and f.owner.repo_name]
 
-    actual = getattr(ctx.rule.attr, "actual", None)
-    actual_deps = (actual if type(actual) == "list" else [actual]) if actual != None else []
-    deps = getattr(ctx.rule.attr, "deps", []) + getattr(ctx.rule.attr, "pyi_deps", []) + actual_deps
+    deps = (
+        _target_list_attr(ctx.rule.attr, "deps") +
+        _target_list_attr(ctx.rule.attr, "pyi_deps") +
+        _target_list_attr(ctx.rule.attr, "type_deps") +
+        _forwarded_actual_target(ctx.rule.attr)
+    )
     dep_dirs = depset(transitive = [get_import_dirs(dep) for dep in deps])
     import_dirs = own_import_dirs(import_paths, files, ctx.workspace_name)
     if imports:
@@ -56,7 +79,7 @@ def _foreign_import_dirs_aspect_impl(target, ctx):
 foreign_import_dirs_aspect = aspect(
     implementation = _foreign_import_dirs_aspect_impl,
     doc = "Computes `ImportDirsInfo` for targets carrying only `@rules_python`'s `PyInfo`.",
-    attr_aspects = ["deps", "pyi_deps", "actual"],
+    attr_aspects = ["deps", "pyi_deps", "type_deps", "actual"],
     # rules_py targets return their own ImportDirsInfo, and their deps
     # attributes apply this aspect themselves.
     required_providers = [[RulesPythonPyInfo]],
