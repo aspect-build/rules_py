@@ -35,10 +35,12 @@ load(
     "clang_cl_toolchain_config",
     "config_settings_args_test",
     "cross_decision_test",
+    "dep_group_probe_toolchain",
     "execroot_collision_toolchain",
     "hostile_python_env_target",
     "interpreter_platform_triple_test",
     "msvc_toolchain_config",
+    "pep517_native_whl_build_toolchains_dep_group_test",
     "pep517_native_whl_cc_action_env_test",
     "pep517_native_whl_clang_cl_cross_test",
     "pep517_native_whl_clang_cl_test",
@@ -171,7 +173,7 @@ py_binary(
     name = "__build_helper",
     srcs = ["//uv/private/pep517_whl/tools:build_helper.py"],
     main = "//uv/private/pep517_whl/tools:build_helper.py",
-    pyi_deps = ["//uv/private/pep517_whl/tools"],
+    type_deps = ["//uv/private/pep517_whl/tools"],
     deps = ["@pypi//build"],
 )
 
@@ -183,7 +185,7 @@ py_binary(
     name = "__build_helper_setuptools",
     srcs = ["//uv/private/pep517_whl/tools:build_helper.py"],
     main = "//uv/private/pep517_whl/tools:build_helper.py",
-    pyi_deps = ["//uv/private/pep517_whl/tools"],
+    type_deps = ["//uv/private/pep517_whl/tools"],
     deps = [
         "@pypi//build",
         "@pypi//setuptools",
@@ -524,6 +526,35 @@ pep517_native_whl(
 pep517_native_whl_execroot_collision_test(
     name = "execroot_collision_test",
     target_under_test = ":__execroot_collision_fixture",
+)
+
+dep_group_probe_toolchain(
+    name = "__toolchains_group_probe",
+    variable = "TOOLCHAINS_GROUP_PROBE",
+)
+
+dep_group_probe_toolchain(
+    name = "__build_toolchains_group_probe",
+    variable = "BUILD_TOOLCHAINS_GROUP_PROBE",
+)
+
+pep517_native_whl(
+    name = "__build_toolchains_dep_group_fixture",
+    src = ":__stub_sdist",
+    build_toolchains = [":__build_toolchains_group_probe"],
+    env = {
+        "BUILD_TOOLCHAINS_GROUP": "$(BUILD_TOOLCHAINS_GROUP_PROBE)",
+        "TOOLCHAINS_GROUP": "$(TOOLCHAINS_GROUP_PROBE)",
+    },
+    tags = ["manual"],
+    tool = ":__stub_tool",
+    toolchains = [":__toolchains_group_probe"],
+    version = "0.0.1",
+)
+
+pep517_native_whl_build_toolchains_dep_group_test(
+    name = "build_toolchains_dep_group_test",
+    target_under_test = ":__build_toolchains_dep_group_fixture",
 )
 
 platform(
