@@ -46,6 +46,12 @@ alias(
     visibility = ["//visibility:public"],
 )
 
+alias(
+    name = "host_platform",
+    actual = "@rules_py_uv_host//:host_platform",
+    visibility = ["//visibility:public"],
+)
+
 # Actions that need a Python executable get a native launcher (built with
 # hermetic_launcher) that execs the toolchain-resolved interpreter through
 # the runfiles mechanism. No rules_python dependency, bonus works on Windows too.

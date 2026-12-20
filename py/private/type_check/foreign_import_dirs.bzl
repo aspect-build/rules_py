@@ -63,6 +63,7 @@ def _foreign_import_dirs_aspect_impl(target, ctx):
     deps = (
         _target_list_attr(ctx.rule.attr, "deps") +
         _target_list_attr(ctx.rule.attr, "pyi_deps") +
+        _target_list_attr(ctx.rule.attr, "type_deps") +
         _forwarded_actual_target(ctx.rule.attr)
     )
     dep_dirs = depset(transitive = [get_import_dirs(dep) for dep in deps])
@@ -78,7 +79,7 @@ def _foreign_import_dirs_aspect_impl(target, ctx):
 foreign_import_dirs_aspect = aspect(
     implementation = _foreign_import_dirs_aspect_impl,
     doc = "Computes `ImportDirsInfo` for targets carrying only `@rules_python`'s `PyInfo`.",
-    attr_aspects = ["deps", "pyi_deps", "actual"],
+    attr_aspects = ["deps", "pyi_deps", "type_deps", "actual"],
     # rules_py targets return their own ImportDirsInfo, and their deps
     # attributes apply this aspect themselves.
     required_providers = [[RulesPythonPyInfo]],
