@@ -19,7 +19,7 @@ py_library(
     name = "shapes",
     srcs = ["shapes.py"],
     imports = ["."],
-    pyi_deps = [":stubs_only"],
+    type_deps = [":stubs_only"],
 )
 
 # Checks a first-party dep and a wheel from the hub.
