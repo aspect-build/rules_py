@@ -107,6 +107,59 @@ def _needs_cacheprovider(caller_args: list[str]) -> bool:
     return False
 
 
+# Files pytest's config search checks in each directory, in its order.
+_PYTEST_CONFIG_FILES = (
+    "pytest.toml",
+    ".pytest.toml",
+    "pytest.ini",
+    ".pytest.ini",
+    "pyproject.toml",
+    "tox.ini",
+    "setup.cfg",
+)
+
+
+def _is_pytest_config(path: str) -> bool:
+    name = os.path.basename(path)
+    if name in ("pytest.toml", ".pytest.toml", "pytest.ini", ".pytest.ini"):
+        return True
+    try:
+        if name == "pyproject.toml":
+            if sys.version_info >= (3, 11):
+                import tomllib
+            else:
+                import tomli as tomllib
+            with open(path, "rb") as f:
+                return "pytest" in tomllib.load(f).get("tool", {})
+        import iniconfig
+
+        section = "pytest" if name == "tox.ini" else "tool:pytest"
+        return section in iniconfig.IniConfig(path).sections
+    except Exception:
+        # pytest reports an unreadable config file itself.
+        return False
+
+
+def _config_in_runfiles(paths: list[str], runfiles_root: str) -> bool:
+    """Whether pytest's upward config search from `paths` stops inside `runfiles_root`."""
+    try:
+        start = os.path.commonpath([p if os.path.isdir(p) else os.path.dirname(p) for p in paths])
+        if os.path.commonpath([start, runfiles_root]) != runfiles_root:
+            return False
+    except ValueError:
+        # Paths on different drives.
+        return False
+    current = start
+    while True:
+        for name in _PYTEST_CONFIG_FILES:
+            candidate = os.path.join(current, name)
+            if os.path.isfile(candidate) and _is_pytest_config(candidate):
+                return True
+        if current == runfiles_root:
+            return False
+        current = os.path.dirname(current)
+
+
 def main() -> int:
     # Resolve the explicit test files from the .pytest_paths file written by the
     # pytest_paths rule before any chdir: the file and the paths it lists are
@@ -163,8 +216,11 @@ def main() -> int:
     # Root pytest in the runfiles tree. Otherwise a config file found above
     # it (e.g. a symlinked repo-root pyproject.toml) can pull the rootdir up
     # to the execroot, where pytest walks into local-spawn-runner.* temp
-    # files and fails with FileNotFoundError on Windows.
-    args.append(f"--rootdir={runfiles_root}")
+    # files and fails with FileNotFoundError on Windows. A config file the
+    # target ships in its runfiles already keeps the rootdir inside the tree,
+    # and its relative paths (testpaths, --deselect) assume its own directory.
+    if not _config_in_runfiles(test_paths or [os.getcwd()], runfiles_root):
+        args.append(f"--rootdir={runfiles_root}")
 
     # Ignore the legacy external/ symlink tree that Bazel may create
     # in WORKSPACE mode or as a compat shim under bzlmod.
