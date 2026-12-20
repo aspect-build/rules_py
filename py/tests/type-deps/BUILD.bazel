@@ -1,5 +1,5 @@
 load("//py:defs.bzl", "py_binary", "py_library", "py_test")
-load(":pyi_deps_test.bzl", "rules_python_type_check_only_test", "type_check_only_test")
+load(":type_deps_test.bzl", "rules_python_type_check_only_test", "type_check_only_test")
 
 package(default_testonly = True)
 

@@ -1,4 +1,4 @@
-"""A type_dep is not importable at run time."""
+"""A type_deps entry is not importable at run time."""
 
 import importlib.util
 
