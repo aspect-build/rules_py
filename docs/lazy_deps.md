@@ -27,7 +27,7 @@ once an executable materializes them. They are consumed by a terminal target,
 one nothing else depends on: a `py_binary` or `py_test` materializes them into
 `PyInfo.transitive_pyi_files`, `PyInfo.pyi_imports` and
 `ImportDirsInfo.pyi_import_dirs` — feeding `--@rules_py//py:type_check` on the
-executable the same way `pyi_deps` do — and a `py_venv` carries them in the same
+executable, and a `py_venv` carries them in the same
 fields of `VirtualenvInfo` and `ImportDirsInfo`.
 
 ## Requirements
@@ -41,7 +41,7 @@ common --@rules_py//py:enable_lazy_deps
 ```
 
 Bazel's flag and its API are experimental and may change. Without both flags,
-nothing is dormant: `lazy_deps` join `deps` and `type_deps` join `pyi_deps`,
+nothing is dormant: `lazy_deps` join `deps` and `type_deps` are ordinary edges,
 so a graph without cycles behaves exactly as before and a cyclic one fails as
 it always did. With `--experimental_dormant_deps` alone, libraries declare
 their nodes but no executable reads them, so no target needs a `.lazy` node
