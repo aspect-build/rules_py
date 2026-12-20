@@ -1322,6 +1322,75 @@ collect_activated_extras_conflict_normalized_group_name_test = unittest.make(
     _collect_activated_extras_conflict_normalized_group_name_test_impl,
 )
 
+def _collect_activated_extras_conflict_single_marker_candidate_not_preferred_test_impl(ctx):
+    """A single surviving candidate that still carries an environment marker must not become a group preference."""
+    env = unittest.begin(ctx)
+    linux = "sys_platform == 'linux'"
+    not_linux = "sys_platform != 'linux'"
+    project_data = {
+        "project": {"name": "conflict-repro"},
+        "dependency-groups": {
+            "cpu": ["lib"],
+            "cuda": ["lib"],
+        },
+    }
+    lock_data = {
+        "conflicts": [[
+            {"package": "conflict-repro", "group": "cpu"},
+            {"package": "conflict-repro", "group": "cuda"},
+        ]],
+        "package": [
+            {
+                "name": "conflict-repro",
+                "version": "0.0.0",
+                "source": {"virtual": "."},
+                "dev-dependencies": {
+                    "cpu": [
+                        {"name": "lib", "version": "0.1.0"},
+                        {"name": "six", "version": "1.16.0", "marker": "sys_platform == 'linux' and extra == '{}'".format(_CPU)},
+                        {"name": "six", "version": "1.17.0", "marker": "extra == '{}'".format(_CUDA)},
+                    ],
+                    "cuda": [
+                        {"name": "lib", "version": "0.1.0"},
+                        {"name": "six", "version": "1.17.0", "marker": "extra == '{}'".format(_CUDA)},
+                    ],
+                },
+            },
+        ],
+    }
+    lib = ("lock", "lib", "0.1.0", "__base__")
+    six_116 = ("lock", "six", "1.16.0", "__base__")
+    six_117 = ("lock", "six", "1.17.0", "__base__")
+    graph = {
+        lib: {
+            six_116: {linux: 1},
+            six_117: {not_linux: 1},
+        },
+        six_116: {},
+        six_117: {},
+    }
+
+    _cfg_names, activated_extras = collect_activated_extras(
+        "//:pyproject.toml",
+        "lock",
+        project_data,
+        lock_data,
+        {"lib": lib},
+        graph,
+        {"lib": {"0.1.0": 1}, "six": {"1.16.0": 1, "1.17.0": 1}},
+    )
+
+    asserts.equals(env, {linux: 1}, activated_extras.get(six_116, {}).get("cpu", {}).get(six_116, {}))
+    asserts.equals(env, {not_linux: 1}, activated_extras.get(six_117, {}).get("cpu", {}).get(six_117, {}))
+    asserts.equals(env, {linux: 1, not_linux: 1}, activated_extras.get(six_117, {}).get("cuda", {}).get(six_117, {}))
+    asserts.equals(env, None, activated_extras.get(six_116, {}).get("cuda"))
+
+    return unittest.end(env)
+
+collect_activated_extras_conflict_single_marker_candidate_not_preferred_test = unittest.make(
+    _collect_activated_extras_conflict_single_marker_candidate_not_preferred_test_impl,
+)
+
 def projectfile_test_suite():
     unittest.suite(
         "extract_requirement_marker_pairs_tests",
@@ -1353,4 +1422,5 @@ def projectfile_test_suite():
         collect_activated_extras_conflict_virtual_root_test,
         collect_activated_extras_conflict_no_dep_groups_test,
         collect_activated_extras_conflict_normalized_group_name_test,
+        collect_activated_extras_conflict_single_marker_candidate_not_preferred_test,
     )

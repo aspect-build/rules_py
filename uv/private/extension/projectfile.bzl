@@ -224,8 +224,8 @@ def _decide_group_candidates(raw_candidates, conflict):
     """Decides uv's conflict-routing markers for a group's locked candidates.
 
     Drops entries whose conflict-routing marker evaluates false for this group,
-    simplifies remaining routing markers, and marks a package as preferred when
-    it reduces to a single version (matching main's `_decide_group_versions`).
+    simplifies remaining routing markers, and marks a package as preferred only
+    when it reduces to a single unconditional candidate.
 
     Args:
         raw_candidates: `{pkg_name: [(dep_tuple, marker), ...]}` before conflict
@@ -242,17 +242,15 @@ def _decide_group_candidates(raw_candidates, conflict):
     preferences = {}
     for pkg_name, entries in raw_candidates.items():
         kept = []
-        distinct_deps = {}
         for dep_tuple, marker in entries:
             decided = simplify_conflict_markers({marker: 1}, conflict)
             for simplified in decided:
                 entry = (dep_tuple, simplified)
                 if entry not in kept:
                     kept.append(entry)
-                    distinct_deps[dep_tuple] = 1
         if kept:
             candidates[pkg_name] = kept
-            if len(distinct_deps) == 1:
+            if len(kept) == 1 and kept[0][1] == "":
                 preferences[pkg_name] = kept[0][0]
     return candidates, preferences
 
