@@ -6,8 +6,9 @@ build to verify the env wiring.
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
+load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@rules_cc//cc:action_names.bzl", "ACTION_NAMES")
-load("@rules_cc//cc:cc_toolchain_config_lib.bzl", "env_entry", "env_set", "feature")
+load("@rules_cc//cc:cc_toolchain_config_lib.bzl", "env_entry", "env_set", "feature", "flag_group", "flag_set", "tool_path")
 load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
 load("@rules_cc//cc/toolchains:cc_toolchain_config_info.bzl", "CcToolchainConfigInfo")
 load("//uv/private:source_built_wheel.bzl", "SourceBuiltWheelInfo")
@@ -142,6 +143,53 @@ def _execroot_collision_test_impl(ctx):
 pep517_native_whl_execroot_collision_test = analysistest.make(
     _execroot_collision_test_impl,
     expect_failure = True,
+)
+
+def _dep_group_probe_toolchain_impl(ctx):
+    return [platform_common.TemplateVariableInfo({
+        ctx.attr.variable: ctx.attr._dep_group[BuildSettingInfo].value or "<none>",
+    })]
+
+dep_group_probe_toolchain = rule(
+    implementation = _dep_group_probe_toolchain_impl,
+    doc = "Exports the dep_group it was configured with as the make-variable `variable`.",
+    attrs = {
+        "variable": attr.string(mandatory = True),
+        "_dep_group": attr.label(default = "//uv/private/constraints/dep_group:dep_group"),
+    },
+)
+
+def _build_toolchains_dep_group_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    build_actions = [a for a in target.actions if a.mnemonic == "PySdistNativeBuild"]
+    asserts.equals(env, 1, len(build_actions), "expected exactly one PySdistNativeBuild action")
+    if build_actions:
+        action_env = build_actions[0].env
+        asserts.equals(
+            env,
+            "wheels",
+            action_env.get("TOOLCHAINS_GROUP"),
+            "`toolchains` is configured with the wheel's dep_group",
+        )
+        asserts.equals(
+            env,
+            "<none>",
+            action_env.get("BUILD_TOOLCHAINS_GROUP"),
+            "`build_toolchains` must be configured with the inherited dep_group, " +
+            "not the one the consuming target set, so build toolchains and their " +
+            "exec tools are shared across dependency groups",
+        )
+    return analysistest.end(env)
+
+# A terminal that sets dep_group records the inherited value ("" here) as the
+# baseline; this reproduces the configuration it hands to a source-built wheel.
+pep517_native_whl_build_toolchains_dep_group_test = analysistest.make(
+    _build_toolchains_dep_group_test_impl,
+    config_settings = {
+        "@@//uv/private/constraints/dep_group:baseline": "",
+        "@@//uv/private/constraints/dep_group:dep_group": "wheels",
+    },
 )
 
 def _fake_runtime(short_path):
@@ -598,6 +646,121 @@ pep517_native_whl_msvc_linux_exec_test = analysistest.make(
     _msvc_cross_fails_test_impl,
     expect_failure = True,
     config_settings = _MSVC_SETTINGS,
+)
+
+# A flag whose path has a space must reach the helper as one list element.
+_CLANG_CL_SPACED_FLAG = "/imsvcC:/Program Files/clang_cl_stub/include"
+
+def _clang_cl_toolchain_config_impl(ctx):
+    return cc_common.create_cc_toolchain_config_info(
+        ctx = ctx,
+        toolchain_identifier = "clang-cl-stub",
+        host_system_name = "local",
+        target_system_name = "local",
+        target_cpu = "x64_windows",
+        target_libc = "msvcrt",
+        compiler = "clang-cl",
+        abi_version = "local",
+        abi_libc_version = "local",
+        cxx_builtin_include_directories = [],
+        tool_paths = [
+            tool_path(name = name, path = "clang_cl_stub/bin/" + exe)
+            for name, exe in [
+                ("gcc", "clang-cl.exe"),
+                ("cpp", "clang-cl.exe"),
+                ("ar", "llvm-lib.exe"),
+                ("ld", "lld-link.exe"),
+                ("strip", "llvm-strip.exe"),
+                ("nm", "llvm-nm.exe"),
+                ("objdump", "llvm-objdump.exe"),
+            ]
+        ],
+        features = [feature(
+            name = "stub_flags",
+            enabled = True,
+            flag_sets = [flag_set(
+                actions = [ACTION_NAMES.c_compile, ACTION_NAMES.cpp_compile],
+                flag_groups = [flag_group(flags = ["/imsvcclang_cl_stub/include", _CLANG_CL_SPACED_FLAG])],
+            )],
+        )],
+    )
+
+clang_cl_toolchain_config = rule(
+    implementation = _clang_cl_toolchain_config_impl,
+    provides = [CcToolchainConfigInfo],
+)
+
+def _clang_cl_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    actions = analysistest.target_actions(env)
+    builds = [a for a in actions if a.mnemonic == "PySdistNativeBuild"]
+    asserts.equals(env, 1, len(builds), "expected one PySdistNativeBuild action")
+    if builds:
+        action = builds[0]
+        argv = list(action.argv)
+
+        # --clang-cl-flags makes the helper generate the sitecustomize that
+        # points setuptools' MSVC compiler at clang-cl.
+        asserts.true(env, "--clang-cl-flags" in argv, "missing --clang-cl-flags: %s" % argv)
+        asserts.true(env, "--toolchain-flags" in argv, "missing --toolchain-flags: %s" % argv)
+        asserts.false(env, "--msvc" in argv, "clang-cl ran as cl.exe")
+        asserts.false(env, "--cross" in argv, "native build ran in cross mode")
+        asserts.true(
+            env,
+            action.env.get("CC", "").endswith("clang_cl_stub/bin/clang-cl.exe"),
+            "CC does not name the toolchain's clang-cl: %s" % action.env.get("CC"),
+        )
+        if "--clang-cl-flags" in argv:
+            flags_path = argv[argv.index("--clang-cl-flags") + 1]
+            writes = [a for a in actions if a.mnemonic == "FileWrite" and a.outputs.to_list()[0].path == flags_path]
+            asserts.equals(env, 1, len(writes), "no action writes " + flags_path)
+            asserts.true(env, flags_path in [f.path for f in action.inputs.to_list()], flags_path + " is not an input")
+            if writes:
+                flags = json.decode(writes[0].content)
+                for key in ["cflags", "cxxflags"]:
+                    asserts.true(env, "/imsvcclang_cl_stub/include" in flags[key], key + " lacks the toolchain's flags")
+                    asserts.true(env, _CLANG_CL_SPACED_FLAG in flags[key], key + " split a flag with a space: %s" % flags[key])
+                asserts.true(env, "-DPKG" in flags["cflags"], "cflags lacks the package's flags")
+    return analysistest.end(env)
+
+def _no_clang_cl_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    builds = [a for a in analysistest.target_actions(env) if a.mnemonic == "PySdistNativeBuild"]
+    asserts.equals(env, 1, len(builds), "expected one PySdistNativeBuild action")
+    if builds:
+        argv = list(builds[0].argv)
+        asserts.false(env, "--clang-cl-flags" in argv, "--clang-cl-flags without the toolchain's clang-cl: %s" % argv)
+        asserts.equals(env, ctx.attr.expect_cross, "--cross" in argv, "cross mode; argv: %s" % argv)
+    return analysistest.end(env)
+
+_CLANG_CL_SETTINGS = {
+    "//command_line_option:platforms": _MSVC_WINDOWS_X64,
+    "//command_line_option:extra_toolchains": [
+        Label("//uv/private/pep517_whl/tests:clang_cl_cc_toolchain"),
+        Label("//uv/private/pep517_whl/tests:msvc_python_toolchain"),
+        Label("//uv/private/pep517_whl/tests:msvc_native_build_toolchain"),
+    ],
+}
+
+# A clang-cl toolchain builds natively: the helper hooks setuptools' MSVC
+# compiler with the toolchain's flags.
+pep517_native_whl_clang_cl_test = analysistest.make(
+    _clang_cl_test_impl,
+    config_settings = _CLANG_CL_SETTINGS | _MSVC_NATIVE,
+)
+
+# Without a Windows executor the build is a cross build, and with `env`
+# replacing CC the toolchain's clang-cl does not run: neither hooks setuptools.
+pep517_native_whl_no_clang_cl_test = analysistest.make(
+    _no_clang_cl_test_impl,
+    attrs = {"expect_cross": attr.bool()},
+    config_settings = _CLANG_CL_SETTINGS | _MSVC_NATIVE,
+)
+
+pep517_native_whl_clang_cl_cross_test = analysistest.make(
+    _no_clang_cl_test_impl,
+    attrs = {"expect_cross": attr.bool(default = True)},
+    config_settings = _CLANG_CL_SETTINGS,
 )
 
 def _toolchain_flags_test_impl(ctx):

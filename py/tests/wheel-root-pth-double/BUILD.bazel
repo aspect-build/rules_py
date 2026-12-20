@@ -98,7 +98,6 @@ py_test(
     # The two wheels collide on `shared`; downgrade so the build doesn't
     # fail before the venv is assembled.
     package_collisions = "warning",
-    tags = ["skip-on-windows"],
     deps = [
         ":pthtest_a",
         ":pthtest_b",

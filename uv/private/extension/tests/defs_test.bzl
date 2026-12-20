@@ -1,7 +1,8 @@
 """Unit tests for helpers in defs.bzl"""
 
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
-load("//uv/private/extension:defs.bzl", "assign_project_stamps", "dedupe_shared_installs", "map_scc_installs", "parse_declared_console_script", "shared_bdist_exclusions", "shared_install_key")
+load("//uv/private:normalize_name.bzl", "normalize_name")
+load("//uv/private/extension:defs.bzl", "assign_project_stamps", "dedupe_shared_installs", "map_scc_installs", "parse_declared_console_script", "select_sdist", "shared_bdist_exclusions", "shared_install_key")
 load("//uv/private/extension:graph_utils.bzl", "collect_build_deps")
 load("//uv/private/extension:lockfile.bzl", "DYNAMIC_VERSION", "build_marker_graph", "normalize_deps", "url_basename")
 
@@ -301,7 +302,41 @@ def _assign_project_stamps_test_impl(ctx):
 
 assign_project_stamps_test = unittest.make(_assign_project_stamps_test_impl)
 
+def _select_sdist_test_impl(ctx):
+    env = unittest.begin(ctx)
+    pkg = {"name": "My_Pkg", "version": "1.0", "wheels": [{"url": "https://x/my_pkg-1.0-py3-none-any.whl"}]}
+    sdist = "sdist-repo"
+    no_build = {normalize_name("my-pkg"): True}
+
+    # Without `no-build-package` the sdist is kept as a fallback.
+    asserts.equals(env, (sdist, None), select_sdist(pkg, sdist, {}, {}, "//:uv.lock"))
+    asserts.equals(env, (sdist, None), select_sdist(pkg, sdist, {"other": True}, {}, "//:uv.lock"))
+    asserts.equals(env, (sdist, None), select_sdist(pkg, sdist, {}, no_build, "//:uv.lock"))
+
+    # Names are compared normalized, and the sdist is dropped so only wheels install.
+    asserts.equals(env, (None, None), select_sdist(pkg, sdist, no_build, {}, "//:uv.lock"))
+
+    # Without a wheel the package cannot be installed at all.
+    sdist_only = {"name": "My_Pkg", "version": "1.0"}
+    asserts.equals(
+        env,
+        (None, "Package My_Pkg is in [tool.uv] no-build-package but lockfile //:uv.lock has no wheel for it"),
+        select_sdist(sdist_only, sdist, no_build, {}, "//:uv.lock"),
+    )
+
+    # `no-binary-package` too rules out both ways to install it, sdist or not.
+    conflict = "Package My_Pkg in lockfile //:uv.lock is in both [tool.uv] no-build-package and no-binary-package, so it can be neither built nor installed from a wheel"
+    asserts.equals(env, (None, conflict), select_sdist(pkg, sdist, no_build, no_build, "//:uv.lock"))
+    asserts.equals(env, (None, conflict), select_sdist(sdist_only, None, no_build, no_build, "//:uv.lock"))
+    return unittest.end(env)
+
+select_sdist_test = unittest.make(_select_sdist_test_impl)
+
 def defs_test_suite():
+    unittest.suite(
+        "select_sdist_tests",
+        select_sdist_test,
+    )
     unittest.suite(
         "url_basename_tests",
         url_basename_test,
