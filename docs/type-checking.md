@@ -54,7 +54,7 @@ there, so one file can serve both the build and your editor. A few differences r
 - `[[overrides]] include` and `[src] exclude` patterns match the paths Bazel passes to ty, which for
   generated files start with `bazel-out/<config>/bin/`.
 - A directory in `[environment] extra-paths` exists in the sandbox only if one of the target's
-  inputs is inside it. Prefer `deps` or `pyi_deps` for anything a check should see.
+  inputs is inside it. Prefer `deps` or `type_deps` for anything a check should see.
 - The build ignores `[environment] python` and `root`: imports resolve only against the target's
   dependencies.
 
@@ -76,20 +76,20 @@ tools.rules_py_tools(ty_version = "0.0.84")
 
 ## Type-check-only dependencies
 
-Imports guarded by `typing.TYPE_CHECKING` resolve against `pyi_deps`, which reach the checker but
+Imports guarded by `typing.TYPE_CHECKING` resolve against `type_deps`, which reach the checker but
 never the runnable program:
 
 ```starlark
 py_library(
     name = "typed",
     srcs = ["typed.py"],
-    pyi_deps = ["@pypi//types_requests"],
+    type_deps = ["@pypi//types_requests"],
 )
 ```
 
 A package that ships no stubs, or that defines its API at runtime where a checker cannot see it, can
-be described with your own `.pyi` files in a `py_library` passed through `pyi_deps`. Search paths
-from `pyi_deps` come first, so these stubs take precedence over the package itself:
+be described with your own `.pyi` files in a `py_library` passed through `type_deps`. Search paths
+from `type_deps` come first, so these stubs take precedence over the package itself:
 
 ```starlark
 # stubs/cowsay/__init__.pyi declares the functions cowsay creates at import time.
@@ -102,7 +102,7 @@ py_library(
 py_binary(
     name = "app",
     srcs = ["app.py"],
-    pyi_deps = [":cowsay_stubs"],
+    type_deps = [":cowsay_stubs"],
     deps = ["@pypi//cowsay"],
 )
 ```
@@ -112,7 +112,7 @@ A stub directory stands in for the whole package, so declare every module and na
 ## What the checker sees
 
 A target's search paths mirror its runtime `sys.path`: its import roots (`imports`) and those of
-its `deps` and `pyi_deps`, and each wheel's `site-packages`. A `py_binary` or `py_test` runs Python
+its `deps` and `type_deps`, and each wheel's `site-packages`. A `py_binary` or `py_test` runs Python
 with `-I`, which keeps the main's directory off `sys.path`, so a module beside it is importable only
 through an import root. With `isolated = False` each source's own directory is on the path too, as
 the script's directory is for `python main.py`.
@@ -123,9 +123,27 @@ Some imports work at runtime but cannot be resolved statically:
 
 - **rules_python's `venvs_site_packages` layout**: wheels installed with it reach the venv through
   `venv_symlinks` rather than import roots, so the checker doesn't see them.
-- **`virtual_deps`, `lazy_deps` and `type_deps`**: a `py_library` that declares `virtual_deps` (or
-  dormant `lazy_deps` / `type_deps` under `--experimental_dormant_deps`) is not checked by default,
-  because the packages it imports only exist once a binary resolves or materializes them.
+- **`virtual_deps`, `lazy_deps` and `type_deps`**: `type_deps` declares dependencies needed only by
+  the type checker (such as `TYPE_CHECKING` cycles or stub packages) without adding them to runtime
+  `deps`, runfiles, or `sys.path`; `lazy_deps` does the same for deferred runtime import cycles.
+  Without both `--experimental_dormant_deps` and `--@rules_py//py:enable_lazy_deps` (or when
+  `type_deps` is a `select()`), `type_deps` stays an eager type-check-only edge and every library
+  checks normally. Under both flags, literal-list `lazy_deps` and `type_deps` become dormant so
+  Bazel accepts cycles, and terminal targets (`py_binary`, `py_test`, `py_venv`) materialize the
+  traced dormant edges (same repository, not behind `select()`) onto their own search paths so
+  their `srcs` type-check against that closure. The cost is that a `py_library` with literal-list
+  `lazy_deps` skips its own type check by default, and any `py_library` declaring dormant
+  `type_deps` or depending on one (through `deps` or eager `type_deps`, including across
+  repositories) skips type checking by default because those targets are not on its search path.
+  A terminal target whose closure contains a library with dormant `type_deps` that its `.lazy`
+  graph did not collect (for example through a `select()`, another repository, an alias without a
+  `.lazy` node, an eager `type_deps` edge, or a `@rules_python` intermediary) skips type checking
+  by default for the same reason. Custom rules outside `rules_py` that re-export `PyInfo` without
+  forwarding `PyLazyClosureInfo` or `@rules_python`'s `PyInfo` cannot be traced this way. In each
+  case, an explicit `type_check = True` opts back in (though missing modules either fail with
+  `unresolved-import` or resolve to `Unknown`), and terminal targets do not yet re-check skipped
+  library `srcs`. Libraries with `virtual_deps` skip type checking by default until a binary
+  resolves them.
 - **Packages split between source and generated files**: when a regular (non-PEP 420) package has
   checked-in files and generated ones, such as `_pb2.py` modules generated into it, runfiles merge
   them into one directory, but the checker sees the source tree and the output tree as separate
@@ -135,7 +153,7 @@ Some imports work at runtime but cannot be resolved statically:
   package, the venv merges them physically, but the checker sees each wheel's copy separately. Opt
   the affected targets out.
 - **Compiled extensions without stubs**: ty does not read `.so` / `.pyd` modules. Ship `.pyi` stubs
-  alongside them, for example in `srcs` or `pyi_deps`.
+  alongside them, for example in `srcs` or `type_deps`.
 - **Dependency groups**: a library built on its own, outside any binary's `dep_group`, is checked
   against whatever the hub resolves without one, which may be no packages at all. Set a default
   with `--@pypi//dep_group=...`.

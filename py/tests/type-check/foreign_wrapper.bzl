@@ -1,4 +1,4 @@
-"""Test helper rules wrapping foreign PyInfo targets via `actual`."""
+"""Test helper rules wrapping foreign PyInfo targets."""
 
 load("@rules_python//python:py_info.bzl", RulesPythonPyInfo = "PyInfo")
 
@@ -40,7 +40,7 @@ def _proxy_impl(ctx):
 def _split_proxy_forwarding_opt_only_impl(ctx):
     return _forward_providers(ctx.split_attr.actual["opt"])
 
-def _non_label_actual_impl(ctx):
+def _non_label_dep_attr_impl(ctx):
     return _forward_providers(ctx.attr.source)
 
 foreign_proxy = rule(
@@ -79,7 +79,7 @@ foreign_split_transition_proxy = rule(
 )
 
 foreign_string_actual_library = rule(
-    implementation = _non_label_actual_impl,
+    implementation = _non_label_dep_attr_impl,
     attrs = {
         "actual": attr.string(mandatory = True),
         "source": attr.label(
@@ -91,13 +91,49 @@ foreign_string_actual_library = rule(
 )
 
 foreign_string_list_actual_library = rule(
-    implementation = _non_label_actual_impl,
+    implementation = _non_label_dep_attr_impl,
     attrs = {
         "actual": attr.string_list(mandatory = True),
         "source": attr.label(
             mandatory = True,
             providers = [RulesPythonPyInfo],
         ),
+    },
+    provides = [RulesPythonPyInfo],
+)
+
+foreign_string_list_deps_library = rule(
+    implementation = _non_label_dep_attr_impl,
+    attrs = {
+        "deps": attr.string_list(mandatory = True),
+        "source": attr.label(
+            mandatory = True,
+            providers = [RulesPythonPyInfo],
+        ),
+    },
+    provides = [RulesPythonPyInfo],
+)
+
+foreign_string_pyi_deps_library = rule(
+    implementation = _non_label_dep_attr_impl,
+    attrs = {
+        "pyi_deps": attr.string(mandatory = True),
+        "source": attr.label(
+            mandatory = True,
+            providers = [RulesPythonPyInfo],
+        ),
+    },
+    provides = [RulesPythonPyInfo],
+)
+
+foreign_string_type_deps_library = rule(
+    implementation = _non_label_dep_attr_impl,
+    attrs = {
+        "source": attr.label(
+            mandatory = True,
+            providers = [RulesPythonPyInfo],
+        ),
+        "type_deps": attr.string(mandatory = True),
     },
     provides = [RulesPythonPyInfo],
 )

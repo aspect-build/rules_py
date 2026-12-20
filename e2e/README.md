@@ -44,7 +44,7 @@ workspace above must not carry: its `.bazelrc` turns it on, so `lazy_deps` and
 `test.sh` asserts that the same cycle fails as eager deps and without the flag.
 
 `rules-lint-ty` type-checks rules_py targets with aspect_rules_lint's ty aspect,
-proving that `pyi_deps` resolve for ty while staying out of the runnable
+proving that `type_deps` resolve for ty while staying out of the runnable
 program. It needs the same compatibility flag, since rules_lint reads
 rules_python's `PyInfo`.
 

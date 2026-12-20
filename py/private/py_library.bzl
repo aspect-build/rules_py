@@ -7,7 +7,7 @@ without binding them to a particular version of that package.
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load("//py/private:import_dirs_info.bzl", "ImportDirsInfo", "get_import_dirs", "get_pyi_import_dirs")
-load("//py/private:lazy_graph.bzl", "HAS_DORMANT_DEPS", "LAZY_LIBRARY_ATTRS", "PyLazyClosureInfo", "lazy_closure_info", "lazy_deps_of", "type_deps_of")
+load("//py/private:lazy_graph.bzl", "HAS_DORMANT_DEPS", "LAZY_LIBRARY_ATTRS", "PyLazyClosureInfo", "has_unmaterialized_type_deps", "lazy_closure_info", "lazy_deps_of", "type_deps_of")
 load("//py/private:providers.bzl", "PyWheelsInfo")
 load("//py/private:pth.bzl", "dep_import_dirs", "make_import_dirs_depset", "make_imports_depset", "own_import_dirs", "own_import_paths")
 load("//py/private:py_info.bzl", "PyInfo")
@@ -60,10 +60,10 @@ def _direct_type_stubs(ctx):
 def _make_pyi_depset(ctx, extra_depsets = []):
     # Stubs are partitioned out of `transitive_sources` to match rules_python's
     # PyInfo shape, where `.pyi` files never count as runtime sources.
-    # `pyi_deps` contribute their whole closure here and nowhere else, so a
+    # `type_deps` contribute their whole closure here and nowhere else, so a
     # type checker sees them while runfiles, imports and wheels do not. An
-    # executable's materialized `type_deps` count as `pyi_deps`.
-    pyi_deps = getattr(ctx.attr, "pyi_deps", []) + [target for target in type_deps_of(ctx) if has_py_info(target)]
+    # executable's materialized `type_deps` join its direct ones.
+    type_deps = getattr(ctx.attr, "type_deps", []) + [target for target in type_deps_of(ctx) if has_py_info(target)]
     return depset(
         order = "postorder",
         direct = _direct_type_stubs(ctx),
@@ -72,19 +72,19 @@ def _make_pyi_depset(ctx, extra_depsets = []):
             for target in _runtime_deps(ctx)
         ] + [
             depset(transitive = [get_transitive_sources(target), get_transitive_pyi_files(target)])
-            for target in pyi_deps
+            for target in type_deps
         ] + extra_depsets,
     )
 
 def _make_pyi_imports_depset(ctx, extra_depsets = []):
     """Import roots only type checkers need; never written to a `.pth`."""
-    pyi_deps = getattr(ctx.attr, "pyi_deps", []) + [target for target in type_deps_of(ctx) if has_py_info(target)]
+    type_deps = getattr(ctx.attr, "type_deps", []) + [target for target in type_deps_of(ctx) if has_py_info(target)]
     return depset(transitive = extra_depsets + [
         get_pyi_imports(target)
         for target in _runtime_deps(ctx)
     ] + [
         depset(transitive = [get_py_info(target).imports, get_pyi_imports(target)])
-        for target in pyi_deps
+        for target in type_deps
     ])
 
 def _make_import_dirs_depset(ctx, extra_depsets = []):
@@ -102,13 +102,13 @@ def _make_import_dirs_depset(ctx, extra_depsets = []):
 
 def _make_pyi_import_dirs_depset(ctx, extra_depsets = []):
     """The `import_dirs` counterpart of `_make_pyi_imports_depset`."""
-    pyi_deps = getattr(ctx.attr, "pyi_deps", []) + [target for target in type_deps_of(ctx) if has_py_info(target)]
+    type_deps = getattr(ctx.attr, "type_deps", []) + [target for target in type_deps_of(ctx) if has_py_info(target)]
     return depset(transitive = extra_depsets + [
         get_pyi_import_dirs(target)
         for target in _runtime_deps(ctx)
     ] + [
         depset(transitive = [get_import_dirs(target), get_pyi_import_dirs(target)])
-        for target in pyi_deps
+        for target in type_deps
     ])
 
 def _make_virtual_depset(ctx):
@@ -200,13 +200,15 @@ def _make_imports_depset(ctx, extra_imports_depsets = []):
         # A library with neither sources nor data puts nothing at its
         # repository's root, and Python 3.15 reports every `.pth` path that does
         # not exist. Data can hold an importable file, such as a prebuilt
-        # extension module, and a dep without rules_py's PyInfo (such as a
+        # extension module. A dep without rules_py's PyInfo (such as a
         # @rules_python target or a cc_library) does not add its repo root to
-        # `imports`, so a wrapper over it must keep it.
+        # `imports`, so a wrapper over such a dep from the same repo must keep
+        # the root. A dep from another repo needs that other repo's root, not
+        # this one.
         include_repo_root = bool(
             getattr(ctx.attr, "srcs", []) or
             getattr(ctx.attr, "data", []) or
-            any([PyInfo not in target for target in deps]),
+            any([PyInfo not in target and target.label.repo_name == ctx.label.repo_name for target in deps]),
         ),
     )
 
@@ -262,6 +264,18 @@ def _py_library_impl(ctx):
     wheels = _make_wheels_depset(ctx)
 
     pyc = compile_pyc(ctx, ctx.files.srcs, ctx.attr.deps)
+    closure = lazy_closure_info(
+        ctx,
+        ctx.attr.lazy_dep_labels,
+        ctx.attr.deps,
+        has_dormant_type_deps = ctx.attr.has_dormant_type_deps,
+        type_deps = ctx.attr.type_deps,
+        resolutions = ctx.attr.resolutions.values(),
+    ) if HAS_DORMANT_DEPS else None
+    skip_type_check = (
+        bool(ctx.attr.virtual_deps) or
+        (closure != None and not ctx.attr.type_check_explicit and has_unmaterialized_type_deps(closure))
+    )
     providers = [
         DefaultInfo(
             files = depset(direct = ctx.files.srcs + ctx.files.pyi_srcs),
@@ -286,10 +300,12 @@ def _py_library_impl(ctx):
             PYC_OUTPUT_GROUP: pyc.all,
             "_validation": type_check_action(
                 ctx,
-                # A library's own virtual deps only resolve in the binaries
-                # that pick an implementation, so its imports of them can't
-                # be checked here.
-                srcs = [] if getattr(ctx.attr, "virtual_deps", None) else ctx.files.srcs + getattr(ctx.files, "pyi_srcs", []),
+                # A library's own virtual deps only resolve in binaries that
+                # pick an implementation, and any own or transitive dormant
+                # type_deps only materialize on terminal targets, so checking
+                # here would resolve missing modules to Unknown and pass
+                # silently.
+                srcs = [] if skip_type_check else ctx.files.srcs + ctx.files.pyi_srcs,
                 transitive_sources = transitive_srcs,
                 transitive_pyi_files = transitive_pyi_files,
                 import_dirs = import_dirs,
@@ -300,14 +316,14 @@ def _py_library_impl(ctx):
         instrumented_files_info,
     ]
 
-    if HAS_DORMANT_DEPS:
-        providers.append(lazy_closure_info(ctx, ctx.attr.lazy_dep_labels, ctx.attr.deps))
+    if closure != None:
+        providers.append(closure)
     if getattr(ctx.attr, "_emit_rules_python_providers", None) and ctx.attr._emit_rules_python_providers[BuildSettingInfo].value:
         # Compatibility shim for trees mid-migration: keeps not-yet-converted
         # @rules_python py_* targets able to depend on this library.
         # Only the fields rules_py models are populated; virtual deps are
         # unrepresentable, so a @rules_python consumer never sees them.
-        # `pyi_deps` import roots are merged in as rules_python does, so a
+        # `type_deps` import roots are merged in as rules_python does, so a
         # type-check aspect reading this provider resolves them.
         providers.append(RulesPythonPyInfo(
             imports = depset(transitive = [imports, pyi_imports]),
@@ -346,14 +362,14 @@ _attrs = dict({
         providers = [[PyInfo], [RulesPythonPyInfo], [CcInfo]],
         aspects = [foreign_import_dirs_aspect],
     ),
-    "pyi_deps": attr.label_list(
+    "type_deps": attr.label_list(
         doc = """Dependencies needed only for type checking.
 
-        These satisfy imports guarded by `typing.TYPE_CHECKING`. Their sources,
-        stubs and wheels are carried in `PyInfo.transitive_pyi_files` for type
-        checkers, but never become part of a runnable program: they are left
-        out of runfiles, `sys.path`, the venv's site-packages, image layers, and
-        pex files.""",
+        These satisfy imports guarded by `typing.TYPE_CHECKING` and custom stub
+        packages. Their sources, stubs and wheels are carried in
+        `PyInfo.transitive_pyi_files` for type checkers, but never become part
+        of a runnable program: they are left out of runfiles, `sys.path`, the
+        venv's site-packages, image layers, and pex files.""",
         providers = [[PyInfo], [RulesPythonPyInfo]],
         aspects = [foreign_import_dirs_aspect],
     ),
@@ -405,12 +421,19 @@ py_library_utils = struct(
     resolve_virtuals = _resolve_virtuals,
 )
 
+_PY_LIBRARY_LAZY_ATTRS = {
+    "has_dormant_type_deps": attr.bool(
+        doc = "Internal, set by the `py_library` macro: whether this library declared literal-list `type_deps` that become dormant under `--@rules_py//py:enable_lazy_deps`.",
+        default = False,
+    ),
+} if HAS_DORMANT_DEPS else {}
+
 py_library = rule(
     implementation = py_library_utils.implementation,
     attrs = dict({
         "virtual_deps": attr.string_list(allow_empty = True, default = []),
         "_emit_rules_python_providers": attr.label(default = "//py/private:emit_rules_python_providers"),
-    }, **dict(py_library_utils.attrs, **dict(PYC_ATTRS, **LAZY_LIBRARY_ATTRS))),
+    }, **dict(py_library_utils.attrs, **dict(PYC_ATTRS, **dict(LAZY_LIBRARY_ATTRS, **_PY_LIBRARY_LAZY_ATTRS)))),
     provides = py_library_utils.py_library_providers + ([PyLazyClosureInfo] if HAS_DORMANT_DEPS else []),
     toolchains = PYC_TOOLCHAINS,
     exec_groups = TYPE_CHECK_EXEC_GROUPS,

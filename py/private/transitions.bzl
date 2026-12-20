@@ -138,3 +138,19 @@ reset_python_flags_transition = transition(
     inputs = _ALL_FLAGS,
     outputs = _ALL_FLAGS,
 )
+
+# Build toolchains of a source-built wheel never select wheels, so they need
+# no dep group. Restoring the inherited group keeps them, and the exec tools
+# they build, in the caller's configuration instead of one per group.
+def _reset_dep_group_transition_impl(settings, _attr):
+    baseline = settings[_DEP_GROUP_BASELINE_FLAG]
+    return {
+        _DEP_GROUP_FLAG: settings[_DEP_GROUP_FLAG] if baseline == _BASELINE_UNSET else baseline,
+        _DEP_GROUP_BASELINE_FLAG: _BASELINE_UNSET,
+    }
+
+reset_dep_group_transition = transition(
+    implementation = _reset_dep_group_transition_impl,
+    inputs = [_DEP_GROUP_FLAG, _DEP_GROUP_BASELINE_FLAG],
+    outputs = [_DEP_GROUP_FLAG, _DEP_GROUP_BASELINE_FLAG],
+)

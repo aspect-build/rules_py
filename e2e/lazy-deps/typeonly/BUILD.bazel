@@ -1,5 +1,6 @@
-load("@rules_py//py:defs.bzl", "py_library", "py_test")
-load("//runtime:type_check_test.bzl", "checked_test", "unchecked_test")
+load("@rules_py//py:defs.bzl", "py_binary", "py_library", "py_test")
+load("@rules_python//python:defs.bzl", rules_python_py_library = "py_library")
+load("//runtime:type_check_test.bzl", "checked_test", "checked_without_lazy_deps_test", "unchecked_test", "unchecked_with_rules_python_providers_test")
 load(":types_test.bzl", "type_deps_test")
 
 py_library(
@@ -38,6 +39,7 @@ py_library(
 py_test(
     name = "runtime_test",
     srcs = ["runtime_test.py"],
+    imports = ["."],
     deps = [":x"],
 )
 
@@ -50,6 +52,226 @@ py_test(
     deps = [":x"],
 )
 
+py_library(
+    name = "ill_typed_lib",
+    srcs = ["ill_typed_test.py"],
+    deps = [":x"],
+)
+
+unchecked_test(
+    name = "downstream_of_dormant_type_deps_unchecked_test",
+    target_under_test = ":ill_typed_lib",
+)
+
+py_library(
+    name = "ill_typed_transitive_lib",
+    srcs = ["ill_typed_test.py"],
+    deps = [":ill_typed_lib"],
+)
+
+unchecked_test(
+    name = "transitive_downstream_of_dormant_type_deps_unchecked_test",
+    target_under_test = ":ill_typed_transitive_lib",
+)
+
+py_library(
+    name = "ill_typed_via_select_type_deps",
+    srcs = ["ill_typed_test.py"],
+    type_deps = select({
+        "//conditions:default": [":x"],
+    }),
+    deps = [":init"],
+)
+
+unchecked_test(
+    name = "select_type_deps_to_dormant_unchecked_test",
+    target_under_test = ":ill_typed_via_select_type_deps",
+)
+
+py_test(
+    name = "ill_typed_select_test",
+    srcs = ["ill_typed_test.py"],
+    main = "ill_typed_test.py",
+    tags = ["manual"],
+    deps = select({
+        "//conditions:default": [":x"],
+    }),
+)
+
+unchecked_test(
+    name = "terminal_select_deps_to_dormant_unchecked_test",
+    target_under_test = ":_ill_typed_select_test.venv",
+)
+
+py_library(
+    name = "mid_select_to_x",
+    deps = select({
+        "//conditions:default": [":x"],
+    }),
+)
+
+py_test(
+    name = "ill_typed_through_select_test",
+    srcs = ["ill_typed_test.py"],
+    main = "ill_typed_test.py",
+    tags = ["manual"],
+    deps = [":mid_select_to_x"],
+)
+
+unchecked_test(
+    name = "terminal_through_select_to_dormant_unchecked_test",
+    target_under_test = ":_ill_typed_through_select_test.venv",
+)
+
+py_test(
+    name = "ill_typed_direct_type_deps_test",
+    srcs = ["ill_typed_test.py"],
+    main = "ill_typed_test.py",
+    tags = ["manual"],
+    type_deps = [":x"],
+    deps = [":init"],
+)
+
+unchecked_test(
+    name = "terminal_type_deps_to_dormant_unchecked_test",
+    target_under_test = ":_ill_typed_direct_type_deps_test.venv",
+)
+
+py_test(
+    name = "other_repo_dormant_test",
+    srcs = ["z.py"],
+    main = "z.py",
+    tags = ["manual"],
+    deps = ["@other_lazy//:typed_lib"],
+)
+
+unchecked_test(
+    name = "terminal_other_repo_dormant_unchecked_test",
+    target_under_test = ":_other_repo_dormant_test.venv",
+)
+
+alias(
+    name = "ax",
+    actual = ":x",
+)
+
+py_test(
+    name = "ill_typed_alias_test",
+    srcs = ["ill_typed_test.py"],
+    main = "ill_typed_test.py",
+    tags = ["manual"],
+    deps = [":ax"],
+)
+
+unchecked_test(
+    name = "terminal_alias_to_dormant_unchecked_test",
+    target_under_test = ":_ill_typed_alias_test.venv",
+)
+
+py_library(
+    name = "mid_alias_to_x",
+    deps = [":ax"],
+)
+
+py_test(
+    name = "ill_typed_through_alias_test",
+    srcs = ["ill_typed_test.py"],
+    main = "ill_typed_test.py",
+    tags = ["manual"],
+    deps = [":mid_alias_to_x"],
+)
+
+unchecked_test(
+    name = "terminal_through_alias_to_dormant_unchecked_test",
+    target_under_test = ":_ill_typed_through_alias_test.venv",
+)
+
+alias(
+    name = "ax_no_node",
+    actual = ":x",
+)
+
+alias(
+    name = "ax_no_node.lazy",
+    actual = "@rules_py//py:no_lazy_graph",
+)
+
+py_test(
+    name = "ill_typed_no_lazy_graph_alias_test",
+    srcs = ["ill_typed_test.py"],
+    main = "ill_typed_test.py",
+    tags = ["manual"],
+    deps = [":ax_no_node"],
+)
+
+unchecked_test(
+    name = "terminal_no_lazy_graph_alias_to_dormant_unchecked_test",
+    target_under_test = ":_ill_typed_no_lazy_graph_alias_test.venv",
+)
+
+alias(
+    name = "ax_with_node",
+    actual = ":x",
+)
+
+alias(
+    name = "ax_with_node.lazy",
+    actual = ":x.lazy",
+)
+
+py_test(
+    name = "runtime_alias_with_node_test",
+    srcs = ["runtime_test.py"],
+    imports = ["."],
+    main = "runtime_test.py",
+    deps = [":ax_with_node"],
+)
+
+checked_test(
+    name = "terminal_alias_with_node_checked_test",
+    argv_fragments = [
+        "--extra-search-path=typeonly/stub_root",
+        "typeonly/runtime_test.py",
+    ],
+    target_under_test = ":_runtime_alias_with_node_test.venv",
+)
+
+rules_python_py_library(
+    name = "rp_mid",
+    tags = ["manual"],
+    deps = [":x"],
+)
+
+alias(
+    name = "rp_mid.lazy",
+    actual = "@rules_py//py:no_lazy_graph",
+)
+
+py_library(
+    name = "ill_typed_lib_through_rp",
+    srcs = ["ill_typed_test.py"],
+    tags = ["manual"],
+    deps = [":rp_mid"],
+)
+
+unchecked_with_rules_python_providers_test(
+    name = "library_through_rules_python_unchecked_test",
+    target_under_test = ":ill_typed_lib_through_rp",
+)
+
+py_test(
+    name = "ill_typed_test_through_rp",
+    srcs = ["ill_typed_test.py"],
+    main = "ill_typed_test.py",
+    tags = ["manual"],
+    deps = [":rp_mid"],
+)
+
+unchecked_with_rules_python_providers_test(
+    name = "terminal_through_rules_python_unchecked_test",
+    target_under_test = ":_ill_typed_test_through_rp.venv",
+)
+
 type_deps_test(
     name = "type_deps_test",
     target_under_test = ":runtime_test",
@@ -59,8 +281,9 @@ type_deps_test(
     ],
 )
 
-# Under --experimental_dormant_deps, a py_library with type_deps skips type
-# checking by default, while an explicit type_check = True opts back in.
+# Under both --experimental_dormant_deps and --@rules_py//py:enable_lazy_deps,
+# a py_library with literal-list type_deps skips type checking by default,
+# while an explicit type_check = True opts back in.
 unchecked_test(
     name = "type_deps_library_unchecked_by_default_test",
     target_under_test = ":x",
@@ -80,11 +303,147 @@ checked_test(
     target_under_test = ":z_checked_type_deps",
 )
 
+py_library(
+    name = "z_downstream_explicit_type_check",
+    srcs = ["z.py"],
+    type_check = True,
+    deps = [":x"],
+)
+
+checked_test(
+    name = "downstream_of_dormant_type_deps_explicit_type_check_test",
+    argv_fragments = ["typeonly/z.py"],
+    target_under_test = ":z_downstream_explicit_type_check",
+)
+
+# Without --@rules_py//py:enable_lazy_deps (even with --experimental_dormant_deps),
+# acyclic type_deps stay eager and library-level type checking still runs.
+py_library(
+    name = "z_acyclic_type_deps",
+    srcs = ["z.py"],
+    type_deps = [":y_stub"],
+    deps = [":init"],
+)
+
+py_library(
+    name = "z_acyclic_downstream",
+    srcs = ["z.py"],
+    deps = [":z_acyclic_type_deps"],
+)
+
+unchecked_test(
+    name = "z_acyclic_unchecked_with_lazy_deps_test",
+    target_under_test = ":z_acyclic_type_deps",
+)
+
+unchecked_test(
+    name = "z_acyclic_downstream_unchecked_with_lazy_deps_test",
+    target_under_test = ":z_acyclic_downstream",
+)
+
+checked_without_lazy_deps_test(
+    name = "z_acyclic_checked_without_lazy_deps_test",
+    argv_fragments = [
+        "--extra-search-path=typeonly/stub_root",
+        "typeonly/z.py",
+    ],
+    argv_order = [
+        "--extra-search-path=typeonly/stub_root",
+        "--extra-search-path=.",
+    ],
+    target_under_test = ":z_acyclic_type_deps",
+)
+
+checked_without_lazy_deps_test(
+    name = "z_acyclic_downstream_checked_without_lazy_deps_test",
+    argv_fragments = [
+        "--extra-search-path=typeonly/stub_root",
+        "typeonly/z.py",
+    ],
+    argv_order = [
+        "--extra-search-path=typeonly/stub_root",
+        "--extra-search-path=.",
+    ],
+    target_under_test = ":z_acyclic_downstream",
+)
+
+# A select() in type_deps stays eager even when lazy deps are enabled, keeping
+# stub search-path precedence ahead of runtime roots.
+py_library(
+    name = "z_select_type_deps",
+    srcs = ["z.py"],
+    type_deps = select({
+        "//conditions:default": [":y_stub"],
+    }),
+    deps = [":init"],
+)
+
+py_library(
+    name = "z_select_downstream",
+    srcs = ["z.py"],
+    deps = [":z_select_type_deps"],
+)
+
+checked_test(
+    name = "z_select_type_deps_stays_eager_test",
+    argv_fragments = [
+        "--extra-search-path=typeonly/stub_root",
+        "typeonly/z.py",
+    ],
+    argv_order = [
+        "--extra-search-path=typeonly/stub_root",
+        "--extra-search-path=.",
+    ],
+    target_under_test = ":z_select_type_deps",
+)
+
+checked_test(
+    name = "z_select_downstream_stays_eager_test",
+    argv_fragments = [
+        "--extra-search-path=typeonly/stub_root",
+        "typeonly/z.py",
+    ],
+    argv_order = [
+        "--extra-search-path=typeonly/stub_root",
+        "--extra-search-path=.",
+    ],
+    target_under_test = ":z_select_downstream",
+)
+
+# Virtual-dependency resolutions also propagate dormant type_deps to terminal targets.
+py_library(
+    name = "resolved_impl",
+    type_deps = [":y_stub"],
+)
+
+py_library(
+    name = "needs_resolved",
+    virtual_deps = ["virt"],
+)
+
+py_binary(
+    name = "resolved_bin",
+    srcs = ["z.py"],
+    main = "z.py",
+    resolutions = {"virt": ":resolved_impl"},
+    deps = [":needs_resolved"],
+)
+
+type_deps_test(
+    name = "resolved_type_deps_test",
+    target_under_test = ":resolved_bin",
+    type_only = ["typeonly/stub_root/y_stub.py"],
+)
+
 checked_test(
     name = "type_deps_validation_search_path_test",
     argv_fragments = [
         "--extra-search-path=typeonly/stub_root",
         "typeonly/runtime_test.py",
+    ],
+    argv_order = [
+        "--extra-search-path=typeonly/stub_root",
+        "--extra-search-path=typeonly",
     ],
     target_under_test = ":_runtime_test.venv",
 )

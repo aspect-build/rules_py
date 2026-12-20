@@ -1,12 +1,12 @@
 load("@bazel_lib//lib:diff_test.bzl", "diff_test")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("//py:defs.bzl", "py_library", "py_test")
-load("//py/tests/pyi-deps:pyi_deps_test.bzl", "type_check_only_test")
+load("//py/tests/type-deps:type_deps_test.bzl", "type_check_only_test")
 
 package(default_testonly = True)
 
-# This workspace runs without --experimental_dormant_deps, so lazy_deps and
-# type_deps fall back to deps and pyi_deps. The flag's behaviour is covered by
+# This workspace runs without --experimental_dormant_deps, so lazy_deps fall
+# back to deps and type_deps stay eager. The flag's behaviour is covered by
 # e2e/lazy-deps.
 py_library(
     name = "b",

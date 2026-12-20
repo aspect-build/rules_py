@@ -253,6 +253,7 @@ bzl_library(
     name = "lazy_graph",
     srcs = ["lazy_graph.bzl"],
     deps = [
+        ":lazy_closure_info",
         "//py/private/type_check:foreign_import_dirs",
         "@bazel_skylib//rules:common_settings",
     ],
@@ -261,6 +262,11 @@ bzl_library(
 bzl_library(
     name = "compression",
     srcs = ["compression.bzl"],
+)
+
+bzl_library(
+    name = "lazy_closure_info",
+    srcs = ["lazy_closure_info.bzl"],
 )
 
 bzl_library(

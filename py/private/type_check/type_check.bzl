@@ -143,7 +143,7 @@ def type_check_action(ctx, srcs, transitive_sources, transitive_pyi_files, impor
     if srcs_on_path:
         args.add_all(srcs, map_each = _dirname, format_each = "--extra-search-path=%s", uniquify = True)
 
-    # Type-check-only roots go first, so stubs from pyi_deps take precedence
+    # Type-check-only roots go first, so stubs from type_deps take precedence
     # over the runtime package they describe.
     args.add_all(pyi_import_dirs, format_each = "--extra-search-path=%s", uniquify = True)
     args.add_all(import_dirs, format_each = "--extra-search-path=%s", uniquify = True)
