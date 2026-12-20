@@ -43,7 +43,7 @@ def _runfiles_symlinks_fixture_impl(ctx):
     return [DefaultInfo(
         files = depset(direct_files),
         runfiles = ctx.runfiles(
-            files = direct_files,
+            files = direct_files + [unresolved_link],
             root_symlinks = root_symlinks,
             symlinks = symlinks,
         ),
