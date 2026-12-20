@@ -19,10 +19,14 @@ def _runfiles_symlinks_fixture_impl(ctx):
     linked_file = ctx.actions.declare_file(ctx.label.name + "_linked.txt")
     ctx.actions.symlink(output = linked_file, target_file = root_file)
 
+    unresolved_link = ctx.actions.declare_symlink(ctx.label.name + "_unresolved.txt")
+    ctx.actions.symlink(output = unresolved_link, target_path = "config.txt")
+
     root_symlinks = {
         "rs_root/config.txt": root_file,
         "rs_root_dir": root_tree,
         "rs_root/linked.txt": linked_file,
+        "rs_root/unresolved.txt": unresolved_link,
     }
     symlinks = {
         "rs_sym/config.txt": sym_file,

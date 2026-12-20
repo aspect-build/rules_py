@@ -36,6 +36,17 @@ def _assert_file(archive: tarfile.TarFile, members: list[tarfile.TarInfo], name:
         raise AssertionError("unexpected bytes at {!r}: {!r} != {!r}".format(name, actual, expected))
 
 
+def _assert_symlink(members: list[tarfile.TarInfo], name: str, target: str) -> None:
+    hits = [m for m in members if m.name == name]
+    if len(hits) != 1:
+        raise AssertionError("expected 1 symlink entry for {!r}, found {}".format(name, len(hits)))
+    member = hits[0]
+    if not member.issym():
+        raise AssertionError("expected symlink at {!r}".format(name))
+    if member.linkname != target:
+        raise AssertionError("expected link target {!r} at {!r}, got {!r}".format(target, name, member.linkname))
+
+
 def _assert_symlink_or_copy(
     archive: tarfile.TarFile,
     members: list[tarfile.TarInfo],
@@ -48,15 +59,10 @@ def _assert_symlink_or_copy(
     Remote executors may stage a `ctx.actions.symlink(target_file = ...)` output
     as a regular file, so the layer has no link left to preserve.
     """
-    hits = [m for m in members if m.name == name]
-    if len(hits) != 1:
-        raise AssertionError("expected 1 entry for {!r}, found {}".format(name, len(hits)))
-    member = hits[0]
-    if not member.issym():
+    if any(m.name == name and m.isfile() for m in members):
         _assert_file(archive, members, name, expected)
-        return
-    if member.linkname != target:
-        raise AssertionError("expected link target {!r} at {!r}, got {!r}".format(target, name, member.linkname))
+    else:
+        _assert_symlink(members, name, target)
 
 
 def _check_single(paths: list[str]) -> None:
@@ -76,6 +82,7 @@ def _check_single(paths: list[str]) -> None:
             "./app.runfiles/_main/py/tests/image-layer-runfiles-symlinks/dup.txt",
             b"canonical-payload\n",
         )
+        _assert_symlink(members, "./app.runfiles/rs_root/unresolved.txt", "config.txt")
         _assert_symlink_or_copy(archive, members, "./app.runfiles/rs_root/linked.txt", "config.txt", b"from-root-symlink\n")
 
         grouped_canonical = "./app.runfiles/_main/py/tests/image-layer-runfiles-symlinks/grouped.txt"
