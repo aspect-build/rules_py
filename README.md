@@ -395,6 +395,10 @@ py_layer_tier(
 Pip packages are matched by name, so `@pip//torch` and the hub's own spelling
 (`@pypi//torch`) select the same package.
 
+First-party keys are labels: `":common"` names the target in the tier's own
+package, exactly like `"//src/common"` does. A key that starts with none of
+`:`, `//` or `@` fails at analysis instead of matching nothing.
+
 `py_image_layer` sets compression for the layers it creates itself — the
 `groups` tars, the squashed pip layer (`"packages"`), and the source layer
 (`"default"`) — and takes precedence over the tier for a group both name:

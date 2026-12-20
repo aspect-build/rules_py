@@ -1,0 +1,11 @@
+--- a/lint/ty.bzl
++++ b/lint/ty.bzl
+@@ -189,7 +189,7 @@ def _ty_aspect_impl(target, ctx):
+     # - pyi_deps provides type stub dependencies for rules_python targets.
+     # - When srcs contain labels to other targets (e.g., genrules that produce .py files),
+     #   we need to collect their transitive sources for proper type resolution.
+-    for attr_name in ("deps", "pyi_deps", "srcs"):
++    for attr_name in ("deps", "pyi_deps", "type_deps", "srcs"):
+         if hasattr(ctx.rule.attr, attr_name):
+             for dep in getattr(ctx.rule.attr, attr_name):
+                 if PyInfo in dep:

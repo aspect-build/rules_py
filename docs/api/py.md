@@ -145,7 +145,7 @@ Must not be testonly. `py_image_layer` transitions the `//py:layer_tier` flag to
 | <a id="py_layer_tier-compressors"></a>compressors |  Maps a `py_layer_compressor` target → group name, for compressors libarchive has no filter for. bsdtar pipes the layer through the program. A group may appear here or in `compression`, not both.   | <a href="https://bazel.build/rules/lib/core/dict">Dictionary: Label -> String</a> | optional |  `{}`  |
 | <a id="py_layer_tier-default_compression"></a>default_compression |  [algorithm] or [algorithm, level] for every layer whose group is not named in `compression` or `compressors`, with the same algorithms and levels as `compression`. Empty (the default) takes `--@rules_py//py:layer_compression`, which defaults to gzip -6.   | List of strings | optional |  `[]`  |
 | <a id="py_layer_tier-group"></a>group |  Numeric gid owning every file in every layer this tier produces. Default: '0' (root).   | String | optional |  `"0"`  |
-| <a id="py_layer_tier-groups"></a>groups |  Maps @pip//package → group name (whole pip package; the hub's own name works too, e.g. @pypi//package), @pip//package:glob → group name (pip subpath split), or //some/first_party:lib → group name (first-party PyInfo target). First-party main-repo labels may be written as //pkg:name; fully-qualified forms like @@//pkg:name are also accepted. A pip package may appear as a whole-package key OR with subpath globs, not both.   | <a href="https://bazel.build/rules/lib/core/dict">Dictionary: String -> String</a> | optional |  `{}`  |
+| <a id="py_layer_tier-groups"></a>groups |  Maps @pip//package → group name (whole pip package; the hub's own name works too, e.g. @pypi//package), @pip//package:glob → group name (pip subpath split), or //some/first_party:lib → group name (first-party PyInfo target). First-party main-repo labels may be written as //pkg:name, as :name (a target in the package of this tier, as in any label attribute), or fully-qualified as @@//pkg:name. A key starting with anything else fails at analysis instead of matching nothing. A pip package may appear as a whole-package key OR with subpath globs, not both.   | <a href="https://bazel.build/rules/lib/core/dict">Dictionary: String -> String</a> | optional |  `{}`  |
 | <a id="py_layer_tier-interpreter_group"></a>interpreter_group |  The Python interpreter runfiles resolved from the binary's py toolchain are emitted as their own layer under this name, so a change to the sources does not rebuild and re-push the interpreter. Set to "" to bundle them into the default source layer instead.   | String | optional |  `"interpreter"`  |
 | <a id="py_layer_tier-owner"></a>owner |  Numeric uid owning every file in every layer this tier produces. Default: '0' (root).   | String | optional |  `"0"`  |
 | <a id="py_layer_tier-root"></a>root |  Root path in the image. Default: '/app'.   | String | optional |  `"/app"`  |
@@ -316,9 +316,9 @@ Python source, import-path, and virtual-dependency information for a target's de
 | Name  | Description |
 | :------------- | :------------- |
 | <a id="PyInfo-transitive_sources"></a>transitive_sources |  depset[File] — postorder depset of first-party `.py` sources in the transitive closure.    |
-| <a id="PyInfo-transitive_pyi_files"></a>transitive_pyi_files |  depset[File] — postorder depset of files needed only for type checking: `.pyi` type stubs in the transitive closure, plus the sources and stubs of any `pyi_deps`.    |
+| <a id="PyInfo-transitive_pyi_files"></a>transitive_pyi_files |  depset[File] — postorder depset of files needed only for type checking: `.pyi` type stubs in the transitive closure, plus the sources and stubs of any `type_deps`.    |
 | <a id="PyInfo-imports"></a>imports |  depset[str] — import roots to place on `sys.path` (rlocation-root-relative).    |
-| <a id="PyInfo-pyi_imports"></a>pyi_imports |  depset[str] — import roots needed only for type checking, from `pyi_deps` in the transitive closure. Optional: providers built without it are read as empty.    |
+| <a id="PyInfo-pyi_imports"></a>pyi_imports |  depset[str] — import roots needed only for type checking, from `type_deps` in the transitive closure. Optional: providers built without it are read as empty.    |
 | <a id="PyInfo-virtual_dependencies"></a>virtual_dependencies |  depset[str] — names of required virtual dependencies, independent of their resolution status.    |
 | <a id="PyInfo-virtual_resolutions"></a>virtual_resolutions |  depset[struct(virtual, target)] — virtual-dependency-name to concrete-target resolutions.    |
 
@@ -467,7 +467,7 @@ py_binary(<a href="#py_binary-name">name</a>, <a href="#py_binary-srcs">srcs</a>
 Build and run a Python binary.
 
 Splits the call into a sibling `py_venv` (which carries srcs / deps
-/ pyi_deps / imports / virtual_deps / resolutions / package_collisions /
+/ type_deps / imports / virtual_deps / resolutions / package_collisions /
 include_*_site_packages / indexed_imports / interpreter_options) plus a thin launcher
 rule that exec's that venv's interpreter. Set `expose_venv = True`
 to make the sibling a first-class `:{name}.venv` target — runnable
@@ -599,7 +599,7 @@ the node of the library it stands for, or to `@rules_py//py:no_lazy_graph`.
 | :------------- | :------------- | :------------- |
 | <a id="py_library-name"></a>name |  Name of the library.   |  none |
 | <a id="py_library-lazy_deps"></a>lazy_deps |  Libraries imported inside function bodies, which may form cycles with this one. Until materialization can follow one lazy edge to the next, list the transitive closure: if `:b` lazily imports `:c`, a library that lazily imports `:b` lists both.   |  `[]` |
-| <a id="py_library-kwargs"></a>kwargs |  Attributes of the `py_library` rule: `srcs`, `deps`, `pyi_deps`, `pyi_srcs`, `data`, `imports`, `resolutions`, `type_check`, `virtual_deps` and the common attributes.   |  none |
+| <a id="py_library-kwargs"></a>kwargs |  Attributes of the `py_library` rule: `srcs`, `deps`, `type_deps`, `pyi_srcs`, `data`, `imports`, `resolutions`, `type_check`, `virtual_deps` and the common attributes.   |  none |
 
 
 <a id="py_pytest_main"></a>

@@ -232,7 +232,7 @@ free-threaded mode with the build setting:
 
 ```shell
 bazel build \
-    --@rules_py//py/private/interpreter:freethreaded=true \
+    --@rules_py//py:freethreaded=true \
     //...
 ```
 
