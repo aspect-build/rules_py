@@ -62,6 +62,7 @@ py_test(
     srcs = ["self_exclusion_test.py"],
     args = ["shared"],
     data = ["@uv_project_self_exclusion_layout//:verified.txt"],
+    tags = ["skip-on-windows"],
     deps = ["@uv_project_self_exclusion_test//private/build_deps:b"],
 )
 
@@ -69,6 +70,7 @@ py_test(
     name = "self_exclusion_direct_requirement_test",
     srcs = ["self_exclusion_test.py"],
     args = ["direct"],
-    pyi_deps = [":self_exclusion_b_install"],
+    tags = ["skip-on-windows"],
+    type_deps = [":self_exclusion_b_install"],
     deps = ["@uv_project_self_exclusion_test//private/build_deps:a"],
 )

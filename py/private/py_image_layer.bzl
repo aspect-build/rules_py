@@ -30,10 +30,10 @@ Sharing model:
   - Ungrouped pip packages: squashed by the rule into one per-rule tar.
 """
 
+load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load(
     "//py/private:compression.bzl",
     "DEFAULT_ALGORITHM",
-    "DEFAULT_LEVEL",
     "PyLayerCompressorInfo",
     "check_oci_compatible",
     "codec_from_compressor",
@@ -41,6 +41,7 @@ load(
     "codec_tools",
     "make_codec",
     "parse_compression",
+    "parse_compression_flag",
 )
 load("//py/private:providers.bzl", "PyWheelsInfo")
 load("//py/private:py_info.bzl", "PyInfo")
@@ -117,6 +118,7 @@ PyLayerTierInfo = provider(
         "compression": "dict[str, list[str]] — group name → [algorithm, level], as written on the rule.",
         "compressors": "dict[str, PyLayerCompressorInfo] — group name → custom compressor.",
         "codecs": "dict[str, struct] — group name → resolved codec (bsdtar flags + file extension).",
+        "default_codec": "struct — codec of every group `codecs` does not name: `default_compression`, else `--@rules_py//py:layer_compression`.",
         "multi_member_groups": "set[str] — group names with 2+ members in whole_groups.",
         "interpreter_group": "str — group name for the Python interpreter layer; '' disables.",
         "root": "str — root path in the image (e.g. '/app').",
@@ -139,6 +141,30 @@ def _validate_numeric_id(value, attr_name):
     if not value.isdigit():
         fail("py_layer_tier.%s must be a numeric id, got %r" % (attr_name, value))
 
+def _resolve_group_key(tier_label, key):
+    """Resolve one `py_layer_tier.groups` key to the spelling the layer aspect looks up.
+
+    A `:name` key is relative to the package of the tier, as it would be in a
+    label attribute, so it is anchored on the tier's own label: `Label()` called
+    from this file would resolve it against `//py/private` instead. Every other
+    key must already be absolute. One that is not can never match a target, so
+    it fails here rather than being ignored.
+
+    Args:
+        tier_label: the label of the `py_layer_tier` target being analyzed.
+        key: one entry of `py_layer_tier.groups`, without its subpath glob.
+
+    Returns:
+        The key as `normalize_label` spells it.
+    """
+    if key.startswith(":") and len(key) > 1:
+        return normalize_label("{}{}".format(str(tier_label).rsplit(":", 1)[0], key))
+    if not key.startswith(("//", "@")):
+        fail(("py_layer_tier.groups key %r is not a label. Write \":name\" for a target in the " +
+              "package of this tier, \"//pkg:name\" for one elsewhere, or \"@pip//pkg\" for a " +
+              "pip package.") % key)
+    return normalize_label(key)
+
 def _py_layer_tier_impl(ctx):
     if ctx.attr.testonly:
         fail("py_layer_tier targets cannot be testonly: py_image_layer transitions " +
@@ -151,9 +177,10 @@ def _py_layer_tier_impl(ctx):
     for key, group_name in ctx.attr.groups.items():
         label_part, pattern = _split_glob_key(key)
         if pattern != None:
-            subpath_groups.setdefault(normalize_label(label_part), {}).setdefault(group_name, []).append(pattern)
+            label = _resolve_group_key(ctx.label, label_part)
+            subpath_groups.setdefault(label, {}).setdefault(group_name, []).append(pattern)
         else:
-            whole_groups[normalize_label(key)] = group_name
+            whole_groups[_resolve_group_key(ctx.label, key)] = group_name
 
     group_counts = {}
     for group_name in whole_groups.values():
@@ -189,12 +216,20 @@ def _py_layer_tier_impl(ctx):
         check_oci_compatible(codec, group_name, "py_layer_tier.compressors", ctx.attr.allow_non_oci_layers)
         codecs[group_name] = codec
 
+    if ctx.attr.default_compression:
+        default_codec = parse_compression(ctx.attr.default_compression, "py_layer_tier.default_compression")
+        check_oci_compatible(default_codec, "<groups without compression>", "py_layer_tier.default_compression", ctx.attr.allow_non_oci_layers)
+    else:
+        # The flag accepts only OCI algorithms, so it needs no opt-in check.
+        default_codec = parse_compression_flag(ctx.attr._layer_compression[BuildSettingInfo].value, "--@rules_py//py:layer_compression")
+
     return [PyLayerTierInfo(
         whole_groups = whole_groups,
         subpath_groups = subpath_groups,
         compression = dict(ctx.attr.compression),
         compressors = compressors,
         codecs = codecs,
+        default_codec = default_codec,
         multi_member_groups = multi_member_groups,
         interpreter_group = ctx.attr.interpreter_group,
         root = ctx.attr.root,
@@ -218,8 +253,10 @@ py_layer_tier = rule(
                    "name works too, e.g. @pypi//package), " +
                    "@pip//package:glob → group name (pip subpath split), or " +
                    "//some/first_party:lib → group name (first-party PyInfo target). " +
-                   "First-party main-repo labels may be written as //pkg:name; " +
-                   "fully-qualified forms like @@//pkg:name are also accepted. " +
+                   "First-party main-repo labels may be written as //pkg:name, as :name (a target " +
+                   "in the package of this tier, as in any label attribute), or fully-qualified " +
+                   "as @@//pkg:name. A key starting with anything else fails at analysis instead " +
+                   "of matching nothing. " +
                    "A pip package may appear as a whole-package key OR with subpath globs, not both."),
         ),
         "compression": attr.string_list_dict(
@@ -234,7 +271,18 @@ py_layer_tier = rule(
                    "`compress` take no level.\n\n" +
                    "`level` is optional; omit it to take libarchive's default for that filter. " +
                    "Example: {\"heavy_pkgs\": [\"zstd\", \"19\"], \"cold\": [\"xz\"]}. " +
-                   "Untouched groups default to gzip -6."),
+                   "Groups not named here take `default_compression`."),
+        ),
+        "default_compression": attr.string_list(
+            default = [],
+            doc = ("[algorithm] or [algorithm, level] for every layer whose group is not " +
+                   "named in `compression` or `compressors`, with the same algorithms and " +
+                   "levels as `compression`. Empty (the default) takes " +
+                   "`--@rules_py//py:layer_compression`, which defaults to gzip -6."),
+        ),
+        "_layer_compression": attr.label(
+            default = "//py:layer_compression",
+            providers = [BuildSettingInfo],
         ),
         "compressors": attr.label_keyed_string_dict(
             default = {},
@@ -300,9 +348,13 @@ def _terminal_venv(ctx):
     return value
 
 def _collect_from_deps(ctx, provider):
-    """Walk deps/data/actual/venv and return a list of provider values from each matching dep."""
+    """Walk deps/data/actual/venv and return a list of provider values from each matching dep.
+
+    `_lazy` holds the libraries a venv materialized from `lazy_deps`
+    (`--@rules_py//py:enable_lazy_deps`); they ship like any other dep.
+    """
     results = []
-    for attr_name in ["deps", "data"]:
+    for attr_name in ["deps", "data", "_lazy"]:
         for dep in getattr(ctx.rule.attr, attr_name, []):
             if provider in dep:
                 results.append(dep[provider])
@@ -342,13 +394,11 @@ def _opaque_dep_files(rule_attr, attr_names):
                 parts.append(_runtime_files(dep))
     return parts
 
-_DEFAULT_CODEC = make_codec(DEFAULT_ALGORITHM, DEFAULT_LEVEL)
-
 def _codec_for(plan, group_name):
-    """Codec for a tier-named group; gzip -6 for groups the tier never mentions."""
+    """Codec for a tier-named group; the tier's default for groups it never mentions."""
     if not group_name:
-        return _DEFAULT_CODEC
-    return plan.codecs.get(group_name, _DEFAULT_CODEC)
+        return plan.default_codec
+    return plan.codecs.get(group_name, plan.default_codec)
 
 def _tar_toolchain(ctx):
     tc = ctx.toolchains[_TAR_TOOLCHAIN]
@@ -568,7 +618,7 @@ def _layer_aspect_impl(target, ctx):
         own_python.append(depset(ctx.rule.files.srcs))
         if PycInfo in target:
             own_bytecode.append(target[PycInfo].own)
-        own_source.extend(_opaque_dep_files(ctx.rule.attr, ("data", "deps")))
+        own_source.extend(_opaque_dep_files(ctx.rule.attr, ("data", "deps", "_lazy")))
         if PY_TOOLCHAIN in ctx.rule.toolchains:
             py_tc = ctx.rule.toolchains[PY_TOOLCHAIN]
             if _LayerInfo in py_tc:
@@ -603,7 +653,7 @@ def _layer_aspect_impl(target, ctx):
 
 _layer_aspect = aspect(
     implementation = _layer_aspect_impl,
-    attr_aspects = ["deps", "data", "actual", "venv", "resolutions"],
+    attr_aspects = ["deps", "data", "actual", "venv", "resolutions", "_lazy"],
     attrs = {
         "_layer_tier": attr.label(
             default = "//py:layer_tier",
@@ -1116,7 +1166,9 @@ def _rule_codec_for(ctx, rule_codecs, plan, group_name):
         return rule_codecs[group_name]
     if group_name in plan.codecs:
         return plan.codecs[group_name]
-    return make_codec(DEFAULT_ALGORITHM, ctx.attr.group_compress_levels.get(group_name, DEFAULT_LEVEL))
+    if group_name in ctx.attr.group_compress_levels:
+        return make_codec(DEFAULT_ALGORITHM, ctx.attr.group_compress_levels[group_name])
+    return plan.default_codec
 
 def _declare_group_tar(ctx, rule_codecs, plan, bsdtar, bsdtar_files, out_basename, group_name, files, map_each, progress, symlink_mappings = None, skip_files = None, chmod_files = None):
     codec = _rule_codec_for(ctx, rule_codecs, plan, group_name)
@@ -1640,7 +1692,9 @@ def py_image_layer(
         group_execution_requirements: Maps a group name to execution requirement strings.
             The group name "packages" applies to the squashed ungrouped-pip tar.
         group_compress_levels: gzip-only shorthand: maps a group name to a compression
-            level (1-9) for rule-created tars. Default 6. Ignored for any group named by
+            level (1-9) for rule-created tars. A listed group is gzip even when the tier's
+            `default_compression` or `--@rules_py//py:layer_compression` picks another
+            codec; unlisted groups take that default. Ignored for any group named by
             `group_compression`, `group_compressors`, or the tier's `compression`.
         group_compression: Maps a group name to `[algorithm]` or `[algorithm, level]` for
             rule-created tars (non-pip deps, first-party groups, the squashed ungrouped-pip

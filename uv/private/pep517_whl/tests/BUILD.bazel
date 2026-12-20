@@ -34,14 +34,19 @@ load(
     "cargo_lock_generator_test",
     "cc_layer_execution_requirements_test",
     "cc_layer_probe",
+    "clang_cl_toolchain_config",
     "config_settings_args_test",
     "cross_decision_test",
+    "dep_group_probe_toolchain",
     "execroot_collision_toolchain",
     "fake_rust_toolchain",
     "hostile_python_env_target",
     "interpreter_platform_triple_test",
     "msvc_toolchain_config",
+    "pep517_native_whl_build_toolchains_dep_group_test",
     "pep517_native_whl_cc_action_env_test",
+    "pep517_native_whl_clang_cl_cross_test",
+    "pep517_native_whl_clang_cl_test",
     "pep517_native_whl_cross_cc_action_env_test",
     "pep517_native_whl_cross_mode_test",
     "pep517_native_whl_derived_env_test",
@@ -53,6 +58,7 @@ load(
     "pep517_native_whl_msvc_path_lists_test",
     "pep517_native_whl_msvc_system_runtime_test",
     "pep517_native_whl_msvc_test",
+    "pep517_native_whl_no_clang_cl_test",
     "pep517_native_whl_toolchain_env_test",
     "pep517_native_whl_toolchain_flags_test",
     "pep517_native_whl_vendored_crates_test",
@@ -152,6 +158,7 @@ py_test(
     name = "memory_monitor_test",
     srcs = ["memory_monitor_test.py"],
     main = "memory_monitor_test.py",
+    tags = ["skip-on-windows"],
     deps = ["//uv/private/pep517_whl/tools"],
 )
 
@@ -159,6 +166,7 @@ py_test(
     name = "build_helper_test",
     srcs = ["build_helper_test.py"],
     main = "build_helper_test.py",
+    tags = ["skip-on-windows"],
     deps = ["//uv/private/pep517_whl/tools"],
 )
 
@@ -178,7 +186,7 @@ py_binary(
     name = "__build_helper",
     srcs = ["//uv/private/pep517_whl/tools:build_helper.py"],
     main = "//uv/private/pep517_whl/tools:build_helper.py",
-    pyi_deps = ["//uv/private/pep517_whl/tools"],
+    type_deps = ["//uv/private/pep517_whl/tools"],
     deps = ["@pypi//build"],
 )
 
@@ -190,7 +198,7 @@ py_binary(
     name = "__build_helper_setuptools",
     srcs = ["//uv/private/pep517_whl/tools:build_helper.py"],
     main = "//uv/private/pep517_whl/tools:build_helper.py",
-    pyi_deps = ["//uv/private/pep517_whl/tools"],
+    type_deps = ["//uv/private/pep517_whl/tools"],
     deps = [
         "@pypi//build",
         "@pypi//setuptools",
@@ -310,6 +318,7 @@ hostile_python_env_target(
 
 build_test(
     name = "config_settings_test",
+    tags = ["skip-on-windows"],
     targets = [":__config_settings_under_hostile_config"],
 )
 
@@ -342,6 +351,7 @@ config_settings_args_test(
 
 build_test(
     name = "python_env_test",
+    tags = ["skip-on-windows"],
     targets = [
         ":__ambient_env_under_hostile_config",
         "//uv/private/pep517_whl/tests/explicit_env:under_hostile_config",
@@ -371,6 +381,7 @@ pep517_native_whl(
 
 pep517_native_whl_toolchain_env_test(
     name = "toolchain_env_test",
+    tags = ["skip-on-windows"],
     target_under_test = ":__toolchain_env_fixture",
 )
 
@@ -636,6 +647,7 @@ pep517_native_whl(
 pep517_native_whl_toolchain_flags_test(
     name = "native_toolchain_flags_test",
     expect_flags = True,
+    tags = ["skip-on-windows"],
     target_under_test = ":__native_toolchain_flags_fixture",
 )
 
@@ -733,6 +745,35 @@ pep517_native_whl(
 pep517_native_whl_execroot_collision_test(
     name = "execroot_collision_test",
     target_under_test = ":__execroot_collision_fixture",
+)
+
+dep_group_probe_toolchain(
+    name = "__toolchains_group_probe",
+    variable = "TOOLCHAINS_GROUP_PROBE",
+)
+
+dep_group_probe_toolchain(
+    name = "__build_toolchains_group_probe",
+    variable = "BUILD_TOOLCHAINS_GROUP_PROBE",
+)
+
+pep517_native_whl(
+    name = "__build_toolchains_dep_group_fixture",
+    src = ":__stub_sdist",
+    build_toolchains = [":__build_toolchains_group_probe"],
+    env = {
+        "BUILD_TOOLCHAINS_GROUP": "$(BUILD_TOOLCHAINS_GROUP_PROBE)",
+        "TOOLCHAINS_GROUP": "$(TOOLCHAINS_GROUP_PROBE)",
+    },
+    tags = ["manual"],
+    tool = ":__stub_tool",
+    toolchains = [":__toolchains_group_probe"],
+    version = "0.0.1",
+)
+
+pep517_native_whl_build_toolchains_dep_group_test(
+    name = "build_toolchains_dep_group_test",
+    target_under_test = ":__build_toolchains_dep_group_fixture",
 )
 
 platform(
@@ -918,6 +959,7 @@ pep517_native_whl_msvc_test(
 
 pep517_native_whl_msvc_linux_exec_test(
     name = "msvc_linux_exec_test",
+    tags = ["skip-on-windows"],
     target_under_test = ":__msvc_fixture",
 )
 
@@ -1055,4 +1097,70 @@ pep517_native_whl(
 pep517_native_whl_msvc_cc_deps_test(
     name = "msvc_cc_deps_test",
     target_under_test = ":__msvc_cc_deps_fixture",
+)
+
+# --- clang-cl sdist builds ------------------------------------------------
+#
+# A stub toolchain that reports compiler "clang-cl", on the MSVC platform and
+# interpreter above.
+
+clang_cl_toolchain_config(
+    name = "__clang_cl_toolchain_config",
+    testonly = False,
+)
+
+cc_toolchain(
+    name = "__clang_cl_cc_toolchain",
+    testonly = False,
+    all_files = ":__msvc_empty",
+    compiler_files = ":__msvc_empty",
+    dwp_files = ":__msvc_empty",
+    linker_files = ":__msvc_empty",
+    objcopy_files = ":__msvc_empty",
+    strip_files = ":__msvc_empty",
+    toolchain_config = ":__clang_cl_toolchain_config",
+)
+
+toolchain(
+    name = "clang_cl_cc_toolchain",
+    target_compatible_with = [
+        "@platforms//os:windows",
+        "@platforms//cpu:x86_64",
+    ],
+    toolchain = ":__clang_cl_cc_toolchain",
+    toolchain_type = "@bazel_tools//tools/cpp:toolchain_type",
+)
+
+pep517_native_whl(
+    name = "__clang_cl_fixture",
+    src = ":__stub_sdist",
+    env = {"CFLAGS": "-DPKG"},
+    tags = ["manual"],
+    tool = ":__stub_tool",
+    version = "0.0.1",
+)
+
+pep517_native_whl_clang_cl_test(
+    name = "clang_cl_windows_exec_test",
+    target_under_test = ":__clang_cl_fixture",
+)
+
+pep517_native_whl_clang_cl_cross_test(
+    name = "clang_cl_linux_exec_test",
+    tags = ["skip-on-windows"],
+    target_under_test = ":__msvc_fixture",
+)
+
+pep517_native_whl(
+    name = "__clang_cl_env_cc_fixture",
+    src = ":__stub_sdist",
+    env = {"CC": "C:/tools/clang-cl.exe"},
+    tags = ["manual"],
+    tool = ":__stub_tool",
+    version = "0.0.1",
+)
+
+pep517_native_whl_no_clang_cl_test(
+    name = "clang_cl_env_cc_test",
+    target_under_test = ":__clang_cl_env_cc_fixture",
 )

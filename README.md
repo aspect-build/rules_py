@@ -395,6 +395,10 @@ py_layer_tier(
 Pip packages are matched by name, so `@pip//torch` and the hub's own spelling
 (`@pypi//torch`) select the same package.
 
+First-party keys are labels: `":common"` names the target in the tier's own
+package, exactly like `"//src/common"` does. A key that starts with none of
+`:`, `//` or `@` fails at analysis instead of matching nothing.
+
 `py_image_layer` sets compression for the layers it creates itself — the
 `groups` tars, the squashed pip layer (`"packages"`), and the source layer
 (`"default"`) — and takes precedence over the tier for a group both name:
@@ -407,6 +411,33 @@ py_image_layer(
     group_compression = {"default": ["zstd", "3"]},
 )
 ```
+
+A group that neither names takes the default codec: the tier's
+`default_compression`, else `--@rules_py//py:layer_compression` (`algorithm` or
+`algorithm:level`, default `gzip:6`). The flag sets the default for every image
+in the build, so it only accepts the OCI algorithms `gzip`, `zstd` and `none`.
+For a non-OCI default such as `xz`, put it on a tier, which scopes the opt-in to
+the images that use it:
+
+```starlark
+py_layer_tier(
+    name = "xz_tier",
+    default_compression = ["xz"],
+    allow_non_oci_layers = True,
+)
+```
+
+`group_compress_levels` is the gzip-only shorthand on `py_image_layer`: a group
+listed there is gzip at that level even when the default is another codec. So a
+layer that `py_image_layer` creates takes its codec from the first of:
+
+1. `py_image_layer`'s `group_compression` or `group_compressors`;
+2. the tier's `compression` or `compressors`;
+3. `py_image_layer`'s `group_compress_levels` (gzip);
+4. the tier's `default_compression`;
+5. `--@rules_py//py:layer_compression`.
+
+The tier's pip-package layers only go through steps 2, 4 and 5.
 
 For a different implementation of a codec — `pigz`, a tuned `zstd` — declare a
 `py_layer_compressor`. bsdtar pipes the archive through the program, so anything

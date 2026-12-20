@@ -2,6 +2,7 @@ load("@bazel_lib//:bzl_library.bzl", "bzl_library")
 load("@bazel_lib//lib:write_source_files.bzl", "write_source_files")
 load("//py:defs.bzl", "py_binary", "py_test")
 load("//py/private/py_venv:defs.bzl", "py_venv", "py_venv_exec")
+load(":add_import_roots_test.bzl", "add_import_roots_test_suite")
 load(":venv_tree.bzl", "venv_tree")
 load(":virtuals_resolvers_test.bzl", "virtuals_resolvers_test_suite")
 
@@ -61,6 +62,7 @@ platform(
         "@platforms//os:windows",
         "@platforms//cpu:x86_64",
     ],
+    visibility = ["//py/tests:__subpackages__"],
 )
 
 venv_tree(
@@ -124,6 +126,7 @@ write_source_files(
         "snapshots/venv.tree.snap": ":venv_tree_snap",
         "snapshots/venv.windows.tree.snap": ":venv_windows_tree_snap",
     },
+    tags = ["skip-on-windows"],
 )
 
 py_test(
@@ -157,3 +160,5 @@ py_test(
 )
 
 virtuals_resolvers_test_suite(name = "virtuals_resolvers_tests")
+
+add_import_roots_test_suite(name = "add_import_roots_tests")

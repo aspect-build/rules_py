@@ -45,6 +45,7 @@ write_source_files(
         "expected_click": "click_out",
         "expected_click_cli_binary": "click_cli_binary_out",
     },
+    tags = ["skip-on-windows"],
 )
 
 py_test(

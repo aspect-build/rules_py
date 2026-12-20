@@ -1,0 +1,5 @@
+"""A module whose public library has private lazy_deps."""
+
+module(name = "other_lazy")
+
+bazel_dep(name = "rules_py")

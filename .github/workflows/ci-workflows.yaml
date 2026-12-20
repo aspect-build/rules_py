@@ -6,6 +6,11 @@ on:
     pull_request:
         branches: [main]
     workflow_dispatch:
+        inputs:
+            windows:
+                description: "Run the Windows test job"
+                type: boolean
+                default: false
 
 permissions:
     id-token: write
@@ -93,6 +98,7 @@ jobs:
                 - { path: "e2e/rules-python-protobuf", slug: "e2e-rules-python-protobuf" }
                 - { path: "e2e/rules-lint-ty", slug: "e2e-rules-lint-ty" }
                 - { path: "e2e/lazy-deps", slug: "e2e-lazy-deps" }
+                - { path: "e2e/wheel-process", slug: "e2e-wheel-process" }
                 - { path: "examples/debugger", slug: "examples-debugger" }
                 - { path: "examples/dev_deps", slug: "examples-dev_deps" }
                 - { path: "examples/django", slug: "examples-django" }
@@ -175,6 +181,46 @@ jobs:
                 aspect-api-token: ${{ secrets.ASPECT_CLOUD_API_TOKEN }}
             - name: Test
               run: bazel test --test_tag_filters=-skip-on-bazel8 --lockfile_mode=error -- //...
+
+    # On-demand Windows check: skipped on main and regular PRs to keep runner
+    # costs down. Opt in via workflow_dispatch (inputs.windows=true) or by
+    # including "windows" in the branch name.
+    test-windows:
+        name: test (., windows-latest)
+        if: >-
+            ${{ (github.event_name == 'workflow_dispatch' && inputs.windows)
+                || contains(github.head_ref || github.ref_name, 'windows') }}
+        runs-on: windows-latest
+        timeout-minutes: 45
+        steps:
+            - uses: actions/checkout@v6
+            - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
+              with:
+                  bazelisk-cache: true
+                  disk-cache: test-windows
+                  repository-cache: true
+            - name: Test
+              shell: bash
+              env:
+                  MSYS_NO_PATHCONV: "1"
+                  MSYS2_ARG_CONV_EXCL: "*"
+              run: |
+                  # Startup flags: short output paths under C:/b (overrides
+                  # setup-bazel's default output_base) and real NTFS symlinks
+                  # so pyvenv.cfg with empty `home =` resolves stdlib.
+                  # Build flags: enable runfiles on Windows, disable path
+                  # mapping (unsupported without sandboxing), disable ty
+                  # type_check (empty_python lacks Lib/site-packages), and
+                  # prefer local MSVC over dev @llvm mingw clang.
+                  bazel --output_user_root=C:/b --output_base=C:/b/o --windows_enable_symlinks test \
+                    --build_tests_only \
+                    --enable_runfiles \
+                    --experimental_output_paths=off \
+                    --@rules_py//py:type_check=false \
+                    --extra_toolchains=@@rules_cc++cc_configure_extension+local_config_cc_toolchains//:cc-toolchain-x64_windows \
+                    --test_tag_filters=-skip-on-bazel8,-skip-on-windows \
+                    --lockfile_mode=error \
+                    -- //...
 
     # Cross-build validation: build wheels for the opposite architecture on
     # each Linux runner, then install and run the case's standalone test on a
@@ -378,17 +424,18 @@ jobs:
     test-all:
         name: test-all
         runs-on: ubuntu-latest
-        needs: [test, typecheck, crossbuild-run-amd64-built, crossbuild-run-arm64-built, crossbuild-run-darwin-built, test-darwin]
+        needs: [test, typecheck, crossbuild-run-amd64-built, crossbuild-run-arm64-built, crossbuild-run-darwin-built, test-darwin, test-windows]
         if: always()
         steps:
             - name: All required jobs succeeded
               env:
                   NEEDS: ${{ toJSON(needs) }}
-                  # Same expression as the darwin jobs' `if`: where the
-                  # darwin pipeline is gated on, a skipped run job means its
-                  # upstream build failed or was cancelled, and must fail here.
+                  # Same expression as the darwin/windows jobs' `if`: where a
+                  # pipeline is gated on, a skipped job means its upstream
+                  # build failed or was cancelled, and must fail here.
                   # Off the gated branches, skipped is the only expected result.
                   DARWIN_GATED: ${{ github.ref_name == 'main' || contains(github.head_ref || github.ref_name, 'macos') }}
+                  WINDOWS_GATED: ${{ (github.event_name == 'workflow_dispatch' && inputs.windows) || contains(github.head_ref || github.ref_name, 'windows') }}
               run: |
                 set -euo pipefail
                 names=$(jq -r 'keys[]' <<<"${NEEDS}")
@@ -401,6 +448,12 @@ jobs:
                         crossbuild-run-darwin-built:skipped|test-darwin:skipped)
                             if [ "${DARWIN_GATED}" = "true" ]; then
                                 echo "${name} was skipped although the darwin pipeline is gated on: its upstream build did not succeed"
+                                status=1
+                            fi
+                            ;;
+                        test-windows:skipped)
+                            if [ "${WINDOWS_GATED}" = "true" ]; then
+                                echo "${name} was skipped although the windows pipeline is gated on"
                                 status=1
                             fi
                             ;;

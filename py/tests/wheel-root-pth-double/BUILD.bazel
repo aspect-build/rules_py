@@ -127,6 +127,7 @@ py_test(
     srcs = ["shared_known_paths_test.py"],
     isolated = False,
     main = "shared_known_paths_test.py",
+    tags = ["skip-on-windows"],
     deps = [
         ":pthtest_unknown_layout",
         ":pthtest_unknown_layout_b",
