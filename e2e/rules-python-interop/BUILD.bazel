@@ -298,9 +298,12 @@ rules_python_library(
     srcs = ["precompiled_lib.py"],
 )
 
+# Pinned to `off`: under `pycache` or `sourceless` the dependency's bytecode
+# ships beside its source on purpose.
 rules_py_test(
     name = "rules_python_dep_test",
     srcs = ["rules_python_dep_test.py"],
+    precompile = "off",
     deps = [":precompiled_lib"],
 )
 
