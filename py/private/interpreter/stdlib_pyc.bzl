@@ -20,9 +20,10 @@ def _py_stdlib_pyc_impl(ctx):
     version_info = ctx.attr.interpreter_version_info
     exec_toolchain = ctx.toolchains[EXEC_TOOLS_TOOLCHAIN]
     exec_runtime = getattr(exec_toolchain, "exec_runtime", None) if exec_toolchain else None
+    exec_version_info = getattr(exec_runtime, "interpreter_version_info", None)
     if exec_runtime == None or not pyc_compatible(
         struct(**version_info),
-        getattr(exec_runtime, "interpreter_version_info", None),
+        pyc_version(exec_version_info) if exec_version_info != None else None,
     ):
         return [DefaultInfo()]
 
