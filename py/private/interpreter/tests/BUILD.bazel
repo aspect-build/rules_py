@@ -1,3 +1,5 @@
+load("@bazel_skylib//rules:diff_test.bzl", "diff_test")
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load(":extension_test.bzl", "extension_test_suite")
 load(":repository_test.bzl", "repository_test_suite")
 load(":runtime_test.bzl", "runtime_test_suite")
@@ -15,3 +17,42 @@ runtime_test_suite()
 version_util_test_suite()
 
 versions_test_suite()
+
+# Bazel loads what the registered toolchains depend on for every build that
+# resolves a toolchain, Python or not. From the uv constraints that may only be
+# the small flags package, not the one with the wheel tag config_settings:
+# https://github.com/aspect-build/rules_py/issues/1675
+_LINUX_TOOLCHAINS = [
+    "@python_interpreters//:python_3_13_x86_64_unknown_linux_" + libc + kind
+    for libc in [
+        "gnu",
+        "musl",
+    ]
+    for kind in [
+        "",
+        "_pbs_archive",
+        "_py_cc",
+    ]
+]
+
+genquery(
+    name = "toolchain_constraints",
+    expression = "filter('^//uv/', deps(set({})))".format(" ".join(_LINUX_TOOLCHAINS)),
+    scope = _LINUX_TOOLCHAINS,
+)
+
+write_file(
+    name = "expected_toolchain_constraints",
+    out = "expected_toolchain_constraints.txt",
+    content = [
+        "//uv/private/constraints/platform/flags:platform_libc",
+        "",
+    ],
+    newline = "unix",
+)
+
+diff_test(
+    name = "toolchain_constraints_test",
+    file1 = ":expected_toolchain_constraints",
+    file2 = ":toolchain_constraints",
+)
