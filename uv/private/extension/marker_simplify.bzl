@@ -9,6 +9,7 @@ name is not the extra) and wrongly drop the dependency.
 """
 
 load("//uv/private/markers:pep508_evaluate.bzl", "evaluate", "tokenize")
+load(":dep_groups.bzl", "resolve_dependency_group_specs")
 
 def simplify_extra_marker(marker, extra):
     """Partially evaluate a marker binding the `extra` PEP 508 variable.
@@ -64,6 +65,22 @@ def conflict_group_extra(project_name, group_name):
     project = _uv_normalize(project_name)
     return "group-{}-{}-{}".format(len(project), project, _uv_normalize(group_name))
 
+def conflict_extra(project_name, extra_name):
+    """Returns the `extra` value uv's lock uses to mark an optional extra active.
+
+    uv names the routing extra of an optional extra the way it names the one of
+    a dependency group: `extra-<len>-<project>-<extra>`.
+
+    Args:
+        project_name: The name of the project that declares the extra.
+        extra_name: The optional extra's name.
+
+    Returns:
+        The conflict-routing extra for the optional extra.
+    """
+    project = _uv_normalize(project_name)
+    return "extra-{}-{}-{}".format(len(project), project, _uv_normalize(extra_name))
+
 def _project_name(project_data, lock_data):
     """Returns the root project name from pyproject.toml or a virtual lock root."""
     name = project_data.get("project", {}).get("name")
@@ -75,7 +92,35 @@ def _project_name(project_data, lock_data):
             return pkg.get("name")
     return None
 
-def conflict_group_extras(project_data, lock_data, configurations = None):
+def _extra_key(package, extra):
+    """Names a package and one of its extras the way uv normalizes both."""
+    return (_uv_normalize(package), _uv_normalize(extra))
+
+def _requirement_extras(spec):
+    """Returns the `(package, extra)` pairs a requirement string asks for."""
+    requirement = spec.split(";")[0].strip()
+    opening = requirement.find("[")
+    closing = requirement.find("]", opening + 1)
+    if opening == -1 or closing == -1:
+        return []
+    package = _uv_normalize(requirement[:opening])
+    return [
+        _extra_key(package, extra)
+        for extra in requirement[opening + 1:closing].split(",")
+        if extra.strip()
+    ]
+
+def _activated_labels(specs, own, extra_labels):
+    """Returns the routing labels a configuration's requirements turn on."""
+    active = {} if own == "" else {own: 1}
+    for spec in specs:
+        for package_extra in _requirement_extras(spec):
+            label = extra_labels.get(package_extra)
+            if label != None:
+                active[label] = 1
+    return active
+
+def conflict_group_extras(project_data, lock_data, configurations = None, include_project_dependencies = True):
     """Describes, for each configuration, how uv routes it through conflicts.
 
     Args:
@@ -87,109 +132,142 @@ def conflict_group_extras(project_data, lock_data, configurations = None):
             configuration or `default`) receive an empty routing extra so every
             group label evaluates to inactive (`extra == L` is false and
             `extra != L` is true).
+        include_project_dependencies: Whether `project.dependencies` belong to
+            every dependency group's requirements, as in `collect_activated_extras`.
+            A configuration that is no group is the project itself, so they
+            always belong to it.
 
     Returns:
-        `{cfg_name: struct(extra, labels)}`, where `extra` is the group's own
+        `{cfg_name: struct(extra, labels, active)}`, where `extra` is the group's own
         conflict-routing extra (or `""` when no conflict group is active for
-        the configuration) and `labels` is every routing extra the lockfile can
-        name (one per item of its `conflicts` table). Empty when the lockfile
-        declares no conflicts, since uv then writes no routing markers.
+        the configuration), `labels` is every routing extra the lockfile can
+        name (one per item of its `conflicts` table) and `active` is the subset
+        of them the configuration turns on: its own label and the label of every
+        optional extra its requirements ask for with `pkg[extra]`. Empty when
+        the lockfile declares no conflicts, since uv then writes no routing
+        markers.
     """
     conflicts = lock_data.get("conflicts", [])
     if not conflicts:
         return {}
 
     labels = {}
+    extra_labels = {}
     for conflict_set in conflicts:
         for item in conflict_set:
             if "group" in item:
                 labels[conflict_group_extra(item["package"], item["group"])] = 1
             elif "extra" in item:
-                package = _uv_normalize(item["package"])
-                labels["extra-{}-{}-{}".format(len(package), package, _uv_normalize(item["extra"]))] = 1
+                label = conflict_extra(item["package"], item["extra"])
+                labels[label] = 1
+                extra_labels[_extra_key(item["package"], item["extra"])] = label
 
     if not labels:
         return {}
+
+    project_specs = project_data.get("project", {}).get("dependencies", [])
+    default_specs = []
+    if include_project_dependencies:
+        default_specs = project_specs
 
     project_name = _project_name(project_data, lock_data)
     declared_groups = project_data.get("dependency-groups", {})
     result = {}
     if project_name:
         for group_name in declared_groups:
+            own = conflict_group_extra(project_name, group_name)
             result[group_name] = struct(
-                extra = conflict_group_extra(project_name, group_name),
+                extra = own,
                 labels = labels,
+                active = _activated_labels(
+                    default_specs + resolve_dependency_group_specs(declared_groups, group_name),
+                    own,
+                    extra_labels,
+                ),
             )
 
+    project = struct(
+        extra = "",
+        labels = labels,
+        active = _activated_labels(project_specs, "", extra_labels),
+    )
     if configurations != None:
         for cfg in configurations:
             if cfg not in result and cfg not in declared_groups:
-                result[cfg] = struct(
-                    extra = "",
-                    labels = labels,
-                )
+                result[cfg] = project
     elif not declared_groups and project_name:
-        result[project_name] = struct(
-            extra = "",
-            labels = labels,
-        )
+        result[project_name] = project
 
     return result
 
-def _names_only_conflict_labels(marker, labels):
-    """Returns True if every `extra` term in a marker names a group's conflict label."""
+def _bind_active_labels(marker, conflict):
+    """Returns the marker with the literal of every active label replaced by the configuration's own.
+
+    Args:
+        marker: A marker that mentions `extra`.
+        conflict: The configuration's entry from `conflict_group_extras`.
+
+    Returns:
+        The rewritten marker, for which binding `extra` to the configuration's
+        own label decides each label by membership: `extra == L` holds exactly
+        for the active ones and `extra != L` for the others. None when an
+        `extra` term names no routing label of the lockfile.
+    """
     tokens = tokenize(marker)
     found = False
     for i in range(len(tokens)):
         if tokens[i] != "extra":
             continue
         if i + 2 < len(tokens) and tokens[i + 1] in ("==", "!="):
-            value = tokens[i + 2]
+            at = i + 2
         elif i >= 2 and tokens[i - 1] in ("==", "!="):
-            value = tokens[i - 2]
+            at = i - 2
         else:
-            return False
+            return None
+        value = tokens[at]
         label = value.strip('"') if value.startswith('"') else None
-        if label == None or not label.startswith("group-") or label not in labels:
-            return False
+        if label == None or label not in conflict.labels:
+            return None
+        if label in conflict.active:
+            tokens[at] = '"{}"'.format(conflict.extra)
         found = True
-    return found
+    return " ".join(tokens) if found else None
 
 def simplify_conflict_markers(markers, conflict):
-    """Decides uv's conflict-routing markers for one dependency group.
+    """Decides uv's conflict-routing markers for one configuration.
 
-    A configuration built for a dependency group is exactly "this group is
-    active and no other conflict item is". Binding `extra` to the group's own
-    routing label therefore gives every routing term uv's meaning:
-    `extra == L` holds only for the group's label, `extra != L` for every
-    other label, and a conjunction of two labels (uv's "both active" fork)
-    never holds. Environment terms are left for `decide_marker`.
+    A configuration built for a dependency group is exactly "this group and the
+    extras it asks for are active, and no other conflict item is". Each
+    routing term therefore has a known value: `extra == L` holds for the
+    configuration's active labels, `extra != L` for every other label, and a
+    conjunction of two labels (uv's "both active" fork) holds only when both
+    are active. Environment terms are left for `decide_marker`.
 
-    Only markers whose `extra` terms all name group routing labels are
-    decided. A marker that also names a package extra, or the routing label of
-    an optional extra, is returned unchanged: a group turns extras on through
-    `proj[x]` requirements, which this binding does not track, so the
-    extra-aware simplification downstream still sees them.
+    Only markers whose `extra` terms all name routing labels of the lockfile
+    are decided. A marker that also names a package extra (`extra == 'cuda'`)
+    is returned unchanged: that label is the package's own, not a conflict
+    item.
 
     Args:
         markers: A dictionary mapping marker strings to 1.
-        conflict: The group's entry from `conflict_group_extras`, or None when
-            the lockfile has no conflicts (the markers are returned
+        conflict: The configuration's entry from `conflict_group_extras`, or
+            None when the lockfile has no conflicts (the markers are returned
             unchanged).
 
     Returns:
         A dictionary of simplified markers; empty when every marker is false
-        for the group, and `{"": 1}` when one of them always holds.
+        for the configuration, and `{"": 1}` when one of them always holds.
     """
     if conflict == None:
         return markers
 
     acc = {}
     for marker in markers.keys():
-        if not marker or "extra" not in marker or not _names_only_conflict_labels(marker, conflict.labels):
+        bound = _bind_active_labels(marker, conflict) if marker and "extra" in marker else None
+        if bound == None:
             acc[marker] = 1
             continue
-        simplified = simplify_extra_marker(marker, conflict.extra)
+        simplified = simplify_extra_marker(bound, conflict.extra)
         if simplified != None:
             acc[simplified] = 1
     return acc

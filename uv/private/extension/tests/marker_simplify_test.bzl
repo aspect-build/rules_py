@@ -12,8 +12,12 @@ _TORCH_CPU = "(sys_platform != 'darwin' and extra == '{cpu}') or (extra == '{cpu
 _TORCH_PYPI = "(extra != '{cpu}' and extra != '{cuda}') or (extra == '{cpu}' and extra == '{cuda}')".format(cpu = _CPU, cuda = _CUDA)
 _TORCH_CU129 = "extra == '{cuda}'".format(cuda = _CUDA)
 _LABELS = {_CPU: 1, _CUDA: 1}
-_CPU_ROUTING = struct(extra = _CPU, labels = _LABELS)
-_CUDA_ROUTING = struct(extra = _CUDA, labels = _LABELS)
+_CPU_ROUTING = struct(extra = _CPU, labels = _LABELS, active = {_CPU: 1})
+_CUDA_ROUTING = struct(extra = _CUDA, labels = _LABELS, active = {_CUDA: 1})
+_INACTIVE = struct(extra = "", labels = _LABELS, active = {})
+
+def _active(routing):
+    return getattr(routing, "active", None)
 
 def _simplify_extra_marker_test_impl(ctx):
     env = unittest.begin(ctx)
@@ -83,15 +87,14 @@ def _conflict_group_extra_test_impl(ctx):
     # Configurations absent from [dependency-groups] (such as `default` or the
     # fallback project configuration when [dependency-groups] is omitted) get
     # an empty active extra so conflict-routing markers still simplify.
-    inactive_routing = struct(extra = "", labels = _LABELS)
     asserts.equals(
         env,
-        {"cpu": _CPU_ROUTING, "cuda": _CUDA_ROUTING, "default": inactive_routing},
+        {"cpu": _CPU_ROUTING, "cuda": _CUDA_ROUTING, "default": _INACTIVE},
         conflict_group_extras(project_data, {"conflicts": conflicts}, ["default", "cpu", "cuda"]),
     )
     asserts.equals(
         env,
-        {"conflict-repro": inactive_routing},
+        {"conflict-repro": _INACTIVE},
         conflict_group_extras({"project": {"name": "conflict-repro"}}, {"conflicts": conflicts}),
     )
 
@@ -99,6 +102,79 @@ def _conflict_group_extra_test_impl(ctx):
 
 conflict_group_extra_test = unittest.make(
     _conflict_group_extra_test_impl,
+)
+
+def _conflict_group_extras_active_labels_test_impl(ctx):
+    """A configuration activates its group's label and those of the extras its requirements ask for."""
+    env = unittest.begin(ctx)
+
+    project_data = {
+        "project": {
+            "name": "My_Project",
+            "dependencies": ["my-project[base]"],
+            "optional-dependencies": {"base": ["lib"], "gpu": ["lib"]},
+        },
+        "dependency-groups": {
+            "tools": [{"include-group": "lint"}, "my_project[gpu, absent]"],
+            "lint": ["lib"],
+        },
+    }
+    lock_data = {
+        "conflicts": [[
+            {"package": "my-project", "extra": "base"},
+            {"package": "my-project", "extra": "gpu"},
+        ]],
+    }
+    tools = "group-10-my-project-tools"
+    lint = "group-10-my-project-lint"
+    base = "extra-10-my-project-base"
+    gpu = "extra-10-my-project-gpu"
+
+    with_default = conflict_group_extras(project_data, lock_data)
+    asserts.equals(env, {tools: 1, base: 1, gpu: 1}, _active(with_default["tools"]))
+    asserts.equals(env, {lint: 1, base: 1}, _active(with_default["lint"]))
+
+    # A configuration that is no dependency group is the project itself: it
+    # turns on what `project.dependencies` asks for.
+    project = conflict_group_extras(project_data, lock_data, ["default"])["default"]
+    asserts.equals(env, {base: 1}, _active(project))
+
+    return unittest.end(env)
+
+conflict_group_extras_active_labels_test = unittest.make(
+    _conflict_group_extras_active_labels_test_impl,
+)
+
+def _conflict_group_extras_project_extra_test_impl(ctx):
+    """A project without dependency groups turns on the extras its main dependencies ask for."""
+    env = unittest.begin(ctx)
+
+    project_data = {
+        "project": {
+            "name": "proj",
+            "dependencies": ["lib", "proj[cu124]"],
+            "optional-dependencies": {"cpu": ["lib"], "cu124": ["lib"]},
+        },
+    }
+    lock_data = {
+        "conflicts": [[
+            {"package": "proj", "extra": "cpu"},
+            {"package": "proj", "extra": "cu124"},
+        ]],
+    }
+    project = conflict_group_extras(project_data, lock_data)["proj"]
+    cu124_label = "extra-4-proj-cu124"
+    cu124_edge = "extra == '{}'".format(cu124_label)
+    default_edge = "extra != 'extra-4-proj-cpu' and extra != '{}'".format(cu124_label)
+
+    asserts.equals(env, {cu124_label: 1}, _active(project))
+    asserts.equals(env, {"": 1}, simplify_conflict_markers({cu124_edge: 1}, project))
+    asserts.equals(env, {}, simplify_conflict_markers({default_edge: 1}, project))
+
+    return unittest.end(env)
+
+conflict_group_extras_project_extra_test = unittest.make(
+    _conflict_group_extras_project_extra_test_impl,
 )
 
 def _simplify_conflict_markers_test_impl(ctx):
@@ -118,18 +194,17 @@ def _simplify_conflict_markers_test_impl(ctx):
     asserts.equals(env, {}, simplify_conflict_markers({_TORCH_PYPI: 1}, _CUDA_ROUTING))
 
     # A group outside every conflict set: `extra != ...` holds for the others.
-    other = struct(extra = "group-14-conflict-repro-docs", labels = _LABELS)
+    other = struct(extra = "group-14-conflict-repro-docs", labels = _LABELS, active = {"group-14-conflict-repro-docs": 1})
     asserts.equals(env, {"": 1}, simplify_conflict_markers({_TORCH_PYPI: 1}, other))
     asserts.equals(env, {}, simplify_conflict_markers({_TORCH_CU129: 1}, other))
 
     # A configuration with no active dependency group (e.g. `default` or a
     # project without `[dependency-groups]`): `extra == ""` keeps only the
     # non-conflicting fallback branch.
-    inactive = struct(extra = "", labels = _LABELS)
-    asserts.equals(env, {"": 1}, simplify_conflict_markers({_TORCH_PYPI: 1}, inactive))
-    asserts.equals(env, {}, simplify_conflict_markers({_TORCH_DARWIN: 1}, inactive))
-    asserts.equals(env, {}, simplify_conflict_markers({_TORCH_CPU: 1}, inactive))
-    asserts.equals(env, {}, simplify_conflict_markers({_TORCH_CU129: 1}, inactive))
+    asserts.equals(env, {"": 1}, simplify_conflict_markers({_TORCH_PYPI: 1}, _INACTIVE))
+    asserts.equals(env, {}, simplify_conflict_markers({_TORCH_DARWIN: 1}, _INACTIVE))
+    asserts.equals(env, {}, simplify_conflict_markers({_TORCH_CPU: 1}, _INACTIVE))
+    asserts.equals(env, {}, simplify_conflict_markers({_TORCH_CU129: 1}, _INACTIVE))
 
     # A marker that also names a package extra is not the group's to decide.
     mixed = "extra == 'cuda' and extra == '{}'".format(_CUDA)
@@ -146,8 +221,8 @@ simplify_conflict_markers_test = unittest.make(
     _simplify_conflict_markers_test_impl,
 )
 
-def _simplify_conflict_markers_keeps_extra_labels_test_impl(ctx):
-    """A three-way fork between two optional extras and the default stays as uv wrote it for a group."""
+def _simplify_conflict_markers_decides_extra_labels_test_impl(ctx):
+    """A three-way fork between two optional extras and the default follows the extras a group turns on."""
     env = unittest.begin(ctx)
 
     project_data = {
@@ -155,7 +230,7 @@ def _simplify_conflict_markers_keeps_extra_labels_test_impl(ctx):
             "name": "proj",
             "optional-dependencies": {"cpu": ["lib"], "cu124": ["lib"]},
         },
-        "dependency-groups": {"dev": ["proj[cu124]"]},
+        "dependency-groups": {"dev": ["proj[cu124]"], "docs": ["lib"]},
     }
     lock_data = {
         "conflicts": [[
@@ -163,17 +238,35 @@ def _simplify_conflict_markers_keeps_extra_labels_test_impl(ctx):
             {"package": "proj", "extra": "cu124"},
         ]],
     }
-    dev = conflict_group_extras(project_data, lock_data)["dev"]
-    cu124_edge = "extra == 'extra-4-proj-cu124'"
-    default_edge = "extra == 'extra-4-proj-cpu' or extra != 'extra-4-proj-cu124'"
+    routing = conflict_group_extras(project_data, lock_data)
+    dev = routing["dev"]
+    docs = routing["docs"]
+    cu124_label = "extra-4-proj-cu124"
+    cu124_edge = "extra == '{}'".format(cu124_label)
+    default_edge = "extra == 'extra-4-proj-cpu' or extra != '{}'".format(cu124_label)
 
-    asserts.equals(env, {cu124_edge: 1}, simplify_conflict_markers({cu124_edge: 1}, dev))
-    asserts.equals(env, {default_edge: 1}, simplify_conflict_markers({default_edge: 1}, dev))
+    asserts.equals(env, {"group-4-proj-dev": 1, cu124_label: 1}, _active(dev))
+    asserts.equals(env, {"group-4-proj-docs": 1}, _active(docs))
+
+    asserts.equals(env, {"": 1}, simplify_conflict_markers({cu124_edge: 1}, dev))
+    asserts.equals(env, {}, simplify_conflict_markers({default_edge: 1}, dev))
+
+    asserts.equals(env, {}, simplify_conflict_markers({cu124_edge: 1}, docs))
+    asserts.equals(env, {"": 1}, simplify_conflict_markers({default_edge: 1}, docs))
+
+    # A package extra is no routing label: a group that turns it on still leaves it alone.
+    package_extra = "extra == 'cu124'"
+    asserts.equals(env, {package_extra: 1}, simplify_conflict_markers({package_extra: 1}, dev))
+
+    # Environment terms survive next to the decided label.
+    platform_edge = "(sys_platform == 'darwin' and extra == '{}') or (extra != '{}')".format(cu124_label, cu124_label)
+    asserts.equals(env, {'(sys_platform == "darwin")': 1}, simplify_conflict_markers({platform_edge: 1}, dev))
+    asserts.equals(env, {"": 1}, simplify_conflict_markers({platform_edge: 1}, docs))
 
     return unittest.end(env)
 
-simplify_conflict_markers_keeps_extra_labels_test = unittest.make(
-    _simplify_conflict_markers_keeps_extra_labels_test_impl,
+simplify_conflict_markers_decides_extra_labels_test = unittest.make(
+    _simplify_conflict_markers_decides_extra_labels_test_impl,
 )
 
 def marker_simplify_test_suite():
@@ -181,6 +274,8 @@ def marker_simplify_test_suite():
         "marker_simplify_tests",
         simplify_extra_marker_test,
         conflict_group_extra_test,
+        conflict_group_extras_active_labels_test,
+        conflict_group_extras_project_extra_test,
         simplify_conflict_markers_test,
-        simplify_conflict_markers_keeps_extra_labels_test,
+        simplify_conflict_markers_decides_extra_labels_test,
     )
