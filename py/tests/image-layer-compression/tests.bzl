@@ -286,7 +286,7 @@ def _pip_layer_tars(env):
     """The pip-package tars of the target under test, split into (merged, solo)."""
     files = analysistest.target_under_test(env)[DefaultInfo].files.to_list()
     merged = [f for f in files if "_merged_pip_layer_" in f.short_path]
-    solo = [f for f in files if "_pip_layer_tar" in f.basename]
+    solo = [f for f in files if "_pip_layer." in f.basename]
     asserts.true(env, merged, "expected a merged pip-package tar, got %s" % [f.short_path for f in files])
     asserts.true(env, solo, "expected a single-package pip tar, got %s" % [f.short_path for f in files])
     return merged + solo
