@@ -13,6 +13,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import importlib
 import sys
 import os
 
@@ -125,12 +126,9 @@ def _is_pytest_config(path: str) -> bool:
         return True
     try:
         if name == "pyproject.toml":
-            if sys.version_info >= (3, 11):
-                import tomllib
-            else:
-                import tomli as tomllib
+            toml_parser = importlib.import_module("tomllib" if sys.version_info >= (3, 11) else "tomli")
             with open(path, "rb") as f:
-                return "pytest" in tomllib.load(f).get("tool", {})
+                return "pytest" in toml_parser.load(f).get("tool", {})
         import iniconfig
 
         section = "pytest" if name == "tox.ini" else "tool:pytest"
