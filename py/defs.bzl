@@ -25,7 +25,8 @@ load(
     _PyLayerCompressorInfo = "PyLayerCompressorInfo",
     _py_layer_compressor = "py_layer_compressor",
 )
-load("//py/private:providers.bzl", _PyWheelsInfo = "PyWheelsInfo")
+load("//py/private:import_dirs_info.bzl", _ImportDirsInfo = "ImportDirsInfo")
+load("//py/private:providers.bzl", _PyWheelsInfo = "PyWheelsInfo", _make_wheel_record = "make_wheel_record")
 load(
     "//py/private:py_image_layer.bzl",
     _PyLayerTierInfo = "PyLayerTierInfo",
@@ -75,6 +76,8 @@ PyLayerCompressorInfo = _PyLayerCompressorInfo
 # The PyInfo provider used by rules_py
 PyInfo = _PyInfo
 PyWheelsInfo = _PyWheelsInfo
+ImportDirsInfo = _ImportDirsInfo
+make_wheel_record = _make_wheel_record
 
 # The runtime provider carried by rules_py-provisioned interpreter toolchains:
 # rules_python's public PyRuntimeInfo, the shared standard-toolchain contract.

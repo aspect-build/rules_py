@@ -212,10 +212,14 @@ _scie_closure_aspect = _closure_aspect_def(scie = True)
 
 def _dep_arg(wheel):
     # pex `--dependency` wants the exec-root site-packages dir. Graft the
-    # trailing `lib/<pyver>/site-packages` (copied verbatim from the producer's
-    # site_packages_rfpath) onto the install tree; one dist per tree.
-    suffix = "/".join(wheel.site_packages_rfpath.rsplit("/", 3)[1:])
-    return "--dependency={}/{}".format(wheel.install_tree.path, suffix)
+    # wheel's site_packages_subdir (or the trailing `lib/<pyver>/site-packages`
+    # for older producers) onto the install tree; one dist per tree.
+    suffix = getattr(wheel, "site_packages_subdir", None)
+    if suffix == None:
+        suffix = "/".join(wheel.site_packages_rfpath.rsplit("/", 3)[1:])
+    if suffix:
+        return "--dependency={}/{}".format(wheel.install_tree.path, suffix)
+    return "--dependency={}".format(wheel.install_tree.path)
 
 # The archive flavors science embeds, by the suffix python-build-standalone
 # names them with.
@@ -325,7 +329,11 @@ def _py_python_pex_impl(ctx):
     # file is not projected into a venv, so shipping it here would make the PEX
     # carry a file its venv counterpart deliberately drops.
     data_file_paths = {
-        w.install_tree.path + "/" + path: True
+        (
+            w.install_tree.path + "/" +
+            (getattr(w, "data_subdir", "") + "/" if getattr(w, "data_subdir", "") else "") +
+            path
+        ): True
         for w in wheels_list
         for path in getattr(w, "data_files", ())
         if path.split("/")[0] not in VENV_OWNED_ROOTS
