@@ -49,6 +49,7 @@ bzl_library(
     deps = [
         ":toolchains_resolver",
         ":virtuals_resolvers",
+        "//py/private:pyc",
     ],
 )
 

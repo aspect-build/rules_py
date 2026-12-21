@@ -25,3 +25,21 @@ runfiles_manifest = rule(
         "precompile_flag": attr.string(mandatory = True),
     },
 )
+
+def _exec_runfiles_manifest_impl(ctx):
+    manifest = ctx.actions.declare_file(ctx.label.name + ".txt")
+    ctx.actions.write(manifest, "\n".join(sorted([
+        f.short_path
+        for f in ctx.attr.binary[DefaultInfo].default_runfiles.files.to_list()
+    ])) + "\n")
+    return DefaultInfo(files = depset([manifest]))
+
+exec_runfiles_manifest = rule(
+    doc = "Lists the runfiles of an exec-configured binary under a given `--@rules_py//py:precompile`.",
+    implementation = _exec_runfiles_manifest_impl,
+    cfg = _precompile_transition,
+    attrs = {
+        "binary": attr.label(cfg = "exec", executable = True, mandatory = True),
+        "precompile_flag": attr.string(mandatory = True),
+    },
+)

@@ -1,5 +1,5 @@
 load("//py:defs.bzl", "py_binary", "py_library", "py_test")
-load(":defs.bzl", "runfiles_manifest")
+load(":defs.bzl", "exec_runfiles_manifest", "runfiles_manifest")
 
 package(default_testonly = True)
 
@@ -89,6 +89,18 @@ py_binary(
     ]
 ]
 
+[
+    exec_runfiles_manifest(
+        name = "exec_bin__under_" + flag,
+        binary = ":bin_",
+        precompile_flag = flag,
+    )
+    for flag in [
+        "pycache",
+        "sourceless",
+    ]
+]
+
 py_test(
     name = "precedence_test",
     srcs = ["precedence_test.py"],
@@ -97,6 +109,8 @@ py_test(
         ":bin__under_pycache",
         ":bin_off_under_pycache",
         ":bin_pycache_under_off",
+        ":exec_bin__under_pycache",
+        ":exec_bin__under_sourceless",
     ],
     main = "precedence_test.py",
 )
