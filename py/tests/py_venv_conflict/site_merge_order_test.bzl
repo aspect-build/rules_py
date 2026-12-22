@@ -155,11 +155,14 @@ def _native_nested_wheel_set_impl(ctx):
             command = """
 set -eu
 site="$1/lib/python$2.$3/site-packages"
-mkdir -p "$site/mixed/native" "$site/mixed/pure"
+mkdir -p "$site/mixed/native" "$site/mixed/pure" "$site/mixed.libs"
 printf 'VALUE = %s\n' "$4" > "$site/mixed/native/graft.py"
 printf 'VALUE = %s\n' "$4" > "$site/mixed/pure/graft.py"
 printf 'VALUE = %s\n' "$4" > "$site/mixed/sibling.py"
+printf '%s' "$4" > "$site/mixed.libs/marker.txt"
 """
+            top_levels = ("mixed", "mixed.libs")
+            top_level_dirs = ("mixed", "mixed.libs")
             namespace_entries = (
                 "mixed/native/graft.py",
                 "mixed/pure/graft.py",
@@ -182,6 +185,8 @@ printf 'VALUE = %s\n' "$4" > "$site/mixed/native/regular.py"
 printf 'VALUE = %s\n' "$4" > "$site/mixed/pure/regular.py"
 printf 'VALUE = %s\n' "$4" > "$site/mixed/sibling.py"
 """
+            top_levels = ("mixed",)
+            top_level_dirs = ("mixed",)
             namespace_entries = (
                 "mixed/native/__init__.py",
                 "mixed/native/regular.py",
@@ -218,8 +223,8 @@ printf 'VALUE = %s\n' "$4" > "$site/mixed/sibling.py"
         install_trees.append(install_tree)
         site_packages_paths.append(site_packages)
         wheels.append(make_wheel_record(
-            top_levels = ("mixed",),
-            top_level_dirs = ("mixed",),
+            top_levels = top_levels,
+            top_level_dirs = top_level_dirs,
             namespace_top_levels = ("mixed",),
             namespace_entries = namespace_entries,
             namespace_dirs = namespace_dirs,
