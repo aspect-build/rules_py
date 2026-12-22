@@ -1,10 +1,10 @@
 """Fixtures for running Python tests under indexed imports."""
 
+load("//py:wheel_layout.bzl", "derive_wheel_layout")
 load("//py/private:providers.bzl", "PyWheelsInfo", "make_wheel_record")
 load("//py/private:py_info.bzl", "PyInfo")
 load("//py/private/toolchain:types.bzl", "PY_TOOLCHAIN")
 load("//py/tests:flag_transition_test.bzl", "make_flag_transition_test")
-load("//uv/private/whl_install:metadata.bzl", "derive_layout")
 
 indexed_imports_test = make_flag_transition_test(
     str(Label("//py:experimental_indexed_imports")),
@@ -43,7 +43,7 @@ done
     )
 
     # Same layout derivation a uv-installed wheel gets from its RECORD.
-    layout = derive_layout([path.split("/") for path in files])
+    layout = derive_wheel_layout(files)
     site_packages = "/".join([
         segment
         for segment in [ctx.label.repo_name or ctx.workspace_name, ctx.label.package, install_tree.basename]

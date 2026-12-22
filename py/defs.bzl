@@ -39,6 +39,7 @@ load("//py/private:py_pytest_main.bzl", _py_pytest_main = "py_pytest_main")
 load("//py/private:py_pytest_test.bzl", _py_pytest_test = "py_pytest_test")
 load("//py/private:py_unittest_test.bzl", _py_unittest_test = "py_unittest_test")
 load("//py/private:py_unpacked_wheel.bzl", _py_unpacked_wheel = "py_unpacked_wheel")
+load("//py/private:wheel_layout.bzl", _derive_wheel_layout = "derive_wheel_layout")
 load("//py/private/interpreter:current_py_toolchain.bzl", _current_py_toolchain = "current_py_toolchain")
 load("//py/private/interpreter:runtime.bzl", _PyRuntimeInfo = "PyRuntimeInfo")
 load(
@@ -75,6 +76,7 @@ PyLayerCompressorInfo = _PyLayerCompressorInfo
 # The PyInfo provider used by rules_py
 PyInfo = _PyInfo
 PyWheelsInfo = _PyWheelsInfo
+derive_wheel_layout = _derive_wheel_layout
 
 # The runtime provider carried by rules_py-provisioned interpreter toolchains:
 # rules_python's public PyRuntimeInfo, the shared standard-toolchain contract.
