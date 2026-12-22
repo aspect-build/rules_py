@@ -38,8 +38,11 @@ Duplicate dependency edges do not create another precedence position. Fields:
     May be absent on structs from older producers.
   * `native_roots`: tuple[str] — collision-relevant top-level directories,
     namespace directories, and regular roots containing RECORD entries with
-    native-library suffixes. A colliding root in this set cannot be copied
-    into a merge tree without changing the library's physical origin.
+    native-library suffixes. Extension modules named with an interpreter or
+    ABI tag (`*.cpython-312-darwin.so`, `*.abi3.so`) count only when the
+    wheel also ships another native file, such as a bundled shared library.
+    A colliding root in this set cannot be copied into a merge tree without
+    changing the library's physical origin.
   * `site_packages_rfpath`: str — runfiles-root-relative path to the wheel's site-packages.
   * `console_scripts`: tuple[str] — entry points encoded as `"name=module:func"`.
   * `data_files`: tuple[str] — PEP 427 `.data/data/` prefix-relative install

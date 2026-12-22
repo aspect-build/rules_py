@@ -1,0 +1,62 @@
+name: CI - Windows
+
+on:
+    workflow_call:
+    pull_request:
+        branches: [main]
+        types: [labeled]
+
+permissions: {}
+
+concurrency:
+    # Scoped per PR + label name so adding an unrelated label (e.g. `bug`)
+    # never cancels an in-progress `ci:windows` run, and never collides with
+    # `CI - Aspect Workflows`.
+    group: ci-windows-label-${{ github.event.pull_request.number || github.run_id }}-${{ github.event.label.name || github.run_id }}
+    cancel-in-progress: true
+
+jobs:
+    # Shared Windows test job:
+    # - Called from ci-workflows.yaml on workflow_dispatch (inputs.windows=true),
+    #   branches containing "windows", or PRs carrying the `ci:windows` label.
+    # - Triggered directly on pull_request `labeled` only when the newly added
+    #   label is `ci:windows`, so labeling an open PR (including fork PRs, under
+    #   standard pull_request permissions with no secrets) runs only Windows
+    #   without re-running or cancelling CI - Aspect Workflows or overwriting
+    #   `test-all`.
+    test-windows:
+        name: test (., windows-latest)
+        if: >-
+            ${{ github.event.action != 'labeled'
+                || github.event.label.name == 'ci:windows' }}
+        runs-on: windows-latest
+        timeout-minutes: 45
+        steps:
+            - uses: actions/checkout@v6
+            - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
+              with:
+                  bazelisk-cache: true
+                  disk-cache: test-windows
+                  repository-cache: true
+            - name: Test
+              shell: bash
+              env:
+                  MSYS_NO_PATHCONV: "1"
+                  MSYS2_ARG_CONV_EXCL: "*"
+              run: |
+                  # Startup flags: short output paths under C:/b (overrides
+                  # setup-bazel's default output_base) and real NTFS symlinks
+                  # so pyvenv.cfg with empty `home =` resolves stdlib.
+                  # Build flags: enable runfiles on Windows, disable path
+                  # mapping (unsupported without sandboxing), disable ty
+                  # type_check (empty_python lacks Lib/site-packages), and
+                  # prefer local MSVC over dev @llvm mingw clang.
+                  bazel --output_user_root=C:/b --output_base=C:/b/o --windows_enable_symlinks test \
+                    --build_tests_only \
+                    --enable_runfiles \
+                    --experimental_output_paths=off \
+                    --@rules_py//py:type_check=false \
+                    --extra_toolchains=@@rules_cc++cc_configure_extension+local_config_cc_toolchains//:cc-toolchain-x64_windows \
+                    --test_tag_filters=-skip-on-bazel8,-skip-on-windows \
+                    --lockfile_mode=error \
+                    -- //...

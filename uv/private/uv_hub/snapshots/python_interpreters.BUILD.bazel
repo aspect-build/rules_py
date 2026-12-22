@@ -65,13 +65,13 @@ config_setting(
 
 config_setting(
     name = "platform_libc_is_glibc",
-    flag_values = {"@rules_py//uv/private/constraints/platform:platform_libc": "glibc"},
+    flag_values = {"@rules_py//uv/private/constraints/platform/flags:platform_libc": "glibc"},
 )
 
 
 config_setting(
     name = "platform_libc_is_musl",
-    flag_values = {"@rules_py//uv/private/constraints/platform:platform_libc": "musl"},
+    flag_values = {"@rules_py//uv/private/constraints/platform/flags:platform_libc": "musl"},
 )
 
 

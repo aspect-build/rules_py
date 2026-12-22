@@ -5,8 +5,9 @@ Machinery specific to interacting with a pyproject.toml
 load("//uv/private:normalize_name.bzl", "normalize_name")
 load("//uv/private/versions:versions.bzl", "find_matching_version", "version_satisfies")
 load(":dep_groups.bzl", "resolve_dependency_group_specs")
+load(":marker_simplify.bzl", "conflict_group_extras", "simplify_conflict_markers")
 
-def extract_requirement_marker_pairs(projectfile, lock_id, req_string, version_map, package_versions = {}, preferred_versions = {}, fail_if_missing = True):
+def extract_requirement_marker_pairs(projectfile, lock_id, req_string, version_map, package_versions = {}, preferred_versions = {}, fail_if_missing = True, split_versions = {}):
     """Parses a requirement string into a list of dependency-marker pairs.
 
     This function parses a PEP 508 requirement string (e.g.,
@@ -18,6 +19,10 @@ def extract_requirement_marker_pairs(projectfile, lock_id, req_string, version_m
         req_string: The requirement string to parse.
         version_map: A dictionary mapping package names to their default version
             dependency tuples.
+        split_versions: The versions a dependency group locks a package at,
+            each under a marker, as `collect_activated_extras` decides them. A
+            requirement on such a package yields every version its specifier
+            admits, under that version's marker.
         fail_if_missing: If True (the default), fail when the requirement's
             package can't be located in the lockfile. If False, return an empty
             list — useful for advisory requirements like the project-level
@@ -90,6 +95,19 @@ def extract_requirement_marker_pairs(projectfile, lock_id, req_string, version_m
     # lockfile versions. Otherwise match against all lockfile versions, then
     # fall back to the unchecked preference.
     specifier = remainder.strip()
+    split = {
+        version: markers
+        for version, markers in split_versions.get(pkg_name, {}).items()
+        if not specifier or version_satisfies(version, specifier)
+    }
+    if split:
+        return [
+            ((lock_id, pkg_name, version, extra), _and_markers(marker, residual))
+            for version, residuals in split.items()
+            for residual in residuals
+            for extra in ["__base__"] + extras
+        ]
+
     known = [preferred_versions.get(pkg_name), version_map.get(pkg_name)]
     v = None
     for candidate in known:
@@ -128,12 +146,19 @@ def extract_requirement_marker_pairs(projectfile, lock_id, req_string, version_m
 
     return results
 
-def _extract_lockfile_group_versions(lock_id, lock_data):
-    """Extracts resolved package versions per dependency group from the lockfile.
+def _and_markers(left, right):
+    """Conjoins two marker strings, either of which may be empty."""
+    if not left:
+        return right
+    if not right:
+        return left
+    return "({}) and ({})".format(left, right)
 
-    uv.lock encodes the exact package versions selected for each dependency group
-    in the root package's `dev-dependencies` section. This function builds a map
-    that can be used as `preferred_versions` when resolving requirement strings.
+def _extract_lockfile_group_versions(lock_id, lock_data):
+    """Extracts the versions each package is locked at per dependency group.
+
+    uv.lock encodes in the root package's `dev-dependencies` every version a
+    package takes for a group, each under the marker that selects it.
 
     Args:
         lock_id: The lockfile identifier used in dependency tuples.
@@ -141,7 +166,7 @@ def _extract_lockfile_group_versions(lock_id, lock_data):
 
     Returns:
         A dictionary mapping normalized group names to dictionaries of
-        {package_name: (lock_id, package_name, version, "__base__")}.
+        {package_name: [(version, marker), ...]}.
     """
     result = {}
     for pkg in lock_data.get("package", []):
@@ -152,8 +177,40 @@ def _extract_lockfile_group_versions(lock_id, lock_data):
             for dep in deps:
                 pkg_name = normalize_name(dep["name"])
                 if "version" in dep:
-                    result.setdefault(group_name, {})[pkg_name] = (lock_id, pkg_name, dep["version"], "__base__")
+                    result.setdefault(group_name, {}).setdefault(pkg_name, []).append((dep["version"], dep.get("marker", "")))
     return result
+
+def _decide_group_versions(lock_id, group_versions, conflict):
+    """Decides uv's conflict-routing markers for the versions a group locks.
+
+    A package left at one version is the group's preference, as it is when
+    the lock names one. A package left at several is a split: each version
+    keeps the marker uv wrote for it and none is preferred, since which one
+    applies depends on the environment.
+
+    Args:
+        lock_id: The lockfile identifier used in dependency tuples.
+        group_versions: One group's entry from `_extract_lockfile_group_versions`.
+        conflict: The group's entry from `conflict_group_extras`, or None when
+            the lockfile has no conflicts.
+
+    Returns:
+        A tuple `(preferences, splits)`: `{package_name: dependency tuple}` and
+        `{package_name: {version: {marker: 1}}}`.
+    """
+    preferences = {}
+    splits = {}
+    for pkg_name, locked in group_versions.items():
+        left = {}
+        for version, marker in locked:
+            decided = simplify_conflict_markers({marker: 1}, conflict)
+            if decided:
+                left.setdefault(version, {}).update(decided)
+        if len(left) == 1:
+            preferences[pkg_name] = (lock_id, pkg_name, list(left.keys())[0], "__base__")
+        elif left:
+            splits[pkg_name] = left
+    return preferences, splits
 
 def _marker_clause(marker):
     """Returns a canonical conjunction clause for a marker expression."""
@@ -224,12 +281,15 @@ def collect_activated_extras(
     # unless the project explicitly opts out.
     # PEP 735 groups add requirements to a project; they do not replace
     # `project.dependencies`.
-    dep_groups = project_data.get("dependency-groups", {
-        project_data["project"]["name"]: lock_data.get("manifest", {}).get("members", [
-            project_data["project"]["name"],
-        ]),
-    })
-    default_specs = project_data["project"].get("dependencies", []) if (
+    if "dependency-groups" in project_data:
+        dep_groups = project_data["dependency-groups"]
+    else:
+        dep_groups = {
+            project_data["project"]["name"]: lock_data.get("manifest", {}).get("members", [
+                project_data["project"]["name"],
+            ]),
+        }
+    default_specs = project_data.get("project", {}).get("dependencies", []) if (
         include_project_dependencies and "dependency-groups" in project_data
     ) else []
 
@@ -241,17 +301,41 @@ def collect_activated_extras(
 
     lockfile_group_versions = _extract_lockfile_group_versions(lock_id, lock_data)
 
+    # uv's conflict-routing label for each configuration, when the lock has conflicts.
+    conflict_extras = conflict_group_extras(
+        project_data,
+        lock_data,
+        dep_groups,
+        include_project_dependencies = include_project_dependencies,
+    )
+
     for group_name in dep_groups:
         resolved_specs = default_specs + resolve_dependency_group_specs(dep_groups, group_name)
 
-        group_preferences = dict(lockfile_group_versions.get(normalize_name(group_name), {}))
+        # The lockfile's group names are normalized; look the group up the same way.
+        conflict = conflict_extras.get(group_name)
+        group_preferences, group_splits = _decide_group_versions(
+            lock_id,
+            lockfile_group_versions.get(normalize_name(group_name), {}),
+            conflict,
+        )
 
         direct_versions = {}
         for spec in resolved_specs:
-            for dep, _marker in extract_requirement_marker_pairs(projectfile, lock_id, spec, default_versions, package_versions, group_preferences):
+            for dep, _marker in extract_requirement_marker_pairs(
+                projectfile,
+                lock_id,
+                spec,
+                default_versions,
+                package_versions,
+                group_preferences,
+                split_versions = group_splits,
+            ):
                 direct_versions.setdefault(dep[1], {})[(dep[0], dep[1], dep[2], "__base__")] = 1
 
         for package, versions in direct_versions.items():
+            if package in group_splits:
+                continue
             if len(versions) == 1:
                 group_preferences[package] = list(versions.keys())[0]
             elif package in group_preferences:
@@ -260,7 +344,15 @@ def collect_activated_extras(
         all_group_preferences[group_name] = group_preferences
 
         for spec in resolved_specs:
-            for dep, marker in extract_requirement_marker_pairs(projectfile, lock_id, spec, default_versions, package_versions, group_preferences):
+            for dep, marker in extract_requirement_marker_pairs(
+                projectfile,
+                lock_id,
+                spec,
+                default_versions,
+                package_versions,
+                group_preferences,
+                split_versions = group_splits,
+            ):
                 # Note that this is the base case for the reach set walk below
                 # We do this here so it's easy to handle marker expressions
                 clauses = reachable_clauses.setdefault(group_name, {}).setdefault(dep, {})
@@ -273,6 +365,7 @@ def collect_activated_extras(
             for clause in clauses
         ]
         group_prefs = all_group_preferences.get(group_name, {})
+        conflict = conflict_extras.get(group_name)
 
         # Every minimal clause has a simple-path witness, so one round per
         # node plus one to drain reaches the fixed point.
@@ -286,6 +379,12 @@ def collect_activated_extras(
                     continue
 
                 for next_dep, edge_markers in graph.get(parent_dep, {}).items():
+                    # Decide uv's conflict-routing terms for this group; an
+                    # edge uv never takes while the group is active is gone.
+                    edge_markers = simplify_conflict_markers(edge_markers, conflict)
+                    if not edge_markers:
+                        continue
+
                     pkg_name = next_dep[1]
                     pref = group_prefs.get(pkg_name)
                     target_dep = next_dep

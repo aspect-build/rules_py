@@ -46,7 +46,7 @@ load("//py/private:py_pytest_main.bzl", "py_pytest_main", "pytest_paths", "wrapp
 load(
     "//py/private/py_venv:defs.bzl",
     "py_binary_with_venv",
-    "py_venv_exec_test",
+    _py_test_rule = "py_test",
 )
 
 def pytest_driver_wiring(name, srcs, deps, kwargs, pytest_args = [], chdir = None):
@@ -163,7 +163,7 @@ def py_pytest_test(
     )
 
     py_binary_with_venv(
-        py_venv_exec_test,
+        _py_test_rule,
         name = name,
         srcs = srcs,
         deps = deps,

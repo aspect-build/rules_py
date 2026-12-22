@@ -1,0 +1,20 @@
+load("@rules_py//py:defs.bzl", "py_test")
+
+py_test(
+    name = "test",
+    srcs = ["test.py"],
+    dep_group = "sqlglot-mypyc-companion",
+    expose_venv = True,
+    isolated = False,
+    main = "test.py",
+    package_collisions = "warning",
+    python_version = "3.12",
+    target_compatible_with = select({
+        "@rules_py//uv/private/constraints/platform:is_musl": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+    deps = [
+        "@pypi_sqlglot_mypyc_companion//sqlglot",
+        "@pypi_sqlglot_mypyc_companion//sqlglotc",
+    ],
+)

@@ -27,23 +27,37 @@ def _fixture_wheel_impl(ctx):
     arguments = ctx.actions.args()
     arguments.add(install_tree.path + "/" + site_rel)
     for path, content in files.items():
-        arguments.add_all([path, content])
+        arguments.add_all(["text", path, content])
+    extra_inputs = []
+    all_paths = list(files.keys())
+    for target, rel_path in ctx.attr.file_srcs.items():
+        src_files = target.files.to_list()
+        if len(src_files) != 1:
+            fail("fixture_wheel file_srcs entry {} must produce 1 file".format(target.label))
+        src_file = src_files[0]
+        extra_inputs.append(src_file)
+        all_paths.append(rel_path)
+        arguments.add_all(["file", rel_path, src_file.path])
     ctx.actions.run_shell(
+        inputs = extra_inputs,
         outputs = [install_tree],
         command = """
 set -eu
 site="$1"; shift
 while [ "$#" -gt 0 ]; do
-  mkdir -p "$(dirname "$site/$1")"
-  printf '%s' "$2" > "$site/$1"
-  shift 2
+  kind="$1"; rel="$2"; val="$3"; shift 3
+  mkdir -p "$(dirname "$site/$rel")"
+  if [ "$kind" = "text" ]; then
+    printf '%s' "$val" > "$site/$rel"
+  else
+    cp "$val" "$site/$rel"
+  fi
 done
 """,
         arguments = [arguments],
     )
 
-    # Same layout derivation a uv-installed wheel gets from its RECORD.
-    layout = derive_layout([path.split("/") for path in files])
+    layout = derive_layout([path.split("/") for path in all_paths])
     site_packages = "/".join([
         segment
         for segment in [ctx.label.repo_name or ctx.workspace_name, ctx.label.package, install_tree.basename]
@@ -80,6 +94,10 @@ fixture_wheel = rule(
     doc = "An installed wheel whose layout metadata is derived like a uv wheel's.",
     attrs = {
         "distribution": attr.string(mandatory = True),
+        "file_srcs": attr.label_keyed_string_dict(
+            allow_files = True,
+            doc = "Single-file target -> site-packages-relative destination path.",
+        ),
         "files": attr.string_dict(
             doc = "site-packages-relative path -> file content.",
             mandatory = True,

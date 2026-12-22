@@ -6,6 +6,7 @@ covered separately by `assert_compression.py`, which runs over the built tars.
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
+load("//py:defs.bzl", "PyLayerTierInfo")
 load(
     "//py/private:compression.bzl",
     "ALGORITHMS",
@@ -130,6 +131,28 @@ def _tier_compression_impl(ctx):
     return analysistest.end(env)
 
 tier_compression_test = analysistest.make(_tier_compression_impl)
+
+def _relative_group_key_impl(ctx):
+    env = analysistest.begin(ctx)
+
+    asserts.equals(
+        env,
+        {"//py/tests/image-layer-compression:branding": "branding"},
+        analysistest.target_under_test(env)[PyLayerTierInfo].whole_groups,
+    )
+
+    return analysistest.end(env)
+
+relative_group_key_test = analysistest.make(_relative_group_key_impl)
+
+def _relative_group_layer_impl(ctx):
+    env = analysistest.begin(ctx)
+
+    _assert_tar_flags(env, "_branding.tar.gz", ["--gzip"])
+
+    return analysistest.end(env)
+
+relative_group_layer_test = analysistest.make(_relative_group_layer_impl)
 
 def _custom_compressor_impl(ctx):
     env = analysistest.begin(ctx)
@@ -263,7 +286,7 @@ def _pip_layer_tars(env):
     """The pip-package tars of the target under test, split into (merged, solo)."""
     files = analysistest.target_under_test(env)[DefaultInfo].files.to_list()
     merged = [f for f in files if "_merged_pip_layer_" in f.short_path]
-    solo = [f for f in files if "_pip_layer_tar" in f.basename]
+    solo = [f for f in files if "_pip_layer." in f.basename]
     asserts.true(env, merged, "expected a merged pip-package tar, got %s" % [f.short_path for f in files])
     asserts.true(env, solo, "expected a single-package pip tar, got %s" % [f.short_path for f in files])
     return merged + solo

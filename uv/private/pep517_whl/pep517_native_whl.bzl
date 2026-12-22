@@ -9,6 +9,7 @@ load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@rules_cc//cc:action_names.bzl", "ACTION_NAMES")
 load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
+load("//py/private:transitions.bzl", "reset_dep_group_transition")
 load("//py/private/interpreter:versions.bzl", "PLATFORMS")
 load("//py/private/toolchain:types.bzl", "EXEC_TOOLS_TOOLCHAIN", "NATIVE_BUILD_TOOLCHAIN", "PY_TOOLCHAIN")
 load(":cc_deps.bzl", "cc_deps_args_and_inputs")
@@ -48,10 +49,10 @@ _INFER_CXX_COMPANION = "RULES_PY_INFER_CXX_COMPANION"
 _MSVC_COMPILERS = ["msvc-cl"]
 
 def _collect_toolchain_inputs_and_vars(ctx):
-    """Gather files + Make-variable substitutions from `ctx.attr.toolchains`.
+    """Gather files + Make-variable substitutions from the toolchain attributes.
 
-    Each target passed via the rule's `toolchains = [...]` attribute is
-    inspected for providers:
+    Each target passed via the rule's `toolchains = [...]` or
+    `build_toolchains = [...]` attribute is inspected for providers:
       - DefaultInfo            -> files + default_runfiles added to action inputs
       - ToolchainInfo.all_files -> added to action inputs
       - TemplateVariableInfo   -> variables collected for `$(VAR)` expansion in `env`
@@ -61,7 +62,7 @@ def _collect_toolchain_inputs_and_vars(ctx):
     """
     extra_inputs = []
     known_variables = {}
-    for target in ctx.attr.toolchains:
+    for target in ctx.attr.toolchains + ctx.attr.build_toolchains:
         if DefaultInfo in target:
             extra_inputs.append(target[DefaultInfo].files)
 
@@ -312,7 +313,7 @@ def _pep517_native_whl(ctx):
     extra_inputs, known_variables = _collect_toolchain_inputs_and_vars(ctx)
 
     if "EXECROOT" in known_variables:
-        fail("A toolchain listed in `toolchains` exports the reserved `EXECROOT` make-variable.")
+        fail("A toolchain listed in `toolchains` or `build_toolchains` exports the reserved `EXECROOT` make-variable.")
     known_variables["EXECROOT"] = _EXECROOT_MARKER
 
     cc_toolchain = cc_toolchain_raw
@@ -514,18 +515,28 @@ Consumes a sdist artifact and performs a build of that artifact with the
 specified Python dependencies under the configured Python toolchain to produce a
 platform-specific bdist we can subsequently install or deploy.
 
-Extra toolchains the build action depends on are passed via the standard `toolchains`
-attribute and each target's `DefaultInfo.files`, `ToolchainInfo.all_files`, and
-`TemplateVariableInfo.variables` are forwarded to the action. The `env`
-attribute maps environment variable names to strings that may reference
-`$(VAR)` make-variables sourced from those toolchains. This mirrors the
-pattern used by `rules_rust`'s `cargo_build_script`.
+Extra toolchains the build action depends on are passed via `build_toolchains`
+or the standard `toolchains` attribute and each target's `DefaultInfo.files`,
+`ToolchainInfo.all_files`, and `TemplateVariableInfo.variables` are forwarded to
+the action. The `env` attribute maps environment variable names to strings that
+may reference `$(VAR)` make-variables sourced from those toolchains. This
+mirrors the pattern used by `rules_rust`'s `cargo_build_script`.
 
 The build is guaranteed to occur on an execution platform matching the
 constraints of the target platform.
 
 """,
     attrs = PEP517_WHL_ATTRS | {
+        "build_toolchains": attr.label_list(
+            cfg = reset_dep_group_transition,
+            providers = [platform_common.TemplateVariableInfo],
+            doc = "Like `toolchains`, but configured with the `dep_group` the " +
+                  "consuming target inherited rather than the one it set. Build " +
+                  "toolchains never select wheels, so this keeps them, and the " +
+                  "exec tools they build, out of a configuration per dependency " +
+                  "group. Generated sdist_build targets pass " +
+                  "`uv.override_package(toolchains = [...])` here.",
+        ),
         "args": attr.string_list(),
         "cc_deps": attr.label_list(
             providers = [[CcInfo]],
@@ -550,7 +561,8 @@ constraints of the target platform.
             doc = "Environment variables to set on the build action. Values may " +
                   "contain `$(VAR)` references to the configured C++ action tools " +
                   "or make-variables exposed by any target in the rule's " +
-                  "`toolchains` attribute (via `TemplateVariableInfo`). Prefix an " +
+                  "`toolchains` or `build_toolchains` attribute (via " +
+                  "`TemplateVariableInfo`). Prefix an " +
                   "execroot-relative path with " +
                   "`$(EXECROOT)/` so it remains valid after the backend changes into " +
                   "the unpacked source tree. Omit CC/CXX/AR/LD/STRIP to use the " +
@@ -558,7 +570,7 @@ constraints of the target platform.
                   "the toolchain's compile and link flags are passed too.",
         ),
         "_platform_libc": attr.label(
-            default = "//uv/private/constraints/platform:platform_libc",
+            default = "//uv/private/constraints/platform/flags:platform_libc",
             doc = "Read in cross mode to pick the rust target triple (gnu vs musl).",
         ),
     } | CC_LAYER_ATTRS,

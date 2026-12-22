@@ -3,12 +3,23 @@
 See docs/python-version-project-scope.md for setup and ownership requirements.
 """
 
-# Aliased by //py/private/interpreter under project scope; see version_flags.bzl.
-_PROJECT_FLAGS_BUILD = """\
-load("@bazel_skylib//rules:common_settings.bzl", "string_flag")
+# Lets bzl_library targets that load config.bzl depend on it.
+_CONFIG_BUILD = """\
+load("@bazel_lib//:bzl_library.bzl", "bzl_library")
 
 exports_files(["config.bzl"])
 
+bzl_library(
+    name = "config",
+    srcs = ["config.bzl"],
+    visibility = ["//visibility:public"],
+)
+"""
+
+# Aliased by //py/private/interpreter under project scope; see version_flags.bzl.
+_PROJECT_FLAGS_LOAD = 'load("@bazel_skylib//rules:common_settings.bzl", "string_flag")\n'
+
+_PROJECT_FLAGS_BUILD = """\
 string_flag(
     name = "python_version",
     build_setting_default = "",
@@ -42,9 +53,9 @@ def _config_repo_impl(rctx):
         parsed = _parse_bazel_major_minor(native.bazel_version)
         if parsed != None and parsed < (9, 2):
             fail("Python version project scope requires Bazel 9.2 or later")
-    build = 'exports_files(["config.bzl"])\n'
+    build = _CONFIG_BUILD
     if rctx.attr.python_version_scope == "project":
-        build = _PROJECT_FLAGS_BUILD
+        build = _PROJECT_FLAGS_LOAD + _CONFIG_BUILD + "\n" + _PROJECT_FLAGS_BUILD
         rctx.file("PROJECT.scl", 'project = {"actual": "//:PROJECT.scl"}\n')
     rctx.file("BUILD.bazel", build)
     rctx.file("config.bzl", "PYTHON_VERSION_SCOPE = %r\n" % rctx.attr.python_version_scope)

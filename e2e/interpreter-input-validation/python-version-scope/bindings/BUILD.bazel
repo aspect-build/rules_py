@@ -1,3 +1,4 @@
+load("@rules_py//py:defs.bzl", "py_library")
 load("//:probe.bzl", "check", "probe")
 
 config_setting(
@@ -36,6 +37,13 @@ probe(
 probe(
     name = "direct",
     deps = ["//native:core"],
+)
+
+# Reaches it through a terminal's data edge, whose transition restores the
+# caller's version.
+py_library(
+    name = "lib",
+    data = [":direct"],
 )
 
 check(

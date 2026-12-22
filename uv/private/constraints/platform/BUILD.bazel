@@ -1,7 +1,5 @@
 load("@bazel_lib//:bzl_library.bzl", "bzl_library")
 load("@bazel_skylib//lib:selects.bzl", "selects")
-load("@bazel_skylib//rules:common_settings.bzl", "string_flag")
-load("@rules_py_uv_host//:defs.bzl", "CURRENT_PLATFORM_LIBC", "CURRENT_PLATFORM_VERSION")
 load(":macro.bzl", "generate")
 
 package(default_visibility = ["//visibility:public"])
@@ -40,16 +38,17 @@ alias(
     visibility = ["//visibility:public"],
 )
 
-# The flags we transition and select on
-string_flag(
+# The flags moved to a small package of their own; existing references to them
+# here keep working.
+alias(
     name = "platform_libc",
-    build_setting_default = CURRENT_PLATFORM_LIBC,
+    actual = "//uv/private/constraints/platform/flags:platform_libc",
     visibility = ["//visibility:public"],
 )
 
-string_flag(
+alias(
     name = "platform_version",
-    build_setting_default = CURRENT_PLATFORM_VERSION,
+    actual = "//uv/private/constraints/platform/flags:platform_version",
     visibility = ["//visibility:public"],
 )
 
