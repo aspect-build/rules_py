@@ -126,6 +126,14 @@ dev_interpreters.toolchain(
     python_version = "3.12",
 )
 
+# The oldest and the newest version that a Windows venv is tested with.
+dev_interpreters.toolchain(
+    python_version = "3.11",
+)
+dev_interpreters.toolchain(
+    python_version = "3.14",
+)
+
 # Third-party deps come from our own uv machinery
 uv_bin = use_extension("//uv:extensions.bzl", "uv_bin", dev_dependency = True)
 uv_bin.toolchain()

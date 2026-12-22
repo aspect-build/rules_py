@@ -1,0 +1,99 @@
+load("//py:defs.bzl", "py_binary", "py_library", "py_test")
+
+_WINDOWS = ["@platforms//os:windows"]
+
+# Regression tests for #1804.
+py_test(
+    name = "regular_files_test",
+    srcs = ["regular_files_test.py"],
+    main = "regular_files_test.py",
+    target_compatible_with = _WINDOWS,
+    deps = ["@pypi//cowsay"],
+)
+
+py_library(
+    name = "first_party",
+    srcs = ["lib/first_party.py"],
+    imports = ["lib"],
+    target_compatible_with = _WINDOWS,
+)
+
+_VERSIONS = [
+    "3.11",
+    "3.12",
+    "3.13",
+    "3.14",
+]
+
+[
+    py_binary(
+        name = "app_" + version,
+        srcs = ["app.py"],
+        main = "app.py",
+        python_version = version,
+        target_compatible_with = _WINDOWS,
+        deps = [":first_party"],
+    )
+    for version in _VERSIONS
+]
+
+py_test(
+    name = "launch_test",
+    srcs = ["launch_test.py"],
+    args = [
+        "{0}=$(rootpath :app_{0})".format(version)
+        for version in _VERSIONS
+    ],
+    data = [":app_" + version for version in _VERSIONS],
+    main = "launch_test.py",
+    target_compatible_with = _WINDOWS,
+)
+
+py_binary(
+    name = "linked_app",
+    srcs = ["app.py"],
+    expose_venv_link = True,
+    main = "app.py",
+    target_compatible_with = _WINDOWS,
+    deps = [":first_party"],
+)
+
+py_test(
+    name = "linked_venv_test",
+    srcs = ["linked_venv_test.py"],
+    args = ["$(rootpath :linked_app.venv_link)"],
+    data = [":linked_app.venv_link"],
+    main = "linked_venv_test.py",
+    target_compatible_with = _WINDOWS,
+)
+
+# A binary in a test's data, started through a runfiles library. CI builds this
+# test on its own, since `//...` would also build the binary's own runfiles.
+py_test(
+    name = "runfiles_lib_test",
+    srcs = ["runfiles_lib_test.py"],
+    args = ["$(rlocationpath :app_3.13)"],
+    data = [":app_3.13"],
+    main = "runfiles_lib_test.py",
+    target_compatible_with = _WINDOWS,
+    deps = ["@pypi//bazel_runfiles"],
+)
+
+# Bazel's default on Windows is a runfiles manifest without a tree. The programs
+# import nothing from their dependencies, which that doesn't support. CI builds
+# this test on its own with `--noenable_runfiles`.
+py_binary(
+    name = "manifest_only_app",
+    srcs = ["manifest_only_app.py"],
+    main = "manifest_only_app.py",
+    target_compatible_with = _WINDOWS,
+)
+
+py_test(
+    name = "manifest_only_test",
+    srcs = ["manifest_only_test.py"],
+    args = ["$(rlocationpath :manifest_only_app)"],
+    data = [":manifest_only_app"],
+    main = "manifest_only_test.py",
+    target_compatible_with = _WINDOWS,
+)
