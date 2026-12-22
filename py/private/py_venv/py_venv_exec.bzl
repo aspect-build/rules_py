@@ -18,7 +18,7 @@ load("//py/private:py_info.bzl", "PyInfo")
 load("//py/private:py_info_interop.bzl", "RulesPythonPyInfo", "get_transitive_sources", "has_py_info")
 load("//py/private:py_semantics.bzl", _py_semantics = "semantics")
 load("//py/private:pyc.bzl", "PRECOMPILE_ATTRS", "PYC_OUTPUT_GROUP", "PycInfo", "data_pyc_of", "precompile_mode", "pyc_of")
-load("//py/private:transitions.bzl", "python_transition", "reset_python_flags_transition", "venv_python_transition")
+load("//py/private:transitions.bzl", "launcher_python_transition", "reset_python_flags_transition", "venv_python_transition")
 load(":types.bzl", "VirtualenvInfo", "venv_root")
 
 # Identifiers the launcher always sets to the analysing rule's contextual
@@ -352,19 +352,23 @@ _binary_attrs = _attrs | dict({
         doc = "Dependency group applied by the rule's incoming Python transition.",
     ),
     "deps": attr.label_list(
-        doc = "Python dependencies exposed on the rule for aspects such as `aspect_rules_lint`; runtime closure comes from `venv`.",
+        doc = "Python dependencies exposed on the rule for aspects such as `aspect_rules_lint`; runtime closure comes from `venv`. Configured like `venv`.",
         providers = [[PyInfo], [RulesPythonPyInfo], [CcInfo]],
+        cfg = venv_python_transition,
     ),
     "type_deps": attr.label_list(
-        doc = "Type-checking-only dependencies exposed on the rule for aspects such as `aspect_rules_lint`; runtime closure comes from `venv`.",
+        doc = "Type-checking-only dependencies exposed on the rule for aspects such as `aspect_rules_lint`; runtime closure comes from `venv`. Configured like `venv`.",
         providers = [[PyInfo], [RulesPythonPyInfo]],
+        cfg = venv_python_transition,
     ),
     "venv": attr.label(
         providers = [[VirtualenvInfo]],
         mandatory = True,
+        cfg = venv_python_transition,
         doc = """Internal: set by the `py_binary_with_venv` macro for
-every public `py_binary` / `py_test` invocation. Inherits the rule's
-incoming `python_transition` configuration directly.""",
+every public `py_binary` / `py_test` invocation. The rule's incoming
+transition applies the target's interpreter attrs; this edge also brings
+rules_python's version flag in line with ours when the target pins none.""",
     ),
 })
 
@@ -375,7 +379,7 @@ py_binary = rule(
     doc = "Underlying executable rule for the [py_binary macro](#py_binary).",
     implementation = _py_venv_exec_impl,
     attrs = _binary_attrs,
-    cfg = python_transition,
+    cfg = launcher_python_transition,
     executable = True,
     toolchains = _common_toolchains,
     provides = _common_provides,
@@ -385,7 +389,7 @@ py_test = rule(
     doc = "Underlying test rule for the [py_test](#py_test), [py_pytest_test](#py_pytest_test), and [py_unittest_test](#py_unittest_test) macros.",
     implementation = _py_venv_exec_impl,
     attrs = _binary_attrs | _test_attrs,
-    cfg = python_transition,
+    cfg = launcher_python_transition,
     test = True,
     toolchains = _common_toolchains,
     provides = _common_provides,

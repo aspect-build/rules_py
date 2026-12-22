@@ -62,25 +62,37 @@ def _freethreaded_available(version):
         return True
     return (int(parts[0]), int(parts[1])) >= (3, 13)
 
-def _python_transition_base(settings, attr, validate):
+def _python_transition_base(settings, attr, validate, sync_unpinned_rules_python = True):
     # Direct callers of the transition may declare no freethreaded attr.
     mode = getattr(attr, "freethreaded", "")
     if mode:
         freethreaded = mode == "true"
+        ours_freethreaded = freethreaded
+        rpy_freethreaded = "yes" if freethreaded else "no"
     else:
         # The bool flag has no unset state, so inheriting also honors
         # rules_python's flag.
         freethreaded = settings[_FREETHREADED_FLAG] or settings[_RPY_FREETHREADED_FLAG] == "yes"
+        if sync_unpinned_rules_python:
+            ours_freethreaded = freethreaded
+            rpy_freethreaded = "yes" if freethreaded else "no"
+        else:
+            ours_freethreaded = settings[_FREETHREADED_FLAG]
+            rpy_freethreaded = settings[_RPY_FREETHREADED_FLAG]
 
     if attr.python_version:
         ours = str(attr.python_version)
         rpy = ours
     else:
         # No pin: our flag stays as inherited; resolving rules_python's default
-        # into it would fork the whole closure. rules_python's flag still
-        # follows ours so toolchains and hubs gated on it see the same version.
+        # into it would fork the whole closure. Except on the launcher's own
+        # rule transition, rules_python's flag follows ours so toolchains and
+        # hubs gated on it see the same version.
         ours = settings[_PYTHON_VERSION_FLAG]
-        rpy = ours or settings[_RPY_VERSION_FLAG]
+        if sync_unpinned_rules_python:
+            rpy = ours or settings[_RPY_VERSION_FLAG]
+        else:
+            rpy = settings[_RPY_VERSION_FLAG]
     version = ours or rpy
 
     if validate and freethreaded and version and not _freethreaded_available(version):
@@ -90,13 +102,13 @@ def _python_transition_base(settings, attr, validate):
         ))
 
     acc = {
-        _FREETHREADED_FLAG: freethreaded,
+        _FREETHREADED_FLAG: ours_freethreaded,
         _PYTHON_VERSION_FLAG: ours,
         # `py_venv`, `py_binary`, and `py_test` carry the attr; other rules inherit the group.
         _DEP_GROUP_FLAG: getattr(attr, "dep_group", "") or settings[_DEP_GROUP_FLAG],
 
         # Keep rules_python names alive
-        _RPY_FREETHREADED_FLAG: "yes" if freethreaded else "no",
+        _RPY_FREETHREADED_FLAG: rpy_freethreaded,
         _RPY_VERSION_FLAG: rpy,
     }
     for flag, baseline_flag in _FLAG_BASELINE_PAIRS:
@@ -108,6 +120,15 @@ def _python_transition_impl(settings, attr):
 
 python_transition = transition(
     implementation = _python_transition_impl,
+    inputs = _ALL_FLAGS,
+    outputs = _ALL_FLAGS,
+)
+
+def _launcher_python_transition_impl(settings, attr):
+    return _python_transition_base(settings, attr, validate = True, sync_unpinned_rules_python = False)
+
+launcher_python_transition = transition(
+    implementation = _launcher_python_transition_impl,
     inputs = _ALL_FLAGS,
     outputs = _ALL_FLAGS,
 )
