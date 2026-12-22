@@ -10,8 +10,8 @@ _TORCH_CPU = "(sys_platform != 'darwin' and extra == '{cpu}') or (extra == '{cpu
 _TORCH_PYPI = "(extra != '{cpu}' and extra != '{cuda}') or (extra == '{cpu}' and extra == '{cuda}')".format(cpu = _CPU, cuda = _CUDA)
 _TORCH_CU129 = "extra == '{cuda}'".format(cuda = _CUDA)
 _LABELS = {_CPU: 1, _CUDA: 1}
-_CPU_ROUTING = struct(extra = _CPU, labels = _LABELS)
-_CUDA_ROUTING = struct(extra = _CUDA, labels = _LABELS)
+_CPU_ROUTING = struct(extra = _CPU, labels = _LABELS, active = {_CPU: 1})
+_CUDA_ROUTING = struct(extra = _CUDA, labels = _LABELS, active = {_CUDA: 1})
 
 def _extras_test_impl(ctx):
     env = unittest.begin(ctx)

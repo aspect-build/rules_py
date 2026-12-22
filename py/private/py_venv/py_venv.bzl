@@ -486,13 +486,16 @@ py_venv = _wrap_with_debug(_py_venv)
 # shared (copied into venv kwargs but kept in kwargs so they also reach
 # the launcher rule).
 _VENV_ONLY_ATTRS = [
-    "type_deps",
     "type_check",
     "resolutions",
     "virtual_deps",
     "package_collisions",
     "include_system_site_packages",
     "indexed_imports",
+]
+
+_ALWAYS_SHARED_ATTRS = [
+    "type_deps",
     "python_version",
     "dep_group",
 ]
@@ -516,14 +519,17 @@ _SHARED_ATTRS = [
 
 def _split_kwargs_for_venv(kwargs, expose_venv):
     """Build the kwargs dict to pass to the venv rule. `kwargs` is
-    mutated: venv-only attrs are popped; shared attrs are copied (left
-    in `kwargs` so they also reach the launcher) — but only for the
-    executable variant.
+    mutated: venv-only attrs are popped; always-shared attrs are copied to
+    both targets; executable-venv shared attrs are copied only when
+    `expose_venv` is enabled.
     """
     venv_kwargs = {}
     for name in _VENV_ONLY_ATTRS:
         if name in kwargs:
             venv_kwargs[name] = kwargs.pop(name)
+    for name in _ALWAYS_SHARED_ATTRS:
+        if name in kwargs:
+            venv_kwargs[name] = kwargs[name]
     if expose_venv:
         for name in _SHARED_ATTRS:
             if name in kwargs:
@@ -567,6 +573,7 @@ def py_binary_with_venv(py_rule, name, main, srcs = [], pyi_srcs = [], deps = []
         freethreaded = "true" if freethreaded else "false"
     if freethreaded != None:
         venv_kwargs["freethreaded"] = freethreaded
+        kwargs["freethreaded"] = freethreaded
     venv_kwargs["srcs"] = srcs
     venv_kwargs["pyi_srcs"] = pyi_srcs
     venv_kwargs["deps"] = deps
@@ -614,6 +621,7 @@ def py_binary_with_venv(py_rule, name, main, srcs = [], pyi_srcs = [], deps = []
         name = name,
         main = main,
         srcs = srcs,
+        deps = deps,
         # `data` lands on both targets: the venv merges it into the
         # runfiles every consumer inherits, while the launcher needs it
         # directly so `args` / `env` `$(location :data_file)` expansion

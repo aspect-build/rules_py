@@ -113,7 +113,9 @@ def _closure_aspect_impl(target, ctx):
     pbs_archive = None
 
     # `_lazy`: the libraries a venv materialized from `lazy_deps`.
-    for attr_name in ["deps", "data", "_lazy"]:
+    venv = _single_target(getattr(ctx.rule.attr, "venv", None))
+    attr_names = ["data"] if venv != None and ctx.rule.kind in ("py_binary", "py_test", "py_venv_exec", "py_venv_exec_test") else ["deps", "data", "_lazy"]
+    for attr_name in attr_names:
         for dep in _label_targets(getattr(ctx.rule.attr, attr_name, None)):
             if _PexClosureInfo in dep:
                 wheels.append(dep[_PexClosureInfo].wheels)
@@ -128,9 +130,9 @@ def _closure_aspect_impl(target, ctx):
         if PyWheelsInfo in dep:
             wheels.append(dep[PyWheelsInfo].wheels)
 
-    # py_venv_exec (what the py_binary macro expands to) routes srcs/deps onto a
-    # sibling py_venv reached via `venv`; that venv also carries VirtualenvInfo.
-    venv = _single_target(getattr(ctx.rule.attr, "venv", None))
+    # Executable launcher rules (`py_binary`, `py_test`, `py_venv_exec`) route
+    # runtime srcs/deps onto a sibling py_venv reached via `venv`; that venv
+    # also carries VirtualenvInfo.
     if venv != None:
         if _PexClosureInfo in venv:
             wheels.append(venv[_PexClosureInfo].wheels)
@@ -272,8 +274,8 @@ def _py_python_pex_impl(ctx):
     binary = ctx.attr.binary
     binary_default = binary[DefaultInfo]
 
-    # py_venv_exec emits depset([launcher, main]) — the non-executable file is
-    # the Python entrypoint the launcher exec's.
+    # Executable launcher rules emit depset([launcher, main]) — the
+    # non-executable file is the Python entrypoint the launcher exec's.
     entrypoint_files = [f for f in binary_default.files.to_list() if f != binary_default.files_to_run.executable]
     if len(entrypoint_files) != 1:
         fail("py_pex_binary {}: expected exactly one entrypoint file in `binary` DefaultInfo.files, got {}".format(ctx.label, entrypoint_files))

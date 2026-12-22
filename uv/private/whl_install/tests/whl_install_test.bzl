@@ -4,7 +4,7 @@ load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("//py:defs.bzl", "py_test")
 load("//py/private:providers.bzl", "PyWheelsInfo")
-load("//py/private:wheel_layout.bzl", "derive_layout", "native_roots_for_segments")
+load("//py/private:wheel_layout.bzl", "derive_layout", "is_tagged_extension_module", "native_roots_for_segments")
 load("//py/tools/unpack:exclude_glob_test_vectors.bzl", "CACHE_SOURCE_VECTORS", "EXCLUDE_GLOB_VECTORS", "RECORD_PATH_EXCLUDE_VECTORS")
 load("//uv/private:source_built_wheel.bzl", "SourceBuiltWheelInfo")
 load("//uv/private/whl_install:metadata.bzl", "cache_source_path", "canonical_version", "data_directory_for", "data_scheme_segments", "data_segments_contained", "exclude_glob_matches", "metadata_directory_hint", "parse_console_script", "parse_exclude_glob", "parse_record", "parse_record_path", "record_path_excluded", "site_packages_segments")
@@ -319,6 +319,33 @@ def _native_roots_test_impl(ctx):
 
 native_roots_test = unittest.make(_native_roots_test_impl)
 
+def _tagged_extension_module_test_impl(ctx):
+    env = unittest.begin(ctx)
+    for name in [
+        "errors.cpython-312-darwin.so",
+        "_message.abi3.so",
+        "mod.cpython-313t-x86_64-linux-gnu.so",
+        "mod.pypy310-pp73-x86_64-linux-gnu.so",
+        "mod.cp312-win_amd64.pyd",
+        "mod.abi3.pyd",
+    ]:
+        asserts.true(env, is_tagged_extension_module(name), name)
+    for name in [
+        "native.so",
+        "native.pyd",
+        "libfoo.so.1",
+        "lib.abi3.so.1",
+        "native.cpython-312.dylib",
+        "native.dll",
+        "mod.py",
+        ".so",
+        "mod..so",
+    ]:
+        asserts.false(env, is_tagged_extension_module(name), name)
+    return unittest.end(env)
+
+tagged_extension_module_test = unittest.make(_tagged_extension_module_test_impl)
+
 def _derive_layout_test_impl(ctx):
     env = unittest.begin(ctx)
 
@@ -351,6 +378,22 @@ def _derive_layout_test_impl(ctx):
     asserts.equals(env, ["google/cloud", "google/cloud/aux"], layout.namespace_dirs)
     asserts.equals(env, ["google/cloud/storage"], layout.regular_roots)
     asserts.equals(env, ["foo.libs", "google", "google/cloud", "google/cloud/storage", "regular"], layout.native_roots)
+
+    companion = derive_layout([path.split("/") for path in [
+        "sqlglot/errors.cpython-312-darwin.so",
+        "sqlglot/parsers/mysql.cpython-312-darwin.so",
+        "sqlglot/trie__mypyc.cpython-312-darwin.so",
+        "sqlglotc-30.12.0.dist-info/RECORD",
+    ]])
+    asserts.equals(env, ["sqlglot"], companion.namespace_top_levels)
+    asserts.equals(env, [], companion.native_roots)
+
+    bundled = derive_layout([path.split("/") for path in [
+        "cryptography/__init__.py",
+        "cryptography/hazmat/bindings/_rust.abi3.so",
+        "cryptography.libs/libgcc_s-0cd532bd.so.1",
+    ]])
+    asserts.equals(env, ["cryptography", "cryptography.libs"], bundled.native_roots)
 
     empty = derive_layout([])
     for field in ["top_levels", "top_level_dirs", "namespace_top_levels", "namespace_entries", "namespace_dirs", "regular_roots", "native_roots"]:
@@ -1205,6 +1248,10 @@ def whl_install_suite():
     unittest.suite(
         "native_roots_tests",
         native_roots_test,
+    )
+    unittest.suite(
+        "tagged_extension_module_tests",
+        tagged_extension_module_test,
     )
     unittest.suite(
         "derive_layout_tests",

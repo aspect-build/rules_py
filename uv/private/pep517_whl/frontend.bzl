@@ -35,8 +35,8 @@ inheriting the client's.
 
 load("@rules_py_uv_host//:defs.bzl", "CURRENT_PLATFORM_LIBC", "CURRENT_PLATFORM_VERSION")
 
-_PLATFORM_LIBC_FLAG = str(Label("//uv/private/constraints/platform:platform_libc"))
-_PLATFORM_VERSION_FLAG = str(Label("//uv/private/constraints/platform:platform_version"))
+_PLATFORM_LIBC_FLAG = str(Label("//uv/private/constraints/platform/flags:platform_libc"))
+_PLATFORM_VERSION_FLAG = str(Label("//uv/private/constraints/platform/flags:platform_version"))
 
 def _reset_platform_flags_impl(settings, attr):
     if settings[_PLATFORM_LIBC_FLAG] == attr.libc and \

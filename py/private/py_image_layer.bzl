@@ -347,6 +347,8 @@ def _terminal_venv(ctx):
         return value[0] if len(value) == 1 else None
     return value
 
+_LAUNCHER_RULE_KINDS = ("py_binary", "py_test", "py_venv_exec", "py_venv_exec_test")
+
 def _collect_from_deps(ctx, provider):
     """Walk deps/data/actual/venv and return a list of provider values from each matching dep.
 
@@ -354,15 +356,16 @@ def _collect_from_deps(ctx, provider):
     (`--@rules_py//py:enable_lazy_deps`); they ship like any other dep.
     """
     results = []
-    for attr_name in ["deps", "data", "_lazy"]:
+    venv = _terminal_venv(ctx)
+    attr_names = ["data"] if venv != None and ctx.rule.kind in _LAUNCHER_RULE_KINDS else ["deps", "data", "_lazy"]
+    for attr_name in attr_names:
         for dep in getattr(ctx.rule.attr, attr_name, []):
             if provider in dep:
                 results.append(dep[provider])
 
-    # `py_venv_exec` (the rule the `py_binary` macro expands to) routes srcs /
-    # deps onto a sibling `py_venv` reached via the `venv` attr, so the aspect
-    # must hop through it to see the binary's actual dep closure.
-    venv = _terminal_venv(ctx)
+    # Executable launcher rules (`py_binary`, `py_test`, `py_venv_exec`) route
+    # runtime srcs / deps onto a sibling `py_venv` reached via the `venv` attr,
+    # so the aspect hops through it to see the binary's actual dep closure.
     if venv != None and provider in venv:
         results.append(venv[provider])
     actual = getattr(ctx.rule.attr, "actual", None)
@@ -434,7 +437,7 @@ def _build_pip_layers(ctx, plan, label, install_dir):
         all_patterns = [p for pats in subpath_for_this.values() for p in pats]
         for grp_name, patterns in subpath_for_this.items():
             codec = _codec_for(plan, grp_name)
-            tar_out = ctx.actions.declare_file("_pip_layer_{}{}".format(grp_name, codec.ext))
+            tar_out = ctx.actions.declare_file("{}_pip_layer_{}{}".format(ctx.label.name, grp_name, codec.ext))
             _run_tar_action(
                 ctx,
                 bsdtar,
@@ -450,7 +453,7 @@ def _build_pip_layers(ctx, plan, label, install_dir):
             layers.append(struct(tar = tar_out, group = grp_name))
 
         codec = _codec_for(plan, whole_group)
-        rest_tar = ctx.actions.declare_file("_pip_layer_tar" + codec.ext)
+        rest_tar = ctx.actions.declare_file("{}_pip_layer{}".format(ctx.label.name, codec.ext))
         _run_tar_action(
             ctx,
             bsdtar,
@@ -466,7 +469,7 @@ def _build_pip_layers(ctx, plan, label, install_dir):
         layers.append(struct(tar = rest_tar, group = whole_group))
     else:
         codec = _codec_for(plan, whole_group)
-        tar_out = ctx.actions.declare_file("_pip_layer_tar" + codec.ext)
+        tar_out = ctx.actions.declare_file("{}_pip_layer{}".format(ctx.label.name, codec.ext))
         _run_tar_action(
             ctx,
             bsdtar,

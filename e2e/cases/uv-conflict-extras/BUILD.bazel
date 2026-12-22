@@ -1,0 +1,53 @@
+load("@rules_py//py:defs.bzl", "py_test")
+
+py_test(
+    name = "with_old_test",
+    srcs = ["with_old_test.py"],
+    dep_group = "with-old",
+    main = "with_old_test.py",
+    python_version = "3.11",
+    deps = [
+        "@pypi_uv_conflict_extras//html5lib",
+        "@pypi_uv_conflict_extras//six",
+    ],
+)
+
+py_test(
+    name = "with_old_venv_test",
+    srcs = ["with_old_test.py"],
+    dep_group = "with-old",
+    expose_venv = True,
+    isolated = False,
+    main = "with_old_test.py",
+    python_version = "3.11",
+    deps = [
+        "@pypi_uv_conflict_extras//html5lib",
+        "@pypi_uv_conflict_extras//six",
+    ],
+)
+
+py_test(
+    name = "plain_test",
+    srcs = ["plain_test.py"],
+    dep_group = "plain",
+    main = "plain_test.py",
+    python_version = "3.11",
+    deps = [
+        "@pypi_uv_conflict_extras//html5lib",
+        "@pypi_uv_conflict_extras//six",
+    ],
+)
+
+py_test(
+    name = "plain_venv_test",
+    srcs = ["plain_test.py"],
+    dep_group = "plain",
+    expose_venv = True,
+    isolated = False,
+    main = "plain_test.py",
+    python_version = "3.11",
+    deps = [
+        "@pypi_uv_conflict_extras//html5lib",
+        "@pypi_uv_conflict_extras//six",
+    ],
+)

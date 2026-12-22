@@ -709,6 +709,196 @@ collect_activated_extras_conflict_platform_split_test = unittest.make(
     _collect_activated_extras_conflict_platform_split_test_impl,
 )
 
+def _conflict_extra_six_fixture():
+    """Two conflicting optional extras that lock six at different versions, as
+    `uv lock` writes it: a group reaches one fork through `forks[six-old]`
+    and the other through `html5lib`."""
+    project_data = {
+        "project": {
+            "name": "forks",
+            "optional-dependencies": {
+                "six-new": ["html5lib==1.1", "six==1.16.0"],
+                "six-old": ["html5lib==1.1", "six==1.15.0"],
+            },
+        },
+        "dependency-groups": {
+            "with-old": ["forks[six-old]"],
+            "plain": ["html5lib==1.1"],
+        },
+    }
+    old_edge = "extra == 'extra-5-forks-six-old'"
+    default_edge = "extra == 'extra-5-forks-six-new' or extra != 'extra-5-forks-six-old'"
+    lock_data = {
+        "conflicts": [[
+            {"package": "forks", "extra": "six-new"},
+            {"package": "forks", "extra": "six-old"},
+        ]],
+        "package": [
+            {
+                "name": "forks",
+                "version": "0.0.0",
+                "source": {"virtual": "."},
+                "dev-dependencies": {
+                    "with-old": [
+                        {"name": "forks"},
+                        {"name": "forks", "extra": ["six-old"], "marker": old_edge},
+                    ],
+                    "plain": [
+                        {"name": "html5lib", "version": "1.1"},
+                    ],
+                },
+            },
+        ],
+    }
+    forks = ("lock", "forks", "0.0.0", "__base__")
+    forks_old = ("lock", "forks", "0.0.0", "six-old")
+    html5lib = ("lock", "html5lib", "1.1", "__base__")
+    six_old = ("lock", "six", "1.15.0", "__base__")
+    six_new = ("lock", "six", "1.16.0", "__base__")
+    graph = {
+        forks: {},
+        forks_old: {html5lib: {"": 1}, six_old: {"": 1}},
+        html5lib: {
+            six_old: {old_edge: 1},
+            six_new: {default_edge: 1},
+        },
+        six_old: {},
+        six_new: {},
+    }
+    return struct(
+        project_data = project_data,
+        lock_data = lock_data,
+        graph = graph,
+        default_versions = {"forks": forks, "html5lib": html5lib},
+        package_versions = {
+            "forks": {"0.0.0": 1},
+            "html5lib": {"1.1": 1},
+            "six": {"1.15.0": 1, "1.16.0": 1},
+        },
+        six_old = six_old,
+        six_new = six_new,
+        html5lib = html5lib,
+    )
+
+def _collect_activated_extras_conflict_extra_fork_test_impl(ctx):
+    """A group that turns on a conflicting extra reaches that extra's fork, and only that one."""
+    env = unittest.begin(ctx)
+    fx = _conflict_extra_six_fixture()
+
+    _cfg_names, activated_extras = collect_activated_extras(
+        "//:pyproject.toml",
+        "lock",
+        fx.project_data,
+        fx.lock_data,
+        fx.default_versions,
+        fx.graph,
+        fx.package_versions,
+    )
+
+    def markers(dep, group):
+        return activated_extras.get(dep, {}).get(group, {}).get(dep)
+
+    asserts.equals(env, {"": 1}, markers(fx.six_old, "with-old"))
+    asserts.equals(env, None, markers(fx.six_new, "with-old"))
+
+    asserts.equals(env, {"": 1}, markers(fx.six_new, "plain"))
+    asserts.equals(env, None, markers(fx.six_old, "plain"))
+
+    return unittest.end(env)
+
+collect_activated_extras_conflict_extra_fork_test = unittest.make(
+    _collect_activated_extras_conflict_extra_fork_test_impl,
+)
+
+def _conflict_extra_six_project_fixture(group = None):
+    """The two extras of `_conflict_extra_six_fixture` with the fork of each one
+    and the default one resolving apart, reached from the main dependencies of
+    the project and, for `group`, from that dependency group."""
+    fx = _conflict_extra_six_fixture()
+    project = dict(fx.project_data["project"], dependencies = ["forks[six-old]"])
+    html5lib_locked = {"name": "html5lib", "version": "1.1"}
+    root = {k: v for k, v in fx.lock_data["package"][0].items() if k != "dev-dependencies"}
+    root["dependencies"] = [html5lib_locked]
+    project_data = {"project": project}
+    if group != None:
+        project_data["dependency-groups"] = {group: ["html5lib==1.1"]}
+        root["dev-dependencies"] = {group: [dict(html5lib_locked)]}
+    forks = ("lock", "forks", "0.0.0", "__base__")
+    six_default = ("lock", "six", "1.17.0", "__base__")
+    graph = dict(fx.graph)
+    graph[forks] = {fx.html5lib: {"": 1}}
+    graph[fx.html5lib] = {
+        fx.six_old: {"extra == 'extra-5-forks-six-old'": 1},
+        fx.six_new: {"extra == 'extra-5-forks-six-new'": 1},
+        six_default: {"extra != 'extra-5-forks-six-new' and extra != 'extra-5-forks-six-old'": 1},
+    }
+    graph[six_default] = {}
+    return struct(
+        project_data = project_data,
+        lock_data = dict(fx.lock_data, package = [root]),
+        graph = graph,
+        default_versions = fx.default_versions,
+        package_versions = dict(fx.package_versions, six = {"1.15.0": 1, "1.16.0": 1, "1.17.0": 1}),
+        six_old = fx.six_old,
+        six_new = fx.six_new,
+        six_default = six_default,
+    )
+
+def _collect_activated_extras_of(fx, configuration, **kwargs):
+    """Returns the markers each dependency of `fx` is reached under in `configuration`."""
+    _cfg_names, activated_extras = collect_activated_extras(
+        "//:pyproject.toml",
+        "lock",
+        fx.project_data,
+        fx.lock_data,
+        fx.default_versions,
+        fx.graph,
+        fx.package_versions,
+        **kwargs
+    )
+
+    def markers(dep):
+        return activated_extras.get(dep, {}).get(configuration, {}).get(dep)
+
+    return markers
+
+def _collect_activated_extras_conflict_project_extra_test_impl(ctx):
+    """A project without dependency groups reaches the fork of the extra its main dependencies turn on."""
+    env = unittest.begin(ctx)
+    fx = _conflict_extra_six_project_fixture()
+    markers = _collect_activated_extras_of(fx, "forks")
+
+    asserts.equals(env, {"": 1}, markers(fx.six_old))
+    asserts.equals(env, None, markers(fx.six_new))
+    asserts.equals(env, None, markers(fx.six_default))
+
+    return unittest.end(env)
+
+collect_activated_extras_conflict_project_extra_test = unittest.make(
+    _collect_activated_extras_conflict_project_extra_test_impl,
+)
+
+def _collect_activated_extras_conflict_project_dependencies_test_impl(ctx):
+    """A group turns on the extras of `project.dependencies` only while it includes them."""
+    env = unittest.begin(ctx)
+    fx = _conflict_extra_six_project_fixture("tools")
+
+    with_project = _collect_activated_extras_of(fx, "tools")
+    asserts.equals(env, {"": 1}, with_project(fx.six_old))
+    asserts.equals(env, None, with_project(fx.six_new))
+    asserts.equals(env, None, with_project(fx.six_default))
+
+    own_only = _collect_activated_extras_of(fx, "tools", include_project_dependencies = False)
+    asserts.equals(env, None, own_only(fx.six_old))
+    asserts.equals(env, None, own_only(fx.six_new))
+    asserts.equals(env, {"": 1}, own_only(fx.six_default))
+
+    return unittest.end(env)
+
+collect_activated_extras_conflict_project_dependencies_test = unittest.make(
+    _collect_activated_extras_conflict_project_dependencies_test_impl,
+)
+
 def _collect_activated_extras_normalized_group_name_test_impl(ctx):
     env = unittest.begin(ctx)
 
@@ -907,6 +1097,9 @@ def projectfile_test_suite():
         collect_activated_extras_clause_rendering_collision_test,
         collect_activated_extras_conflict_groups_test,
         collect_activated_extras_conflict_platform_split_test,
+        collect_activated_extras_conflict_extra_fork_test,
+        collect_activated_extras_conflict_project_extra_test,
+        collect_activated_extras_conflict_project_dependencies_test,
         collect_activated_extras_normalized_group_name_test,
         collect_activated_extras_conflict_virtual_root_test,
         collect_activated_extras_conflict_no_dep_groups_test,

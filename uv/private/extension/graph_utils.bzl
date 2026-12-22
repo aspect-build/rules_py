@@ -317,8 +317,8 @@ def activate_extras(marker_graph, activated_extras, cfg, conflict = None):
     - Merges all active extras into their base packages (add deps)
     - Translates all deps on extras to deps on the base package
     - Removes all extras pesudo-packages
-    - Decides uv's conflict-routing markers for the configuration's group,
-      dropping the edges uv never takes while that group is active
+    - Decides uv's conflict-routing markers for the configuration, dropping
+      the edges uv never takes while it is active
 
     Args:
         marker_graph: The unconfigured marker graph.

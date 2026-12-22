@@ -1,0 +1,8 @@
+uv = use_extension("@rules_py//uv:extensions.bzl", "uv")
+uv.declare_hub(hub_name = "pypi_uv_conflict_extras")
+uv.project(
+    hub_name = "pypi_uv_conflict_extras",
+    lock = "//uv-conflict-extras:uv.lock",
+    pyproject = "//uv-conflict-extras:pyproject.toml",
+)
+use_repo(uv, "project__forks", "pypi_uv_conflict_extras")
