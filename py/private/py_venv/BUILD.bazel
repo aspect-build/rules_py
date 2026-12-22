@@ -49,7 +49,15 @@ bzl_library(
     deps = [
         ":toolchains_resolver",
         ":virtuals_resolvers",
+        ":windows_launcher",
+        "//py/private/toolchain:types",
     ],
+)
+
+bzl_library(
+    name = "windows_launcher",
+    srcs = ["windows_launcher.bzl"],
+    deps = ["@hermetic_launcher//launcher:lib_bzl"],
 )
 
 bzl_library(
@@ -63,6 +71,7 @@ bzl_library(
     srcs = ["py_venv_exec.bzl"],
     deps = [
         ":types",
+        ":windows_launcher",
         "//py/private:import_dirs_info",
         "//py/private:lazy_graph",
         "//py/private:py_info",
@@ -95,6 +104,7 @@ bzl_library(
         "@bazel_lib//lib:expand_make_vars",
         "@bazel_lib//lib:paths",
         "@bazel_skylib//rules:common_settings",
+        "@hermetic_launcher//launcher:lib_bzl",
     ],
 )
 

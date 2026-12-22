@@ -322,6 +322,9 @@ The following platforms are registered by default:
 | `aarch64-pc-windows-msvc`    | Windows       | ARM64        |
 | `i686-pc-windows-msvc`       | Windows       | x86 (32-bit) |
 
+`py_binary`, `py_test` and `py_venv` can't target 32-bit Windows, since
+hermetic_launcher has no launcher for it.
+
 Not all Python versions are available on all platforms. Unavailable combinations
 are silently skipped during toolchain resolution.
 

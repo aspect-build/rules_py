@@ -1171,7 +1171,7 @@ class StabilizeSbomsTest(unittest.TestCase):
 
 
 class ShortInterpreterTest(unittest.TestCase):
-    LONG_EXECUTABLE = "C:/" + "d/" * 130 + "python.exe"
+    LONG_EXECUTABLE = "C:/tool.runfiles/" + "d/" * 130 + "python.exe"
 
     def _short_interpreter(self, env: dict[str, str], tmpdir: str, executable: str, base_executable: str) -> str:
         return build_helper._short_interpreter(
@@ -1180,7 +1180,22 @@ class ShortInterpreterTest(unittest.TestCase):
 
     def test_short_executable_is_kept(self) -> None:
         env: dict[str, str] = {}
-        self.assertEqual(self._short_interpreter(env, "/unused", "C:/py/venv/python.exe", "C:/py/python.exe"), "C:/py/venv/python.exe")
+        executable = "C:/tool.runfiles/venv/python.exe"
+        self.assertEqual(self._short_interpreter(env, "/unused", executable, "C:/py/python.exe"), executable)
+        self.assertEqual(env, {})
+
+    def test_without_a_runfiles_tree_falls_back_to_the_base_interpreter(self) -> None:
+        base_executable = "C:/a/longer/path/to/python.exe"
+        with tempfile.TemporaryDirectory() as tmp:
+            for executable in ("C:/out/venv/python.exe", "C:\\out\\venv\\python.exe"):
+                env = {"PATH": "/venv/bin"}
+                self.assertEqual(self._short_interpreter(env, tmp, executable, base_executable), base_executable)
+                self.assertEqual(env["PATH"], os.pathsep.join(["C:/a/longer/path/to", "/venv/bin"]))
+                self.assertIn("/venv/site-packages", env["PYTHONPATH"].split(os.pathsep))
+
+    def test_base_interpreter_without_a_runfiles_tree_is_kept(self) -> None:
+        env: dict[str, str] = {}
+        self.assertEqual(self._short_interpreter(env, "/unused", "C:/py/python.exe", "C:/py/python.exe"), "C:/py/python.exe")
         self.assertEqual(env, {})
 
     def test_long_executable_is_kept_without_a_shorter_base_interpreter(self) -> None:
