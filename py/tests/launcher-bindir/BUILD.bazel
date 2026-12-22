@@ -1,0 +1,60 @@
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
+load("//py:defs.bzl", "py_binary", "py_test")
+load(":launcher_bindir_test.bzl", "freethreaded_launcher_bindir_test", "launcher_bindir_test", "output_roots_probe")
+
+package(default_testonly = True)
+
+write_file(
+    name = "reference",
+    out = "reference.txt",
+    content = [""],
+    tags = ["manual"],
+)
+
+py_binary(
+    name = "unpinned_bin",
+    srcs = ["main.py"],
+    main = "main.py",
+    tags = ["manual"],
+)
+
+py_test(
+    name = "unpinned_test",
+    srcs = ["main.py"],
+    main = "main.py",
+    tags = ["manual"],
+)
+
+output_roots_probe(
+    name = "unpinned_bin_roots",
+    launcher = ":unpinned_bin",
+    reference = ":reference",
+    tags = ["manual"],
+)
+
+output_roots_probe(
+    name = "unpinned_test_roots",
+    launcher = ":unpinned_test",
+    reference = ":reference",
+    tags = ["manual"],
+)
+
+launcher_bindir_test(
+    name = "unpinned_bin_bindir_test",
+    target_under_test = ":unpinned_bin_roots",
+)
+
+launcher_bindir_test(
+    name = "unpinned_test_bindir_test",
+    target_under_test = ":unpinned_test_roots",
+)
+
+freethreaded_launcher_bindir_test(
+    name = "unpinned_bin_freethreaded_bindir_test",
+    target_under_test = ":unpinned_bin_roots",
+)
+
+freethreaded_launcher_bindir_test(
+    name = "unpinned_test_freethreaded_bindir_test",
+    target_under_test = ":unpinned_test_roots",
+)
