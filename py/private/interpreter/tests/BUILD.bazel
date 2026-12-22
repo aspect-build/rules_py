@@ -48,7 +48,6 @@ write_file(
         "//uv/private/constraints/platform/flags:platform_libc",
         "",
     ],
-    newline = "unix",
 )
 
 sh_test(
