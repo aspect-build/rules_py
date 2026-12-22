@@ -797,6 +797,10 @@ def _source_destination(sp, strip_prefix, root, executable_dsts):
         return _apply_strip_prefix(sp, sp, root)
     return "./app.runfiles/_main/" + sp
 
+def _runfiles_destination(path):
+    """Destination of a workspace-relative runfiles path, ignoring any strip remap."""
+    return _source_destination(path, "", "/", {})
+
 # mtree escapes spaces as \040; must stay byte-identical between row emitters
 # and the skip/chmod path sets or awk's set matching silently misses.
 # modify_mtree.awk keeps a `type=link` row carrying this keyword as it is and
@@ -806,13 +810,7 @@ _LITERAL_LINK_MARKER = "rules_py_literal_link=1"
 def _encode_mtree_path(path):
     return path.replace(" ", "\\040")
 
-def _mtree_entry_at(
-        f,
-        dst,
-        mode = "0644",
-        maybe_symlink = False,
-        owner = "0",
-        group = "0"):
+def _mtree_entry_at(f, dst, mode = "0644", maybe_symlink = False, owner = "0", group = "0"):
     # `f.is_symlink` emits `type=link` (awk readlinks once); `maybe_symlink=True`
     # emits `type=file content=` (awk readlinks to detect repo-rule-staged
     # symlinks); default emits `type=file contents=` which skips awk entirely.
@@ -846,39 +844,18 @@ def _file_to_mtree_entry(
         owner = "0",
         group = "0"):
     dst = _source_destination(f.short_path, strip_prefix, root, executable_dsts)
-    return _mtree_entry_at(
-        f,
-        dst,
-        mode = mode,
-        maybe_symlink = maybe_symlink,
-        owner = owner,
-        group = group,
-    )
+    return _mtree_entry_at(f, dst, mode, maybe_symlink, owner, group)
 
-def _runfiles_symlink_to_mtree(entry, dir_expander, maybe_symlink, owner = "0", group = "0"):
-    """Format a runfiles symlink target (file, symlink, or tree artifact) as mtree rows."""
+def _runfiles_symlink_to_mtree(entry, dir_expander, owner, group):
+    # No `maybe_symlink`: an on-disk relative link would dangle at the entry's
+    # own path, so its bytes ship instead. Declared symlinks stay links.
     f = entry.file
     if f.is_directory:
-        prefix = f.path + "/"
         return [
-            _mtree_entry_at(
-                child,
-                entry.dst + "/" + child.path[len(prefix):],
-                mode = "0755",
-                maybe_symlink = maybe_symlink,
-                owner = owner,
-                group = group,
-            )
+            _mtree_entry_at(child, entry.dst + child.path[len(f.path):], "0755", owner = owner, group = group)
             for child in dir_expander.expand(f)
         ]
-    return _mtree_entry_at(
-        f,
-        entry.dst,
-        mode = "0755",
-        maybe_symlink = maybe_symlink,
-        owner = owner,
-        group = group,
-    )
+    return _mtree_entry_at(f, entry.dst, "0755", owner = owner, group = group)
 
 def _source_file_to_mtree(
         f,
@@ -922,7 +899,7 @@ def _source_file_to_mtree(
         ),
     ]
 
-def _user_file_to_mtree(f, dir_expander, owner = "0", group = "0"):
+def _user_file_to_mtree(f, dir_expander, owner = "0", group = "0", mode = "0644"):
     # Rule-level groups may contain declared symlinks that File.is_symlink
     # doesn't expose, so every grouped file needs the readlink fallback.
     # Source-closure files get 0755 via the tar action's chmod set.
@@ -931,7 +908,7 @@ def _user_file_to_mtree(f, dir_expander, owner = "0", group = "0"):
             _file_to_mtree_entry(child, "0755", maybe_symlink = True, owner = owner, group = group)
             for child in dir_expander.expand(f)
         ]
-    return _file_to_mtree_entry(f, "0644", maybe_symlink = True, owner = owner, group = group)
+    return _file_to_mtree_entry(f, mode, maybe_symlink = True, owner = owner, group = group)
 
 def _should_skip_pkg_path(p):
     return (
@@ -1100,32 +1077,22 @@ def _declare_symlink_mapping(ctx, mappings, inputs):
     )
     return mapping_out
 
-def _run_tar_action(ctx, bsdtar, bsdtar_files, tar_out, files_depset, map_each, codec, reqs, mnemonic, progress_msg, symlink_mappings = None, skip_files = None, chmod_files = None, runfiles_symlinks = None, runfiles_symlink_map = None):
+def _run_tar_action(ctx, bsdtar, bsdtar_files, tar_out, files_depset, map_each, codec, reqs, mnemonic, progress_msg, symlink_mappings = None, skip_files = None, chmod_files = None, runfiles_symlinks = None):
     # mtree (param file) → gawk (readlinks `type=link`/`type=file content=`
     # rows; `contents=` rows pass through; END buffers, asort-sorts, and
     # writes the sorted mtree to a file) → bsdtar consumes the file.
     # No shell wrapper, no `sort` host dep.
+    input_files = files_depset
     mtree_args = ctx.actions.args()
     mtree_args.set_param_file_format("multiline")
     mtree_args.use_param_file("%s", use_always = True)
     mtree_args.add("#mtree")
+    if runfiles_symlinks:
+        input_files = depset(transitive = [files_depset, runfiles_symlinks.files])
+        mtree_args.add("#runfiles-symlinks")
+        mtree_args.add_all(runfiles_symlinks.entries, map_each = runfiles_symlinks.map_each, expand_directories = False, allow_closure = True)
+        mtree_args.add("#source")
     mtree_args.add_all(files_depset, map_each = map_each, expand_directories = False, allow_closure = True)
-    if runfiles_symlinks != None:
-        if runfiles_symlinks.canonical:
-            mtree_args.add_all(
-                runfiles_symlinks.canonical,
-                map_each = runfiles_symlink_map,
-                expand_directories = False,
-                allow_closure = True,
-            )
-        if runfiles_symlinks.remapped:
-            mtree_args.add("#end-source")
-            mtree_args.add_all(
-                runfiles_symlinks.remapped,
-                map_each = runfiles_symlink_map,
-                expand_directories = False,
-                allow_closure = True,
-            )
 
     awk_script = ctx.file._awk_script
     awk = ctx.executable._awk
@@ -1137,11 +1104,7 @@ def _run_tar_action(ctx, bsdtar, bsdtar_files, tar_out, files_depset, map_each, 
     # Skip drops matching source rows; chmod forces them to 0755. Entries are
     # path strings only, so the referenced files are never action inputs.
     gawk_arguments = [gawk_args]
-    gawk_inputs = [files_depset]
-    tar_inputs = [files_depset, bsdtar_files.files]
-    if runfiles_symlinks != None and runfiles_symlinks.files != None:
-        gawk_inputs.append(runfiles_symlinks.files)
-        tar_inputs.append(runfiles_symlinks.files)
+    gawk_inputs = [input_files]
     next_argind = 1
     if skip_files != None:
         gawk_args.add("-v", str(next_argind), format = "skip_argind=%s")
@@ -1183,7 +1146,7 @@ def _run_tar_action(ctx, bsdtar, bsdtar_files, tar_out, files_depset, map_each, 
     tar_args.add(sorted_mtree, format = "@%s")
     ctx.actions.run(
         executable = bsdtar.binary,
-        inputs = depset(direct = [sorted_mtree], transitive = tar_inputs),
+        inputs = depset(direct = [sorted_mtree], transitive = [input_files, bsdtar_files.files]),
         outputs = [tar_out],
         arguments = [tar_args],
         # bsdtar spawns a custom compressor from the execroot.
@@ -1230,7 +1193,7 @@ def _rule_codec_for(ctx, rule_codecs, plan, group_name):
         return make_codec(DEFAULT_ALGORITHM, ctx.attr.group_compress_levels[group_name])
     return plan.default_codec
 
-def _declare_group_tar(ctx, rule_codecs, plan, bsdtar, bsdtar_files, out_basename, group_name, files, map_each, progress, symlink_mappings = None, skip_files = None, chmod_files = None, runfiles_symlinks = None, runfiles_symlink_map = None):
+def _declare_group_tar(ctx, rule_codecs, plan, bsdtar, bsdtar_files, out_basename, group_name, files, map_each, progress, symlink_mappings = None, skip_files = None, chmod_files = None, runfiles_symlinks = None):
     codec = _rule_codec_for(ctx, rule_codecs, plan, group_name)
     tar_out = ctx.actions.declare_file(out_basename + codec.ext)
     reqs = _parse_exec_requirements(ctx.attr.group_execution_requirements.get(group_name, []))
@@ -1249,72 +1212,52 @@ def _declare_group_tar(ctx, rule_codecs, plan, bsdtar, bsdtar_files, out_basenam
         skip_files = skip_files,
         chmod_files = chmod_files,
         runfiles_symlinks = runfiles_symlinks,
-        runfiles_symlink_map = runfiles_symlink_map,
     )
     return tar_out
 
-def _collect_runfiles_symlinks(binaries, workspace_name, strip_prefix, root, executable_dsts, has_rule_groups):
-    """Collect deduplicated runfiles root_symlinks and symlinks across binaries.
+def _collect_runfiles_symlinks(binaries, source_dst, map_each):
+    """The `symlinks` and `root_symlinks` runfiles entries the default layer adds.
 
-    Entries whose destination matches their target file's canonical layer
-    destination stay in `canonical` (subject to the source tar's skip set);
-    entries mapped to a different destination go to `remapped` (emitted after
-    `#end-source` so cross-layer skip sets never drop them).
+    Overlaps within a binary resolve as in Bazel's runfiles tree: `root_symlinks`
+    beat ordinary files, which beat `symlinks`, and the last entry wins.
+
+    Args:
+        binaries: the image's binaries.
+        source_dst: function from a short_path to its destination in the source layer.
+        map_each: formats one entry as mtree rows.
+
+    Returns:
+        struct(entries, files, map_each), or None without entries.
     """
-    seen_pairs = set()
-    dst_targets = {}
-    exe_dst_paths = {}
-    ws_prefix = "./app.runfiles/" + workspace_name + "/"
-    for binary in binaries:
-        exe = binary[DefaultInfo].files_to_run.executable
-        if exe != None:
-            exe_dst_paths[_source_destination(exe.short_path, strip_prefix, root, executable_dsts)] = exe.path
-            exe_rf_dst = "./app.runfiles/" + exe.short_path[3:] if exe.short_path.startswith("../") else ws_prefix + exe.short_path
-            exe_dst_paths[exe_rf_dst] = exe.path
-    has_conflict = False
-    canonical = []
-    remapped = []
-    files = []
+    entries = {}
     for binary in binaries:
         runfiles = binary[DefaultInfo].default_runfiles
-        for prefix, entries in (("./app.runfiles/", runfiles.root_symlinks), (ws_prefix, runfiles.symlinks)):
-            if not entries:
+        by_dst = {}
+        for entry in runfiles.symlinks.to_list():
+            by_dst[_runfiles_destination(entry.path)] = entry.target_file
+        roots = {"./app.runfiles/" + entry.path: entry.target_file for entry in runfiles.root_symlinks.to_list()}
+        if not by_dst and not roots:
+            continue
+        for f in runfiles.files.to_list():
+            dst = _runfiles_destination(f.short_path)
+            if dst not in by_dst and dst not in roots:
                 continue
-            for entry in entries.to_list():
-                rel = entry.path.strip("/")
-                if not rel:
-                    continue
-                target_file = entry.target_file
-                dst = prefix + rel
-                pair = (dst, target_file.path)
-                if pair in seen_pairs:
-                    continue
-                seen_pairs.add(pair)
-                prev_path = dst_targets.get(dst)
-                if prev_path == None:
-                    dst_targets[dst] = target_file.path
-                elif prev_path != target_file.path:
-                    has_conflict = True
-                exe_path = exe_dst_paths.get(dst)
-                if exe_path != None and exe_path != target_file.path:
-                    has_conflict = True
-                files.append(target_file)
-                item = struct(dst = dst, file = target_file)
-                source_dst = _source_destination(target_file.short_path, strip_prefix, root, executable_dsts)
-                matches_unstripped_layer_dst = (
-                    has_rule_groups and
-                    dst == _source_destination(target_file.short_path, "", "/", {})
-                )
-                is_canonical = dst == source_dst or matches_unstripped_layer_dst
-                if is_canonical:
-                    canonical.append(item)
-                else:
-                    remapped.append(item)
+
+            # An entry for the file itself matters only if a strip remap moves it.
+            shipped = source_dst(f.short_path) == dst
+            if by_dst.get(dst) != f or shipped:
+                by_dst.pop(dst, None)
+            if roots.get(dst) == f and shipped:
+                roots.pop(dst)
+        by_dst.update(roots)
+        for dst, f in by_dst.items():
+            entries[(dst, f)] = struct(dst = dst, file = f)
+    if not entries:
+        return None
     return struct(
-        canonical = canonical,
-        remapped = remapped,
-        files = depset(files) if files else None,
-        has_conflict = has_conflict,
+        entries = entries.values(),
+        files = depset([entry.file for entry in entries.values()]),
+        map_each = map_each,
     )
 
 def _image_precompile_mode(binaries):
@@ -1505,8 +1448,18 @@ def _py_image_layer_impl(ctx):
     if repo_mapping != None:
         layer_sources.append(depset([repo_mapping]))
     source_files = depset(transitive = layer_sources)
+    runfiles_symlinks = _collect_runfiles_symlinks(
+        binaries,
+        lambda sp: _source_destination(sp, strip_prefix, root, executable_dsts),
+        lambda e, d: _runfiles_symlink_to_mtree(e, d, owner, group),
+    )
+    runfiles_symlink_sets = [(runfiles_symlinks.entries, runfiles_symlinks.map_each)] if runfiles_symlinks else []
+    runfiles_symlink_files = [runfiles_symlinks.files] if runfiles_symlinks else []
+
+    # Entries ship as 0755, so a group shipping the same file must agree.
+    entry_paths = set([entry.file.path for entry in runfiles_symlinks.entries] if runfiles_symlinks else [])
     rule_group_map = lambda f, d: (
-        source_map(f, d) if f.short_path in executable_dsts else _user_file_to_mtree(f, d, owner, group)
+        source_map(f, d) if f.short_path in executable_dsts else _user_file_to_mtree(f, d, owner, group, "0755" if f.path in entry_paths else "0644")
     )
 
     # Interpreter tars are declared at the configured toolchain, so identical
@@ -1527,41 +1480,15 @@ def _py_image_layer_impl(ctx):
     )
     source_exclusion_files = [files for files, _ in owned_sets]
 
-    runfiles_symlinks = _collect_runfiles_symlinks(
-        binaries,
-        ctx.workspace_name,
-        strip_prefix,
-        root,
-        executable_dsts,
-        bool(rule_group_files),
-    )
-    runfiles_symlink_map = lambda e, d: _runfiles_symlink_to_mtree(
-        e,
-        d,
-        source_maybe_symlink,
-        owner,
-        group,
-    )
-
     # Each source-owned tier may contain a symlink whose target is emitted by
     # another tier. Share destination-only rows so every tar can rewrite those
     # links without copying the target bytes into that tar.
     symlink_mappings = None
     if rule_group_files or first_party_reference_files:
-        symlink_mapping_sets = []
-        symlink_mapping_inputs = []
-        if runfiles_symlinks.canonical:
-            symlink_mapping_sets.append((runfiles_symlinks.canonical, runfiles_symlink_map))
-        if runfiles_symlinks.remapped:
-            symlink_mapping_sets.append((runfiles_symlinks.remapped, runfiles_symlink_map))
-        if runfiles_symlinks.files != None:
-            symlink_mapping_inputs.append(runfiles_symlinks.files)
-        symlink_mapping_sets.extend([(source_files, source_map)] + owned_sets)
-        symlink_mapping_inputs.extend([source_files] + source_exclusion_files)
         symlink_mappings = _declare_symlink_mapping(
             ctx,
-            symlink_mapping_sets,
-            inputs = symlink_mapping_inputs,
+            runfiles_symlink_sets + [(source_files, source_map)] + owned_sets,
+            inputs = runfiles_symlink_files + [source_files] + source_exclusion_files,
         )
 
     for group_name, files in rule_groups:
@@ -1685,7 +1612,6 @@ def _py_image_layer_impl(ctx):
         symlink_mappings,
         skip_files = source_skip_files,
         runfiles_symlinks = runfiles_symlinks,
-        runfiles_symlink_map = runfiles_symlink_map,
     )
     all_tars.append(source_tar)
 
@@ -1700,14 +1626,7 @@ def _py_image_layer_impl(ctx):
 
     validation_inputs = [pkg.files for pkg in ungrouped_pkgs]
     validation_arguments = [validation_args]
-    needs_mtree_validation = (
-        len(binaries) > 1 or
-        bool(launcher_dir) or
-        bool(strip_prefix) or
-        root != "/app" or
-        runfiles_symlinks.has_conflict
-    )
-    if needs_mtree_validation:
+    if len(binaries) > 1 or launcher_dir or strip_prefix or root != "/app":
         # Validate expanded rows whenever source destinations can be shared or remapped.
         # TreeArtifact roots can contain disjoint versioned children, so only
         # the production mappers' expanded destinations are authoritative.
@@ -1716,32 +1635,16 @@ def _py_image_layer_impl(ctx):
         mtree_args.use_param_file("%s", use_always = True)
         mtree_args.add("#mtree")
         mtree_args.add_all(source_files, map_each = source_map, expand_directories = False, allow_closure = True)
-        if runfiles_symlinks.canonical:
-            mtree_args.add_all(
-                runfiles_symlinks.canonical,
-                map_each = runfiles_symlink_map,
-                expand_directories = False,
-                allow_closure = True,
-            )
 
         # --skip applies only to the source rows above; owning-layer rows
         # below stay visible for collision checks.
         mtree_args.add("#end-source")
-        if runfiles_symlinks.remapped:
-            mtree_args.add_all(
-                runfiles_symlinks.remapped,
-                map_each = runfiles_symlink_map,
-                expand_directories = False,
-                allow_closure = True,
-            )
-        for files, map_each in owned_sets:
+        for files, map_each in runfiles_symlink_sets + owned_sets:
             mtree_args.add_all(files, map_each = map_each, expand_directories = False, allow_closure = True)
         validation_args.add("--mtree")
         validation_arguments.append(mtree_args)
 
-        validation_inputs.append(source_files)
-        if runfiles_symlinks.files != None:
-            validation_inputs.append(runfiles_symlinks.files)
+        validation_inputs.extend([source_files] + runfiles_symlink_files)
         if source_skip_files:
             validation_skip_args = _path_set_args(ctx, [source_skip_files])
             validation_flag_args = ctx.actions.args()

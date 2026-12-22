@@ -1,6 +1,7 @@
 """Verify runfiles root_symlinks and symlinks survive py_image_layer packaging."""
 
 import argparse
+import glob
 import os
 import subprocess
 import tarfile
@@ -136,14 +137,88 @@ def _check_multi(paths: list[str]) -> None:
             raise AssertionError("expected 1 entry for {!r} in multi-binary default layer, found {}".format(expected, count))
 
 
+def _extract(paths: list[str], dest: str) -> None:
+    """Apply every layer; `$(rootpaths)` does not keep the rule's order."""
+    for path in paths:
+        with tarfile.open(path, "r:*") as archive:
+            for member in archive.getmembers():
+                if ".." in member.name.split("/"):
+                    raise AssertionError("layer path escapes its parent: {!r}".format(member.name))
+            archive.extractall(dest)
+
+
+def _assert_contents(root: str, expected: dict[str, str]) -> None:
+    for name, content in expected.items():
+        with open(os.path.join(root, name)) as fh:
+            actual = fh.read().strip()
+        if actual != content:
+            raise AssertionError("unexpected bytes at {!r}: {!r} != {!r}".format(name, actual, content))
+
+
+def _assert_tool_runs(runfiles: str) -> None:
+    tool = os.path.join(runfiles, "_main/py/tests/image-layer-runfiles-symlinks/tool.sh")
+    output = subprocess.check_output([tool], text=True)
+    if output != "tool-ran\n":
+        raise AssertionError("unexpected tool output: {!r}".format(output))
+
+
+def _check_grouped_tool(paths: list[str]) -> None:
+    """A grouped file that is also an entry passes validation and stays executable."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        _extract(paths, tmpdir)
+        _assert_tool_runs(os.path.join(tmpdir, "app.runfiles"))
+
+
+def _check_overlap(paths: list[str]) -> None:
+    """Overlaps resolve as in Bazel's runfiles tree: root_symlinks, files, symlinks."""
+    package = "_main/py/tests/image-layer-runfiles-symlinks/"
+    with tempfile.TemporaryDirectory() as tmpdir:
+        _extract(paths, tmpdir)
+        runfiles = os.path.join(tmpdir, "app.runfiles")
+        _assert_contents(
+            runfiles,
+            {
+                package + "a_ordinary.txt": "ordinary",
+                package + "dup.txt": "canonical-payload",
+                package + "grouped.txt": "from-root-symlinks",
+                "_main/overlap.txt": "from-root-symlinks",
+                "aliases/link.txt": "linked-payload",
+            },
+        )
+        if os.path.exists(os.path.join(runfiles, package + "overlap_app")):
+            raise AssertionError("a symlinks entry replaced the launcher")
+        if not glob.glob(os.path.join(runfiles, "*bazel_skylib*", "LICENSE")):
+            raise AssertionError("external entry missing from the runfiles root")
+        _assert_tool_runs(runfiles)
+
+
+def _check_stripped(paths: list[str]) -> None:
+    """An entry keeps its runfiles path when strip_prefix moves the file itself."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        _extract(paths, tmpdir)
+        _assert_contents(
+            tmpdir,
+            {
+                "app/lib.py": "X = 1",
+                "app.runfiles/_main/py/tests/image-layer-runfiles-symlinks/lib.py": "X = 1",
+            },
+        )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--mode", choices=["single", "multi"], required=True)
+    parser.add_argument("--mode", choices=["single", "multi", "grouped_tool", "overlap", "stripped"], required=True)
     parser.add_argument("archives", nargs="+")
     args = parser.parse_args()
     tar_paths = [p for p in args.archives if ".tar" in p and not p.endswith(".mtree")]
     if args.mode == "single":
         _check_single(tar_paths)
+    elif args.mode == "grouped_tool":
+        _check_grouped_tool(tar_paths)
+    elif args.mode == "overlap":
+        _check_overlap(tar_paths)
+    elif args.mode == "stripped":
+        _check_stripped(tar_paths)
     else:
         _check_multi(tar_paths)
 

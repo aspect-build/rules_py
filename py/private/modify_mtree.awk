@@ -152,9 +152,17 @@ function replace_metadata_field(row, pattern, replacement) {
         next
     }
 
-    if ($0 == "#end-source") {
-        skip_ended = 1
+    # Runfiles symlink entries come first. They own their destination, and the
+    # skip set (files other layers ship elsewhere) does not apply to them.
+    if ($0 == "#runfiles-symlinks" || $0 == "#source") {
+        in_entries = ($0 == "#runfiles-symlinks")
         next
+    }
+    if ($1 in claimed) {
+        next
+    }
+    if (in_entries) {
+        claimed[$1] = 1
     }
 
     # A link Starlark already knows (an interpreter symlink its repository
@@ -164,7 +172,7 @@ function replace_metadata_field(row, pattern, replacement) {
         next
     }
 
-    if (skip_argind && !skip_ended && source_path != "" && path_in_set(source_path, skip_set, skip_dirs)) {
+    if (skip_argind && !in_entries && source_path != "" && path_in_set(source_path, skip_set, skip_dirs)) {
         next
     }
 
@@ -311,8 +319,6 @@ END {
     }
     asort(out_lines)
     for (i = 1; i <= n; i++) {
-        if (i == 1 || out_lines[i] != out_lines[i - 1]) {
-            print out_lines[i] > outfile
-        }
+        print out_lines[i] > outfile
     }
 }

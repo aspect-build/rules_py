@@ -58,36 +58,32 @@ runfiles_symlinks_fixture = rule(
     doc = "Exports files, a tree artifact, and a declared symlink via runfiles symlinks/root_symlinks.",
 )
 
-def _conflicting_runfiles_symlinks_impl(ctx):
-    """Map the same destination through root_symlinks and symlinks to two distinct files."""
-    first = ctx.actions.declare_file(ctx.label.name + "_first.txt")
-    second = ctx.actions.declare_file(ctx.label.name + "_second.txt")
-    ctx.actions.write(first, "first\n")
-    ctx.actions.write(second, "second\n")
-    return [DefaultInfo(
-        runfiles = ctx.runfiles(
-            root_symlinks = {ctx.workspace_name + "/conflict/file.txt": first},
-            symlinks = {"conflict/file.txt": second},
-        ),
-    )]
+def _runfiles_entries_impl(ctx):
+    """Map each target's file to a runfiles path; an empty path means its short_path."""
+    symlinks, root_symlinks = [
+        {path or target.files.to_list()[0].short_path: target.files.to_list()[0] for target, path in attr.items()}
+        for attr in (ctx.attr.symlinks, ctx.attr.root_symlinks)
+    ]
+    return [DefaultInfo(runfiles = ctx.runfiles(symlinks = symlinks, root_symlinks = root_symlinks))]
 
-conflicting_runfiles_symlinks = rule(
-    implementation = _conflicting_runfiles_symlinks_impl,
-    doc = "Produces colliding root_symlinks and symlinks destinations with different bytes.",
+runfiles_entries = rule(
+    implementation = _runfiles_entries_impl,
+    attrs = {
+        "root_symlinks": attr.label_keyed_string_dict(allow_files = True),
+        "symlinks": attr.label_keyed_string_dict(allow_files = True),
+    },
+    doc = "Exports arbitrary files through runfiles symlinks/root_symlinks.",
 )
 
-def _exe_conflicting_runfiles_symlinks_impl(ctx):
-    """Map a different file via symlinks onto the consuming binary's launcher path."""
-    override = ctx.actions.declare_file(ctx.label.name + "_override.txt")
-    ctx.actions.write(override, "override\n")
-    return [DefaultInfo(
-        runfiles = ctx.runfiles(
-            symlinks = {ctx.attr.launcher_short_path: override},
-        ),
-    )]
+def _relative_link_impl(ctx):
+    """An output that is a relative link on disk, which Bazel sees as a regular file."""
+    link = ctx.actions.declare_file(ctx.label.name + "/link.txt")
+    real = ctx.actions.declare_file(ctx.label.name + "/real.txt")
+    ctx.actions.run_shell(
+        outputs = [link, real],
+        arguments = [real.path, link.path],
+        command = 'echo linked-payload > "$1" && ln -s real.txt "$2"',
+    )
+    return [DefaultInfo(files = depset([link]))]
 
-exe_conflicting_runfiles_symlinks = rule(
-    implementation = _exe_conflicting_runfiles_symlinks_impl,
-    attrs = {"launcher_short_path": attr.string(mandatory = True)},
-    doc = "Maps a different file via symlinks onto a binary launcher's runfiles path.",
-)
+relative_link = rule(implementation = _relative_link_impl)

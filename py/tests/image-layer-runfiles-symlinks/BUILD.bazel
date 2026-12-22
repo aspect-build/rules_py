@@ -1,7 +1,7 @@
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
-load("//py:defs.bzl", "py_binary", "py_image_layer", "py_layer_tier", "py_test")
-load(":defs.bzl", "conflicting_runfiles_symlinks", "exe_conflicting_runfiles_symlinks", "runfiles_symlinks_fixture")
-load(":tests.bzl", "conflict_validates_mtree_test", "no_conflict_skips_mtree_test")
+load("//py:defs.bzl", "py_binary", "py_image_layer", "py_layer_tier", "py_library", "py_test")
+load(":defs.bzl", "relative_link", "runfiles_entries", "runfiles_symlinks_fixture")
 
 py_layer_tier(
     name = "uncompressed_tier",
@@ -86,54 +86,181 @@ py_test(
     tags = ["skip-on-windows"],
 )
 
-conflicting_runfiles_symlinks(
-    name = "conflicting_entries",
+PACKAGE = "py/tests/image-layer-runfiles-symlinks/"
+
+write_file(
+    name = "from_symlinks",
+    out = "from_symlinks.txt",
+    content = ["from-symlinks"],
+)
+
+write_file(
+    name = "from_root_symlinks",
+    out = "from_root_symlinks.txt",
+    content = ["from-root-symlinks"],
+)
+
+# `a_ordinary.txt` sorts before the generated override and the source `dup.txt`
+# after it, so neither overlap passes by accident of exec path order.
+write_file(
+    name = "ordinary",
+    out = "a_ordinary.txt",
+    content = ["ordinary"],
+)
+
+relative_link(name = "relative_link")
+
+filegroup(
+    name = "tool",
+    srcs = ["tool.sh"],
+)
+
+runfiles_entries(
+    name = "shadowing_symlinks",
+    symlinks = {":from_symlinks": PACKAGE + "a_ordinary.txt"},
+)
+
+runfiles_entries(
+    name = "shadowing_symlinks_source",
+    symlinks = {":from_symlinks": PACKAGE + "dup.txt"},
+)
+
+runfiles_entries(
+    name = "shadowing_launcher",
+    symlinks = {":from_symlinks": PACKAGE + "overlap_app"},
+)
+
+runfiles_entries(
+    name = "shadowing_root_symlinks",
+    root_symlinks = {":from_root_symlinks": "_main/" + PACKAGE + "grouped.txt"},
+)
+
+runfiles_entries(
+    name = "overlapping_entries",
+    root_symlinks = {":from_root_symlinks": "_main/overlap.txt"},
+    symlinks = {":from_symlinks": "overlap.txt"},
+)
+
+runfiles_entries(
+    name = "placed_entries",
+    root_symlinks = {":relative_link": "aliases/link.txt"},
+    symlinks = {
+        "@bazel_skylib//:LICENSE": "",
+        ":tool": "",
+    },
 )
 
 py_binary(
-    name = "conflicting_app",
+    name = "overlap_app",
     srcs = ["main.py"],
-    data = [":conflicting_entries"],
+    data = [
+        "dup.txt",
+        "grouped.txt",
+        ":ordinary",
+        ":overlapping_entries",
+        ":placed_entries",
+        ":shadowing_launcher",
+        ":shadowing_root_symlinks",
+        ":shadowing_symlinks",
+        ":shadowing_symlinks_source",
+    ],
     main = "main.py",
     tags = ["manual"],
 )
 
 py_image_layer(
-    name = "conflicting_layers",
-    binary = ":conflicting_app",
+    name = "overlap_layers",
+    binary = ":overlap_app",
+    groups = {":tool": "tool"},
     layer_tier = ":uncompressed_tier",
 )
 
-no_conflict_skips_mtree_test(
-    name = "no_conflict_skips_mtree_test",
-    target_under_test = ":single_layers",
-)
-
-conflict_validates_mtree_test(
-    name = "conflict_validates_mtree_test",
-    target_under_test = ":conflicting_layers",
-)
-
-exe_conflicting_runfiles_symlinks(
-    name = "exe_conflicting_entries",
-    launcher_short_path = "py/tests/image-layer-runfiles-symlinks/exe_conflicting_app",
+py_test(
+    name = "overlap_layers_test",
+    srcs = ["assert_runfiles_symlinks.py"],
+    args = [
+        "--mode=overlap",
+        "$(rootpaths :overlap_layers)",
+    ],
+    data = [":overlap_layers"],
+    main = "assert_runfiles_symlinks.py",
+    tags = ["skip-on-windows"],
 )
 
 py_binary(
-    name = "exe_conflicting_app",
+    name = "grouped_tool_app",
     srcs = ["main.py"],
-    data = [":exe_conflicting_entries"],
+    data = [":placed_entries"],
     main = "main.py",
     tags = ["manual"],
 )
 
+# `launcher_dir` turns on destination validation, which sees the tool both as
+# an entry and as a member of its group.
 py_image_layer(
-    name = "exe_conflicting_layers",
-    binary = ":exe_conflicting_app",
+    name = "grouped_tool_layers",
+    binary = ":grouped_tool_app",
+    groups = {":tool": "tool"},
+    launcher_dir = "/app/bin",
     layer_tier = ":uncompressed_tier",
 )
 
-conflict_validates_mtree_test(
-    name = "exe_conflict_validates_mtree_test",
-    target_under_test = ":exe_conflicting_layers",
+py_test(
+    name = "grouped_tool_layers_test",
+    srcs = ["assert_runfiles_symlinks.py"],
+    args = [
+        "--mode=grouped_tool",
+        "$(rootpaths :grouped_tool_layers)",
+    ],
+    data = [":grouped_tool_layers"],
+    main = "assert_runfiles_symlinks.py",
+    tags = ["skip-on-windows"],
+)
+
+py_library(
+    name = "lib",
+    srcs = ["lib.py"],
+)
+
+runfiles_entries(
+    name = "lib_entry",
+    symlinks = {"lib.py": ""},
+)
+
+py_binary(
+    name = "stripped_app",
+    srcs = ["main.py"],
+    data = [
+        ":grouped_data",
+        ":lib_entry",
+    ],
+    main = "main.py",
+    tags = ["manual"],
+    deps = [":lib"],
+)
+
+py_layer_tier(
+    name = "stripping_tier",
+    default_compression = ["none"],
+    groups = {":lib": "lib"},
+    strip_prefix = "py/tests/image-layer-runfiles-symlinks",
+)
+
+py_image_layer(
+    name = "stripped_layers",
+    binary = ":stripped_app",
+    groups = {":grouped_data": "grouped"},
+    layer_tier = ":stripping_tier",
+)
+
+py_test(
+    name = "stripped_layers_test",
+    srcs = ["assert_runfiles_symlinks.py"],
+    args = [
+        "--mode=stripped",
+        "$(rootpaths :stripped_layers)",
+    ],
+    data = [":stripped_layers"],
+    main = "assert_runfiles_symlinks.py",
+    tags = ["skip-on-windows"],
 )
