@@ -258,6 +258,12 @@ bzl_library(
 )
 
 bzl_library(
+    name = "transitions",
+    srcs = ["transitions.bzl"],
+    deps = ["@rules_py_config//:config"],
+)
+
+bzl_library(
     name = "compression",
     srcs = ["compression.bzl"],
 )
@@ -270,9 +276,4 @@ bzl_library(
 bzl_library(
     name = "scie",
     srcs = ["scie.bzl"],
-)
-
-bzl_library(
-    name = "transitions",
-    srcs = ["transitions.bzl"],
 )

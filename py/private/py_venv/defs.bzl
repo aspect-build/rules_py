@@ -12,6 +12,8 @@ load(
 )
 load(
     ":py_venv_exec.bzl",
+    _py_binary = "py_binary",
+    _py_test = "py_test",
     _py_venv_exec = "py_venv_exec",
     _py_venv_exec_test = "py_venv_exec_test",
 )
@@ -24,6 +26,8 @@ load(
 py_venv = _py_venv
 py_venv_link = _py_venv_link
 py_binary_with_venv = _py_binary_with_venv
+py_binary = _py_binary
+py_test = _py_test
 py_venv_exec = _py_venv_exec
 py_venv_exec_test = _py_venv_exec_test
 VirtualenvInfo = _VirtualenvInfo

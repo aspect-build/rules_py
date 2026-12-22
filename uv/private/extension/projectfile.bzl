@@ -302,7 +302,12 @@ def collect_activated_extras(
     lockfile_group_versions = _extract_lockfile_group_versions(lock_id, lock_data)
 
     # uv's conflict-routing label for each configuration, when the lock has conflicts.
-    conflict_extras = conflict_group_extras(project_data, lock_data, dep_groups)
+    conflict_extras = conflict_group_extras(
+        project_data,
+        lock_data,
+        dep_groups,
+        include_project_dependencies = include_project_dependencies,
+    )
 
     for group_name in dep_groups:
         resolved_specs = default_specs + resolve_dependency_group_specs(dep_groups, group_name)

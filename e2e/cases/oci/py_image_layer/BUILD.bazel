@@ -524,8 +524,8 @@ py_test(
     name = "pip_layer_sharing_test",
     srcs = ["assert_shared_layers.py"],
     args = [
-        "--shared-suffix=_pip_layer_colorama_code.tar.gz",
-        "--shared-suffix=_pip_layer_tar.tar.gz",
+        "--shared-suffix=actual_install_pip_layer_colorama_code.tar.gz",
+        "--shared-suffix=actual_install_pip_layer.tar.gz",
         "--shared-suffix=_interpreter_layer_interpreter.tar.gz",
         "--first",
         "$(rootpaths :my_app_layers_fp)",
@@ -558,7 +558,7 @@ py_test(
     srcs = ["assert_tar_paths.py"],
     args = [
         "--count=/colorama/ansi.py=1",
-        "--tar-contains=_pip_layer_tar.tar.gz=/colorama/ansi.py",
+        "--tar-contains=actual_install_pip_layer.tar.gz=/colorama/ansi.py",
         "$(rootpaths :hub_qualified_layers)",
     ],
     data = [":hub_qualified_layers"],

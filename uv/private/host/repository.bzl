@@ -147,8 +147,8 @@ def _platform(rctx):
     return host_libc(os, None)
 
 _HOST_PLATFORM_PARENT = Label("@platforms//host")
-_PLATFORM_LIBC_FLAG = Label("//uv/private/constraints/platform:platform_libc")
-_PLATFORM_VERSION_FLAG = Label("//uv/private/constraints/platform:platform_version")
+_PLATFORM_LIBC_FLAG = Label("//uv/private/constraints/platform/flags:platform_libc")
+_PLATFORM_VERSION_FLAG = Label("//uv/private/constraints/platform/flags:platform_version")
 
 def _host_platform_repo_impl(rctx):
     libc, version = _platform(rctx)

@@ -1,15 +1,23 @@
 """Common transition implementation used by the various terminals."""
 
+load("@rules_py_config//:config.bzl", "PYTHON_VERSION_SCOPE")
+
 _DEP_GROUP_FLAG = "@rules_py//uv/private/constraints/dep_group:dep_group"
 _DEP_GROUP_BASELINE_FLAG = "@rules_py//uv/private/constraints/dep_group:baseline"
 
+# Under project scope these flags live in the config repository and
+# //py/private/interpreter only aliases them. A transition that reads a flag
+# through an alias sees its default, and writes the default back when it
+# doesn't overwrite the flag (bazelbuild/bazel#31372), so name the actual flags.
+_VERSION_FLAGS_PACKAGE = "@rules_py_config//" if PYTHON_VERSION_SCOPE == "project" else "@rules_py//py/private/interpreter"
+
 # Our own python_version flag, replacing the rules_python one.
-_PYTHON_VERSION_FLAG = "@rules_py//py/private/interpreter:python_version"
-_PYTHON_VERSION_BASELINE_FLAG = "@rules_py//py/private/interpreter:baseline_python_version"
+_PYTHON_VERSION_FLAG = _VERSION_FLAGS_PACKAGE + ":python_version"
+_PYTHON_VERSION_BASELINE_FLAG = _VERSION_FLAGS_PACKAGE + ":baseline_python_version"
 
 # rules_python's flag, kept for backward compatibility during migration.
 _RPY_VERSION_FLAG = "@rules_python//python/config_settings:python_version"
-_RPY_VERSION_BASELINE_FLAG = "@rules_py//py/private/interpreter:baseline_rules_python_version"
+_RPY_VERSION_BASELINE_FLAG = _VERSION_FLAGS_PACKAGE + ":baseline_rules_python_version"
 
 _FREETHREADED_FLAG = "@rules_py//py/private/interpreter:freethreaded"
 _FREETHREADED_BASELINE_FLAG = "@rules_py//py/private/interpreter:baseline_freethreaded"
@@ -84,7 +92,7 @@ def _python_transition_base(settings, attr, validate):
     acc = {
         _FREETHREADED_FLAG: freethreaded,
         _PYTHON_VERSION_FLAG: ours,
-        # Only `py_venv` carries the attr; other rules inherit the group.
+        # `py_venv`, `py_binary`, and `py_test` carry the attr; other rules inherit the group.
         _DEP_GROUP_FLAG: getattr(attr, "dep_group", "") or settings[_DEP_GROUP_FLAG],
 
         # Keep rules_python names alive

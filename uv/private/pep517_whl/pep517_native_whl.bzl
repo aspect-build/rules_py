@@ -659,7 +659,7 @@ PEP517_NATIVE_WHL_ATTRS = PEP517_WHL_ATTRS | {
         doc = "Package-relative path of the cargo vendor directory exposed by `vendored_crates`.",
     ),
     "_platform_libc": attr.label(
-        default = "//uv/private/constraints/platform:platform_libc",
+        default = "//uv/private/constraints/platform/flags:platform_libc",
         doc = "Read in cross mode to pick the rust target triple (gnu vs musl).",
     ),
 } | CC_LAYER_ATTRS

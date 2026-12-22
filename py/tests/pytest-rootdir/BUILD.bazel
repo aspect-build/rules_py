@@ -3,12 +3,10 @@ load("//py:defs.bzl", "py_pytest_test")
 package(default_testonly = True)
 
 # Regression: py_pytest_main must pass --rootdir so pytest is rooted in the
-# runfiles tree rather than whatever ancestor it infers. The pytest.ini beside
-# the test makes the inferred rootdir differ from the runfiles root.
+# runfiles tree rather than whatever ancestor it infers.
 py_pytest_test(
     name = "pytest_rootdir_test",
     srcs = ["pytest_rootdir_test.py"],
-    data = ["pytest.ini"],
     tags = ["skip-on-windows"],
     deps = ["@pypi//pytest"],
 )
@@ -18,8 +16,18 @@ py_pytest_test(
 py_pytest_test(
     name = "pytest_rootdir_with_args_test",
     srcs = ["pytest_rootdir_test.py"],
-    data = ["pytest.ini"],
     pytest_args = ["-q"],
+    tags = ["skip-on-windows"],
+    deps = ["@pypi//pytest"],
+)
+
+# A config file in the runfiles keeps pytest's own rootdir, so paths relative
+# to it, like this --deselect, still match.
+py_pytest_test(
+    name = "pytest_rootdir_config_test",
+    srcs = ["pytest_rootdir_config_test.py"],
+    data = ["pytest.ini"],
+    pytest_args = ["--deselect=pytest_rootdir_config_test.py::test_deselected"],
     tags = ["skip-on-windows"],
     deps = ["@pypi//pytest"],
 )

@@ -1,21 +1,24 @@
-"""Implementation for the py_venv_exec and py_venv_exec_test rules.
+"""Implementation for the py_binary, py_test, py_venv_exec, and py_venv_exec_test rules.
 
-Both are thin launchers that consume a sibling `py_venv` (passed via the
-internal `venv` attr) and exec its `bin/python`. The public
-`py_binary` / `py_test` macros wrap them and route all venv-shaping
-attrs to the auto-generated sibling.
+All four are thin launchers that consume a sibling `py_venv` (passed via the
+internal `venv` attr) and exec its `bin/python`. The public `py_binary`,
+`py_test`, `py_pytest_test`, and `py_unittest_test` macros expand to the
+`py_binary` / `py_test` rules so Bazel rule-kind queries and aspects such as
+`aspect_rules_lint` see standard Python kinds and `deps` / `type_deps`. Direct
+launchers such as `py_venv_link` continue to use `py_venv_exec`.
 """
 
 load("@bazel_lib//lib:expand_make_vars.bzl", "expand_locations", "expand_variables")
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@hermetic_launcher//launcher:lib.bzl", "launcher")
+load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load("//py/private:import_dirs_info.bzl", "ImportDirsInfo")
 load("//py/private:lazy_graph.bzl", "HAS_DORMANT_DEPS", "PyLazyClosureInfo")
 load("//py/private:py_info.bzl", "PyInfo")
 load("//py/private:py_info_interop.bzl", "RulesPythonPyInfo", "get_transitive_sources", "has_py_info")
 load("//py/private:py_semantics.bzl", _py_semantics = "semantics")
 load("//py/private:pyc.bzl", "PRECOMPILE_ATTRS", "PYC_OUTPUT_GROUP", "PycInfo", "data_pyc_of", "precompile_mode", "pyc_of")
-load("//py/private:transitions.bzl", "reset_python_flags_transition", "venv_python_transition")
+load("//py/private:transitions.bzl", "python_transition", "reset_python_flags_transition", "venv_python_transition")
 load(":types.bzl", "VirtualenvInfo", "venv_root")
 
 # Identifiers the launcher always sets to the analysing rule's contextual
@@ -258,14 +261,13 @@ untouched.
     ),
     "python_version": attr.string(
         default = "",
-        doc = "Python version for this direct py_venv_exec consumer. Usually set on py_binary/py_test instead.",
+        doc = "Python version for this launcher's transitioned venv and dependency edges.",
     ),
     "freethreaded": attr.string(
         default = "",
         values = ["", "false", "true"],
-        doc = """Free-threaded interpreter mode for this direct py_venv_exec
-consumer, in the tri-state string form of py_venv's attribute ("" inherits).
-Usually set on py_binary/py_test instead.""",
+        doc = """Free-threaded interpreter mode for this launcher's transitioned venv
+and dependency edges, in the tri-state string form of py_venv's attribute ("" inherits).""",
     ),
     "interpreter_options": attr.string_list(
         doc = "Additional options to pass to the Python interpreter in addition to -B and -I passed by rules_py",
@@ -281,10 +283,10 @@ deprecated `py_venv_binary` / `py_venv_test` aliases default this to
 False to match their historical permissive behaviour.""",
     ),
     # `data` is the only py_library attr the launcher reads (env-var
-    # location expansion, runfiles merge, coverage walk). `srcs`,
-    # `deps`, `imports`, `resolutions`, and `virtual_deps` are routed
-    # to the sibling py_venv by the macro layer and have no role on
-    # the launcher rule.
+    # location expansion, runfiles merge, coverage walk). `imports`,
+    # `resolutions`, and `virtual_deps` live only on the sibling py_venv;
+    # `py_binary` / `py_test` also carry `deps` and `type_deps` solely so
+    # aspects visiting the rule see them, without the launcher reading them.
     "data": attr.label_list(
         doc = """Runtime dependencies of the program.
 
@@ -344,13 +346,58 @@ _test_attrs = dict({
     ),
 })
 
+_binary_attrs = _attrs | dict({
+    "dep_group": attr.string(
+        default = "",
+        doc = "Dependency group applied by the rule's incoming Python transition.",
+    ),
+    "deps": attr.label_list(
+        doc = "Python dependencies exposed on the rule for aspects such as `aspect_rules_lint`; runtime closure comes from `venv`.",
+        providers = [[PyInfo], [RulesPythonPyInfo], [CcInfo]],
+    ),
+    "type_deps": attr.label_list(
+        doc = "Type-checking-only dependencies exposed on the rule for aspects such as `aspect_rules_lint`; runtime closure comes from `venv`.",
+        providers = [[PyInfo], [RulesPythonPyInfo]],
+    ),
+    "venv": attr.label(
+        providers = [[VirtualenvInfo]],
+        mandatory = True,
+        doc = """Internal: set by the `py_binary_with_venv` macro for
+every public `py_binary` / `py_test` invocation. Inherits the rule's
+incoming `python_transition` configuration directly.""",
+    ),
+})
+
+_common_toolchains = [launcher.finalizer_toolchain_type, launcher.template_toolchain_type]
+_common_provides = [DefaultInfo, ImportDirsInfo, PyInfo, PycInfo] + ([PyLazyClosureInfo] if HAS_DORMANT_DEPS else [])
+
+py_binary = rule(
+    doc = "Underlying executable rule for the [py_binary macro](#py_binary).",
+    implementation = _py_venv_exec_impl,
+    attrs = _binary_attrs,
+    cfg = python_transition,
+    executable = True,
+    toolchains = _common_toolchains,
+    provides = _common_provides,
+)
+
+py_test = rule(
+    doc = "Underlying test rule for the [py_test](#py_test), [py_pytest_test](#py_pytest_test), and [py_unittest_test](#py_unittest_test) macros.",
+    implementation = _py_venv_exec_impl,
+    attrs = _binary_attrs | _test_attrs,
+    cfg = python_transition,
+    test = True,
+    toolchains = _common_toolchains,
+    provides = _common_provides,
+)
+
 py_venv_exec = rule(
     doc = "Launcher rule that exec's the interpreter from a sibling `py_venv` (set via `venv`). Most users should use the [py_binary macro](#py_binary) instead of loading this directly.",
     implementation = _py_venv_exec_impl,
     attrs = _attrs,
     executable = True,
-    toolchains = [launcher.finalizer_toolchain_type, launcher.template_toolchain_type],
-    provides = [DefaultInfo, ImportDirsInfo, PyInfo, PycInfo] + ([PyLazyClosureInfo] if HAS_DORMANT_DEPS else []),
+    toolchains = _common_toolchains,
+    provides = _common_provides,
 )
 
 py_venv_exec_test = rule(
@@ -358,6 +405,6 @@ py_venv_exec_test = rule(
     implementation = _py_venv_exec_impl,
     attrs = _attrs | _test_attrs,
     test = True,
-    toolchains = [launcher.finalizer_toolchain_type, launcher.template_toolchain_type],
-    provides = [DefaultInfo, ImportDirsInfo, PyInfo, PycInfo] + ([PyLazyClosureInfo] if HAS_DORMANT_DEPS else []),
+    toolchains = _common_toolchains,
+    provides = _common_provides,
 )

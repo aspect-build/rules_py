@@ -7,7 +7,7 @@ load("//py/private:py_library_macro.bzl", "py_library")
 load(
     "//py/private/py_venv:defs.bzl",
     "py_binary_with_venv",
-    "py_venv_exec_test",
+    _py_test_rule = "py_test",
 )
 
 def _unittest_main_impl(ctx):
@@ -98,7 +98,7 @@ def py_unittest_test(
     )
 
     py_binary_with_venv(
-        py_venv_exec_test,
+        _py_test_rule,
         name = name,
         srcs = srcs,
         deps = list(deps) + [":" + main_lib],

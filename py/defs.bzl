@@ -43,10 +43,10 @@ load("//py/private/interpreter:current_py_toolchain.bzl", _current_py_toolchain 
 load("//py/private/interpreter:runtime.bzl", _PyRuntimeInfo = "PyRuntimeInfo")
 load(
     "//py/private/py_venv:defs.bzl",
+    _py_binary_rule = "py_binary",
     _py_binary_with_venv = "py_binary_with_venv",
+    _py_test_rule = "py_test",
     _py_venv = "py_venv",
-    _py_venv_exec = "py_venv_exec",
-    _py_venv_exec_test = "py_venv_exec_test",
     _py_venv_link = "py_venv_link",
 )
 
@@ -162,7 +162,7 @@ def py_binary(name, srcs = [], main = None, **kwargs):
     """
 
     _py_binary_with_venv(
-        _py_venv_exec,
+        _py_binary_rule,
         name = name,
         srcs = srcs,
         main = _resolve_main(name, srcs, main),
@@ -202,7 +202,7 @@ def py_test(name, srcs = [], main = None, **kwargs):
     kwargs["testonly"] = True
 
     _py_binary_with_venv(
-        _py_venv_exec_test,
+        _py_test_rule,
         name = name,
         srcs = srcs,
         deps = kwargs.pop("deps", []),

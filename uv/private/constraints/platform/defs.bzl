@@ -118,10 +118,10 @@ def supported_platform(platform_tag):
     return platform_tag in WINDOWS_PLATFORMS
 
 # Adapted from rules_python's config_settings.bzl
-MAJOR_MINOR_FLAG = Label("//uv/private/constraints/platform:platform_version")
+MAJOR_MINOR_FLAG = Label("//uv/private/constraints/platform/flags:platform_version")
 
 # String label of the platform_libc string_flag (string not Label so it can be a dict key).
-PLATFORM_LIBC_FLAG = "@rules_py//uv/private/constraints/platform:platform_libc"
+PLATFORM_LIBC_FLAG = "@rules_py//uv/private/constraints/platform/flags:platform_libc"
 
 def _platform_version_at_least_impl(ctx):
     flag_value = ctx.attr._major_minor[BuildSettingInfo].value

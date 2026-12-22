@@ -20,11 +20,12 @@ printf '%s\nconfig.python_version_scope(scope = "project")\n' "$module_file" > M
 sed 's/native_version = "inherit"/native_version = "3.10"/g' <<< "$bindings_file" > bindings/BUILD.bazel
 "$BAZEL" build --lockfile_mode=off --@rules_py//py:python_version=3.10 \
     //bindings:check311 //bindings:check312
-# Both bindings and the untransitioned path must give the native dependency the
-# same rules_py settings. rules_python's version flag, which the transition also
-# sets, needs rules_python's own opt-in, so it is not compared here.
+# Both bindings, the untransitioned path and a terminal's data edge must give
+# the native dependency the same rules_py settings. rules_python's version flag,
+# which the transition also sets, needs rules_python's own opt-in, so it is not
+# compared here.
 settings=$("$BAZEL" cquery --lockfile_mode=off --@rules_py//py:python_version=3.10 \
-    'filter("native:core", deps(set(//bindings:check311 //bindings:check312 //bindings:direct)))' \
+    'filter("native:core", deps(set(//bindings:check311 //bindings:check312 //bindings:direct //bindings:lib)))' \
     --output=starlark \
     --starlark:expr='sorted([(k, v) for k, v in build_options(target).items() if k.startswith("@@rules_py+")])')
 [[ -n "$settings" && "$(printf '%s\n' "$settings" | sort -u | wc -l | tr -d ' ')" == 1 ]] || {

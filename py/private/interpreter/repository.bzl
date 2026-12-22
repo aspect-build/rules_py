@@ -507,7 +507,7 @@ def _platform_setting_name(flag, value):
     """Generate a unique config_setting name for a flag/value pair."""
 
     # Extract the last path component of the flag label as a readable prefix,
-    # e.g. "@rules_py//uv/private/constraints/platform:platform_libc"
+    # e.g. "@rules_py//uv/private/constraints/platform/flags:platform_libc"
     # -> "platform_libc_glibc"
     name = flag.split(":")[-1] if ":" in flag else flag.split("/")[-1]
     return "{}_is_{}".format(name, value)

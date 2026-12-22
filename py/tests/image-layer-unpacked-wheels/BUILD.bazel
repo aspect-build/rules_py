@@ -1,0 +1,80 @@
+load("@bazel_skylib//rules:build_test.bzl", "build_test")
+load("//py:defs.bzl", "py_binary", "py_image_layer", "py_layer_tier", "py_unpacked_wheel")
+
+genrule(
+    name = "alpha_wheel",
+    srcs = [
+        "alpha/__init__.py",
+        "alpha_dist_info/METADATA",
+    ],
+    outs = ["alpha-1.0-py3-none-any.whl"],
+    cmd = " ".join([
+        "$(execpath @bazel_tools//tools/zip:zipper) c $@",
+        "alpha/__init__.py=$(execpath alpha/__init__.py)",
+        "alpha-1.0.dist-info/METADATA=$(execpath alpha_dist_info/METADATA)",
+    ]),
+    tools = ["@bazel_tools//tools/zip:zipper"],
+)
+
+genrule(
+    name = "beta_wheel",
+    srcs = [
+        "beta/__init__.py",
+        "beta_dist_info/METADATA",
+    ],
+    outs = ["beta-1.0-py3-none-any.whl"],
+    cmd = " ".join([
+        "$(execpath @bazel_tools//tools/zip:zipper) c $@",
+        "beta/__init__.py=$(execpath beta/__init__.py)",
+        "beta-1.0.dist-info/METADATA=$(execpath beta_dist_info/METADATA)",
+    ]),
+    tools = ["@bazel_tools//tools/zip:zipper"],
+)
+
+py_unpacked_wheel(
+    name = "alpha",
+    src = ":alpha-1.0-py3-none-any.whl",
+    top_levels = [
+        "alpha",
+        "alpha-1.0.dist-info",
+    ],
+)
+
+py_unpacked_wheel(
+    name = "beta",
+    src = ":beta-1.0-py3-none-any.whl",
+    top_levels = [
+        "beta",
+        "beta-1.0.dist-info",
+    ],
+)
+
+py_binary(
+    name = "app",
+    srcs = ["main.py"],
+    main = "main.py",
+    tags = ["manual"],
+    deps = [
+        ":alpha",
+        ":beta",
+    ],
+)
+
+py_layer_tier(
+    name = "one_layer_per_wheel",
+    groups = {
+        "//py/tests/image-layer-unpacked-wheels:alpha": "alpha",
+        "//py/tests/image-layer-unpacked-wheels:beta": "beta",
+    },
+)
+
+py_image_layer(
+    name = "layers",
+    binary = ":app",
+    layer_tier = ":one_layer_per_wheel",
+)
+
+build_test(
+    name = "layers_build_test",
+    targets = [":layers"],
+)
