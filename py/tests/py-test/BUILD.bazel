@@ -1,4 +1,4 @@
-load("//py:defs.bzl", "py_test")
+load("//py:defs.bzl", "py_binary", "py_test")
 
 package(default_testonly = True)
 
@@ -24,4 +24,27 @@ py_test(
     name = "test_virtual_env_exposed",
     srcs = ["test_virtual_env_exposed.py"],
     expose_venv = True,
+)
+
+py_binary(
+    name = "print_virtual_env_bin",
+    srcs = ["print_virtual_env.py"],
+    main = "print_virtual_env.py",
+)
+
+py_binary(
+    name = "print_virtual_env_exposed_bin",
+    srcs = ["print_virtual_env.py"],
+    expose_venv = True,
+    main = "print_virtual_env.py",
+)
+
+py_test(
+    name = "test_virtual_env_abs",
+    srcs = ["test_virtual_env_abs.py"],
+    data = [
+        ":print_virtual_env_bin",
+        ":print_virtual_env_exposed_bin",
+    ],
+    main = "test_virtual_env_abs.py",
 )
