@@ -3,5 +3,4 @@
 # `interpreter_options = ["-O"]` didn't reach `python -O main.py`.
 set -euo pipefail
 
-ROOT="$(dirname "$0")"
-"$ROOT"/bin_O
+"$1"
