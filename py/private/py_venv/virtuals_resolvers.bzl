@@ -267,13 +267,138 @@ def _scan_namespace_conflicts(tl, sps, wheel_by_sp, state):
                     conflicted.add(root)
     return conflicted
 
-def _classify_conflicted_roots(conflicted, unique_claimants, wheel_by_sp):
-    """Split conflicted roots into native (direct projection) and mergeable.
+def _common_path_prefix(a, b):
+    """Return the longest common `/`-separated prefix of *a* and *b*."""
+    segs_a = a.split("/")
+    segs_b = b.split("/")
+    shared = []
+    for i in range(min(len(segs_a), len(segs_b))):
+        if segs_a[i] != segs_b[i]:
+            break
+        shared.append(segs_a[i])
+    return "/".join(shared)
 
-    A native root carries ``.so``/``.dylib`` files and cannot be copied
-    into a merge tree without changing the library's physical origin.
-    Roots that cover a native candidate are promoted to avoid declaring
-    both an ancestor and descendant as outputs.
+def _is_self_contained_in_top_level(wheel, tl):
+    """True when every non-metadata file *wheel* installs lives under *tl*."""
+    if getattr(wheel, "data_files", ()):
+        return False
+    claims = getattr(wheel, "tl_claims", ())
+    return len(claims) == 1 and claims[0][0] == tl and claims[0][1].is_dir
+
+def _wheel_overlaps_root(wheel, claim, root, tl):
+    """True when a namespace claimant contributes content at or below *root*."""
+    if root == tl:
+        return True
+    ns_dirs = getattr(wheel, "namespace_dirs", ())
+    reg_roots = getattr(wheel, "regular_roots", ())
+    return (
+        root in ns_dirs or
+        root in reg_roots or
+        _within_any(root, reg_roots) or
+        _contains_any(root, claim.ns_entries)
+    )
+
+def _wheel_has_native_under_root(wheel, root):
+    """True when *wheel* ships native libraries at or below *root*."""
+    native_roots = getattr(wheel, "native_roots", ())
+    return root in native_roots or _contains_any(root, native_roots)
+
+def _wheel_enclosing_root(wheel, claim, root, tl):
+    """Widen *root* toward *tl* until it covers every path *wheel* ships under *tl*."""
+    if not claim.ns_entries:
+        return tl
+    enclosing = root
+    tl_prefix = tl + "/"
+    for path in claim.ns_entries:
+        if not _within_any(path, [enclosing]):
+            enclosing = _common_path_prefix(enclosing, path)
+    for path in getattr(wheel, "namespace_dirs", ()):
+        if path.startswith(tl_prefix) and not _within_any(path, [enclosing]):
+            enclosing = _common_path_prefix(enclosing, path)
+    for path in getattr(wheel, "regular_roots", ()):
+        if path.startswith(tl_prefix) and not _within_any(path, [enclosing]):
+            enclosing = _common_path_prefix(enclosing, path)
+    return enclosing
+
+def _resolve_self_contained_native_merge_root(root, tl, unique_claimants, wheel_by_sp):
+    """Find the narrowest merge root covering *root* that preserves native origins.
+
+    Copying a native wheel into ``PySiteMerge`` only breaks origin-relative
+    sibling lookups when the wheel installs files outside the merged directory.
+    If every native wheel overlapping *candidate* installs strictly under *tl*,
+    widening *candidate* until it encloses every path those native wheels ship
+    keeps all intra-wheel relative paths intact; otherwise returns ``None`` so
+    the caller falls back to direct projection.
+    """
+    candidate = root
+    for _ in range(len(root.split("/"))):
+        widened = None
+        for c in unique_claimants:
+            wheel = wheel_by_sp[c.site_packages]
+            if not _wheel_overlaps_root(wheel, c, candidate, tl):
+                continue
+            if not c.is_dir:
+                return None
+            if not _wheel_has_native_under_root(wheel, candidate):
+                continue
+            if not _is_self_contained_in_top_level(wheel, tl):
+                return None
+            enclosing = _wheel_enclosing_root(wheel, c, candidate, tl)
+            if enclosing != candidate:
+                widened = enclosing if widened == None else _common_path_prefix(widened, enclosing)
+        if widened == None:
+            return candidate
+        candidate = widened
+    return None
+
+def _select_top_level_merge_sps(
+        distinct_sp,
+        tl_conflicted_roots,
+        wheel_by_sp,
+        tl,
+        duplicate_metadata_loser_sps):
+    """Partition claimants of a widened top-level merge into merged and unconflicted sets.
+
+    Only wheels touching a conflicted root, sharing entries with a merged wheel,
+    or carrying losing duplicate metadata need to be copied into ``PySiteMerge``.
+    Unconflicted sibling wheels in the same PEP 420 namespace stay on ``.pth``
+    fallback so their payloads are not copied per venv.
+    """
+    merge_sp_set = set()
+    for sp, claim in distinct_sp.items():
+        wheel = wheel_by_sp[sp]
+        if sp in duplicate_metadata_loser_sps or any([
+            _wheel_overlaps_root(wheel, claim, root, tl)
+            for root in tl_conflicted_roots
+        ]):
+            merge_sp_set.add(sp)
+
+    merged_entries = set()
+    for sp in merge_sp_set:
+        merged_entries.update(distinct_sp[sp].ns_entries)
+
+    for _ in range(len(distinct_sp)):
+        added = False
+        for sp, claim in distinct_sp.items():
+            if sp in merge_sp_set:
+                continue
+            if any([entry in merged_entries for entry in claim.ns_entries]):
+                merge_sp_set.add(sp)
+                merged_entries.update(claim.ns_entries)
+                added = True
+        if not added:
+            break
+
+    return [sp for sp in distinct_sp.keys() if sp in merge_sp_set]
+
+def _classify_conflicted_roots(conflicted, unique_claimants, wheel_by_sp):
+    """Split conflicted roots into native candidates and pure-Python mergeable roots.
+
+    A native root carries ``.so``/``.dylib``/``.pyd``/``.dll`` files and can
+    only be merged when its native contributors are self-contained inside the
+    merged subtree (``_resolve_self_contained_native_merge_root``); otherwise
+    it falls back to direct projection.  Roots that cover a native candidate
+    are promoted to avoid declaring both an ancestor and descendant as outputs.
     """
     native_roots = set()
     for c in unique_claimants:
@@ -434,11 +559,54 @@ def _resolve_top_level(
                 unique_claimants,
                 wheel_by_sp,
             )
+            unresolved_native = []
+            whole_tl_candidates = []
+            for root in native_conflicted:
+                merge_root = _resolve_self_contained_native_merge_root(
+                    root,
+                    tl,
+                    unique_claimants,
+                    wheel_by_sp,
+                )
+                if merge_root == None:
+                    unresolved_native.append(root)
+                elif merge_root == tl:
+                    whole_tl_candidates.append(root)
+                else:
+                    mergeable.add(merge_root)
+                    tl_conflicted_roots.add(merge_root)
+
+            if whole_tl_candidates and not unresolved_native:
+                merge_sps = _select_top_level_merge_sps(
+                    distinct_sp,
+                    tl_conflicted_roots,
+                    wheel_by_sp,
+                    tl,
+                    duplicate_metadata_loser_sps,
+                )
+                merge_sp_set = set(merge_sps)
+                unconflicted_claimants = [
+                    c
+                    for c in unique_claimants
+                    if c.site_packages not in merge_sp_set
+                ]
+                for c in unconflicted_claimants:
+                    _skip(state, c.site_packages, tl)
+                unconflicted_with_entries = _skip_entryless_and_split(unconflicted_claimants, state, tl)
+                if unconflicted_with_entries:
+                    _resolve_entry_owners(unconflicted_with_entries, tl, (), state, complain)
+                state.merge_groups.append(struct(
+                    root = tl,
+                    site_packages_list = merge_sps,
+                ))
+                return
+
+            unresolved_native.extend(whole_tl_candidates)
             for root in mergeable:
                 state.conflicted_roots.add(root)
 
             _resolve_native_span(
-                native_conflicted,
+                unresolved_native,
                 tl_conflicted_roots,
                 unique_claimants,
                 wheel_by_sp,
