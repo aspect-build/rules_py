@@ -25,9 +25,9 @@ class VirtualEnvAbsoluteTest(unittest.TestCase):
 
         rel_python = os.path.relpath(sys.executable, sys.prefix)
         old_cwd = os.getcwd()
-        try:
-            with tempfile.TemporaryDirectory() as tmpdir:
-                os.chdir(tmpdir)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            os.chdir(tmpdir)
+            try:
                 python_via_venv = Path(os.environ["VIRTUAL_ENV"]) / rel_python
                 self.assertTrue(python_via_venv.is_file(), f"missing {python_via_venv}")
                 result = subprocess.run(
@@ -38,8 +38,8 @@ class VirtualEnvAbsoluteTest(unittest.TestCase):
                     check=True,
                 )
                 self.assertEqual(result.stdout.strip(), sys.prefix)
-        finally:
-            os.chdir(old_cwd)
+            finally:
+                os.chdir(old_cwd)
 
     def _assert_direct_binary_sets_virtual_env(self, binary_name: str, expected_suffix: str) -> None:
         binary = _find_binary(binary_name)
