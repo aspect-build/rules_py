@@ -18,7 +18,8 @@ concurrency:
 jobs:
     # Shared Windows test job:
     # - Called from ci-workflows.yaml on workflow_dispatch (inputs.windows=true),
-    #   branches containing "windows", or PRs carrying the `ci:windows` label.
+    #   branches containing "windows", PRs carrying the `ci:windows` label, or
+    #   PRs that change the venv or interpreter code.
     # - Triggered directly on pull_request `labeled` only when the newly added
     #   label is `ci:windows`, so labeling an open PR (including fork PRs, under
     #   standard pull_request permissions with no secrets) runs only Windows

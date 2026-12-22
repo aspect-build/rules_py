@@ -182,15 +182,42 @@ jobs:
             - name: Test
               run: bazel test --test_tag_filters=-skip-on-bazel8 --lockfile_mode=error -- //...
 
-    # On-demand Windows check: skipped on main and regular PRs to keep runner
-    # costs down. Opt in via workflow_dispatch (inputs.windows=true), by
-    # including "windows" in the branch name, or by adding the `ci:windows`
-    # label on a PR (see test-windows.yaml for immediate trigger on `labeled`).
+    # Windows is skipped on main and most PRs to keep runner costs down. It runs
+    # on PRs that change the venv or interpreter code. Opt in elsewhere via
+    # workflow_dispatch (inputs.windows=true), by including "windows" in the
+    # branch name, or by adding the `ci:windows` label on a PR (see
+    # test-windows.yaml for immediate trigger on `labeled`).
+    windows-gate:
+        runs-on: ubuntu-latest
+        outputs:
+            run: ${{ steps.gate.outputs.run }}
+        steps:
+            - uses: actions/checkout@v6
+              with:
+                # On a PR, HEAD is its merge commit and HEAD^1 the base branch.
+                fetch-depth: 2
+            - name: Decide whether to run Windows
+              id: gate
+              env:
+                  REQUESTED: >-
+                      ${{ (github.event_name == 'workflow_dispatch' && inputs.windows)
+                          || contains(github.head_ref || github.ref_name, 'windows')
+                          || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:windows')) }}
+              run: |
+                set -euo pipefail
+                run="${REQUESTED}"
+                if [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then
+                    changed=$(git diff --name-only HEAD^1 HEAD -- py/private/py_venv py/private/interpreter)
+                    if [ -n "${changed}" ]; then
+                        echo "${changed}"
+                        run=true
+                    fi
+                fi
+                echo "run=${run}" | tee -a "${GITHUB_OUTPUT}"
+
     test-windows:
-        if: >-
-            ${{ (github.event_name == 'workflow_dispatch' && inputs.windows)
-                || contains(github.head_ref || github.ref_name, 'windows')
-                || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:windows')) }}
+        needs: windows-gate
+        if: ${{ needs.windows-gate.outputs.run == 'true' }}
         uses: ./.github/workflows/test-windows.yaml
 
     # Cross-build validation: build wheels for the opposite architecture on
@@ -395,18 +422,18 @@ jobs:
     test-all:
         name: test-all
         runs-on: ubuntu-latest
-        needs: [test, typecheck, crossbuild-run-amd64-built, crossbuild-run-arm64-built, crossbuild-run-darwin-built, test-darwin, test-windows]
+        needs: [test, typecheck, crossbuild-run-amd64-built, crossbuild-run-arm64-built, crossbuild-run-darwin-built, test-darwin, windows-gate, test-windows]
         if: always()
         steps:
             - name: All required jobs succeeded
               env:
                   NEEDS: ${{ toJSON(needs) }}
-                  # Same expression as the darwin/windows jobs' `if`: where a
+                  # Same conditions as the darwin/windows jobs' `if`: where a
                   # pipeline is gated on, a skipped job means its upstream
                   # build failed or was cancelled, and must fail here.
                   # Off the gated branches, skipped is the only expected result.
                   DARWIN_GATED: ${{ github.ref_name == 'main' || contains(github.head_ref || github.ref_name, 'macos') }}
-                  WINDOWS_GATED: ${{ (github.event_name == 'workflow_dispatch' && inputs.windows) || contains(github.head_ref || github.ref_name, 'windows') || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:windows')) }}
+                  WINDOWS_GATED: ${{ needs.windows-gate.outputs.run }}
               run: |
                 set -euo pipefail
                 names=$(jq -r 'keys[]' <<<"${NEEDS}")
