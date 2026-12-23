@@ -140,9 +140,67 @@ def _make_virtual_resolutions_depset(ctx):
         ],
     )
 
+def _target_virtual_resolutions(target):
+    if PyInfo in target:
+        return target[PyInfo].virtual_resolutions
+    return depset()
+
+def _select_virtual_resolutions(declared_list, all_resolutions, get_resolutions = None, max_steps = None):
+    if not declared_list:
+        return [], []
+    if get_resolutions == None:
+        get_resolutions = _target_virtual_resolutions
+
+    declared_order = list(declared_list)
+    declared = {v: True for v in declared_order}
+    candidates = list(all_resolutions)
+    candidate_set = {r: True for r in candidates}
+    expanded = {}
+    limit = len(candidates) + 64 if max_steps == None else max_steps
+
+    for _ in range(limit):
+        frontier = [
+            resolution
+            for resolution in candidates
+            if resolution.virtual in declared and resolution not in expanded
+        ]
+        if not frontier:
+            break
+        for resolution in frontier:
+            expanded[resolution] = True
+            target = resolution.target
+            if PyInfo in target and target[PyInfo].virtual_dependencies:
+                for v in target[PyInfo].virtual_dependencies.to_list():
+                    if v not in declared:
+                        declared[v] = True
+                        declared_order.append(v)
+            extra_resolutions = get_resolutions(target)
+            if extra_resolutions:
+                for r in extra_resolutions.to_list():
+                    if r not in candidate_set:
+                        candidate_set[r] = True
+                        candidates.append(r)
+
+    pending = [
+        resolution
+        for resolution in candidates
+        if resolution.virtual in declared and resolution not in expanded
+    ]
+    if pending:
+        fail("Virtual dependency resolution did not converge within {} iterations.".format(limit))
+
+    selected = [
+        resolution
+        for resolution in candidates
+        if resolution.virtual in declared
+    ]
+    return selected, declared_order
+
 def _resolve_virtuals(ctx):
-    virtual = _make_virtual_depset(ctx).to_list()
-    resolutions = _make_virtual_resolutions_depset(ctx).to_list()
+    resolutions, virtual = _select_virtual_resolutions(
+        _make_virtual_depset(ctx).to_list(),
+        _make_virtual_resolutions_depset(ctx).to_list(),
+    )
 
     # Check for duplicate virtual dependency names. Those that map to the same resolution target would have been merged by the depset for us.
     seen = {}
@@ -153,6 +211,7 @@ def _resolve_virtuals(ctx):
     v_imports = []
     v_import_dirs = []
     v_pyi_import_dirs = []
+    v_wheels = []
 
     for i, resolution in enumerate(resolutions):
         if resolution.virtual in seen:
@@ -167,6 +226,8 @@ def _resolve_virtuals(ctx):
         v_import_dirs.append(get_import_dirs(resolution.target))
         v_pyi_import_dirs.append(get_pyi_import_dirs(resolution.target))
         v_runfiles.append(resolution.target[DefaultInfo].default_runfiles.files)
+        if PyWheelsInfo in resolution.target:
+            v_wheels.append(resolution.target[PyWheelsInfo].wheels)
 
         info = get_py_info(resolution.target)
         if info:
@@ -185,6 +246,7 @@ def _resolve_virtuals(ctx):
         imports = v_imports,
         import_dirs = v_import_dirs,
         pyi_import_dirs = v_pyi_import_dirs,
+        wheels = v_wheels,
     )
 
 def _make_imports_depset(ctx, extra_imports_depsets = []):
@@ -210,8 +272,8 @@ def _make_imports_depset(ctx, extra_imports_depsets = []):
         ),
     )
 
-def _make_wheels_depset(ctx):
-    """Collect PyWheelsInfo.wheels across deps + resolutions.
+def _make_wheels_depset(ctx, extra_depsets = []):
+    """Collect PyWheelsInfo.wheels across deps and optional resolved virtuals.
 
     Used by downstream rules that want a flat list of wheels (with their
     declared top-level names) in the transitive closure, for building a
@@ -226,10 +288,7 @@ def _make_wheels_depset(ctx):
         target[PyWheelsInfo].wheels
         for target in _runtime_deps(ctx)
         if PyWheelsInfo in target
-    ]
-    for target in getattr(ctx.attr, "resolutions", {}).values():
-        if PyWheelsInfo in target:
-            transitive.append(target[PyWheelsInfo].wheels)
+    ] + extra_depsets
     return depset(order = "postorder", transitive = transitive)
 
 def _make_merged_runfiles(ctx, extra_depsets = [], extra_runfiles = [], extra_runfiles_depsets = []):
@@ -403,6 +462,7 @@ py_library_utils = struct(
     make_wheels_depset = _make_wheels_depset,
     py_library_providers = _providers,
     resolve_virtuals = _resolve_virtuals,
+    select_virtual_resolutions = _select_virtual_resolutions,
 )
 
 py_library = rule(

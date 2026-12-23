@@ -95,7 +95,11 @@ def _assemble_venv_target(ctx, executable, console_scripts):
     }
 
     venv_stem = ctx.attr.name.replace("/", "_")
-    wheels = _py_library.make_wheels_depset(ctx).to_list()
+    wheels_depset = _py_library.make_wheels_depset(
+        ctx,
+        extra_depsets = virtual_resolution.wheels,
+    )
+    wheels = wheels_depset.to_list()
     assembled = assemble_venv(
         ctx,
         venv_stem = venv_stem,
@@ -148,6 +152,7 @@ def _assemble_venv_target(ctx, executable, console_scripts):
         transitive_sources = srcs_depset,
         runtime_files = runtime_files,
         console_scripts = depset(venv_only),
+        wheels = wheels_depset,
     ), ImportDirsInfo(
         import_dirs = _py_library.make_import_dirs_depset(
             ctx,
@@ -157,9 +162,9 @@ def _assemble_venv_target(ctx, executable, console_scripts):
             ctx,
             extra_depsets = virtual_resolution.pyi_import_dirs,
         ),
-    ), venv_only
+    ), venv_only, virtual_resolution.targets
 
-def _venv_providers(ctx, venv, import_dirs_info, venv_only, executable = None, include_sources = False, precompile = None):
+def _venv_providers(ctx, venv, import_dirs_info, venv_only, resolved_targets, executable = None, include_sources = False, precompile = None):
     """Providers emitted by both the executable and lib variants.
 
     `precompile` is the executable variant's mode; in `"pycache"` its own
@@ -167,7 +172,7 @@ def _venv_providers(ctx, venv, import_dirs_info, venv_only, executable = None, i
     launcher that consumes it decides.
     """
     runfiles = venv.runtime_runfiles.merge(ctx.runfiles(files = venv_only))
-    pyc = compile_pyc(ctx, ctx.files.srcs, ctx.attr.deps + lazy_deps_of(ctx) + _py_library.resolve_virtuals(ctx).targets)
+    pyc = compile_pyc(ctx, ctx.files.srcs, ctx.attr.deps + lazy_deps_of(ctx) + resolved_targets)
     if include_sources:
         runfiles = runfiles.merge(ctx.runfiles(transitive_files = venv.transitive_sources))
     if precompile == "pycache":
@@ -221,7 +226,7 @@ def _py_venv_rule_impl(ctx):
     """A virtualenv target whose own executable activates the venv and
     exec's the interpreter — a `bazel run :name`-able venv."""
 
-    venv, import_dirs_info, venv_only = _assemble_venv_target(ctx, executable = True, console_scripts = True)
+    venv, import_dirs_info, venv_only, resolved_targets = _assemble_venv_target(ctx, executable = True, console_scripts = True)
 
     ctx.actions.expand_template(
         template = ctx.file._run_tmpl,
@@ -255,6 +260,7 @@ def _py_venv_rule_impl(ctx):
         venv,
         import_dirs_info,
         venv_only,
+        resolved_targets,
         executable = ctx.outputs.executable,
         include_sources = True,
         precompile = precompile_mode(ctx),
@@ -427,8 +433,8 @@ def _py_venv_lib_rule_impl(ctx):
     launcher and no RunEnvironmentInfo (Bazel rejects it on
     non-executable targets; py_venv_exec.bzl gates its read on
     `if RunEnvironmentInfo in venv`)."""
-    venv, import_dirs_info, venv_only = _assemble_venv_target(ctx, executable = False, console_scripts = ctx.attr.include_console_scripts)
-    return _venv_providers(ctx, venv, import_dirs_info, venv_only)
+    venv, import_dirs_info, venv_only, resolved_targets = _assemble_venv_target(ctx, executable = False, console_scripts = ctx.attr.include_console_scripts)
+    return _venv_providers(ctx, venv, import_dirs_info, venv_only, resolved_targets)
 
 # Internal-only non-executable variant. Uses `_lib_attrs` — the
 # launcher-only attrs (`debug`, `interpreter_options`, `_run_tmpl`,

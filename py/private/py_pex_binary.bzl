@@ -158,11 +158,10 @@ def _closure_aspect_impl(target, ctx):
         if pbs_archive == None:
             pbs_archive = actual[_PexClosureInfo].pbs_archive
 
-    # Fires on every py_library, not just wheel leaves: its PyWheelsInfo already
-    # aggregates deps + `resolutions`, which is the only path by which
-    # resolution-only wheels (the aspect doesn't walk that edge) reach here.
     if PyWheelsInfo in target:
         wheels.append(target[PyWheelsInfo].wheels)
+    if VirtualenvInfo in target:
+        wheels.append(target[VirtualenvInfo].wheels)
 
     if ctx.rule.kind in PY_VENV_KINDS and PY_TOOLCHAIN in ctx.rule.toolchains:
         py_tc = ctx.rule.toolchains[PY_TOOLCHAIN]
