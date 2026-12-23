@@ -1,7 +1,7 @@
 """Unit tests for hashes.bzl."""
 
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
-load(":hashes.bzl", "hex_to_base64", "lock_hash_to_checksum")
+load(":hashes.bzl", "hex_to_base64", "lock_hash_to_checksum", "parse_lock_hash")
 
 # Digests of b"abc" (FIPS 180-2 test vectors).
 _ABC_SHA256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
@@ -48,18 +48,39 @@ def _lock_hash_to_checksum_test_impl(ctx):
         lock_hash_to_checksum("sha512:" + _ABC_SHA512),
     )
 
-    # No hash, or an algorithm http_file can't check: fetch unverified.
+    # No hash: fetch unverified.
     asserts.equals(env, {}, lock_hash_to_checksum(None))
     asserts.equals(env, {}, lock_hash_to_checksum(""))
-    asserts.equals(env, {}, lock_hash_to_checksum("md5:900150983cd24fb0d6963f7d28e17f72"))
 
     return unittest.end(env)
 
 lock_hash_to_checksum_test = unittest.make(_lock_hash_to_checksum_test_impl)
+
+def _parse_lock_hash_errors_test_impl(ctx):
+    env = unittest.begin(ctx)
+
+    # An algorithm http_file can't check is an error unless the caller opts out.
+    for lock_hash in ["md5:900150983cd24fb0d6963f7d28e17f72", "blake2b:00"]:
+        checksum, error = parse_lock_hash(lock_hash)
+        asserts.equals(env, {}, checksum)
+        asserts.true(env, error and error.startswith("Unsupported hash algorithm"), error)
+        asserts.equals(env, ({}, None), parse_lock_hash(lock_hash, allow_unsupported = True))
+
+    # Malformed hashes are always an error.
+    for allow_unsupported in [False, True]:
+        _, error = parse_lock_hash(_ABC_SHA256, allow_unsupported)
+        asserts.true(env, error and error.startswith("Malformed hash"), error)
+        _, error = parse_lock_hash("sha512:" + _ABC_SHA256, allow_unsupported)
+        asserts.true(env, error and error.startswith("Invalid sha512 digest"), error)
+
+    return unittest.end(env)
+
+parse_lock_hash_errors_test = unittest.make(_parse_lock_hash_errors_test_impl)
 
 def hashes_test_suite():
     unittest.suite(
         "hashes_tests",
         hex_to_base64_test,
         lock_hash_to_checksum_test,
+        parse_lock_hash_errors_test,
     )

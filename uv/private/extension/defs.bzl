@@ -552,7 +552,9 @@ def _uv_impl(module_ctx):
             name = bdist_name,
             url = bdist_cfg["url"],
             downloaded_file_path = bdist_cfg["url"].split("/")[-1].split("?")[0].split("#")[0],
-            **lock_hash_to_checksum(bdist_cfg.get("hash"))
+            # Wheels with a hash that http_file can't check have always been
+            # fetched unverified. Sdists fail instead.
+            **lock_hash_to_checksum(bdist_cfg.get("hash"), allow_unsupported = True)
         )
 
     # Resolve the sdist configure tool. The default is our bundled
