@@ -123,9 +123,27 @@ Some imports work at runtime but cannot be resolved statically:
 
 - **rules_python's `venvs_site_packages` layout**: wheels installed with it reach the venv through
   `venv_symlinks` rather than import roots, so the checker doesn't see them.
-- **`virtual_deps` and `lazy_deps`**: a `py_library` that declares `virtual_deps` (or dormant
-  `lazy_deps` under `--experimental_dormant_deps`) is not checked, because the packages it imports
-  only exist once a binary resolves or materializes them.
+- **`virtual_deps`, `lazy_deps` and `type_deps`**: `type_deps` declares dependencies needed only by
+  the type checker (such as `TYPE_CHECKING` cycles or stub packages) without adding them to runtime
+  `deps`, runfiles, or `sys.path`; `lazy_deps` does the same for deferred runtime import cycles.
+  Without both `--experimental_dormant_deps` and `--@rules_py//py:enable_lazy_deps` (or when
+  `type_deps` is a `select()`), `type_deps` stays an eager type-check-only edge and every library
+  checks normally. Under both flags, literal-list `lazy_deps` and `type_deps` become dormant so
+  Bazel accepts cycles, and terminal targets (`py_binary`, `py_test`, `py_venv`) materialize the
+  traced dormant edges (same repository, not behind `select()`) onto their own search paths so
+  their `srcs` type-check against that closure. The cost is that a `py_library` with literal-list
+  `lazy_deps` skips its own type check by default, and any `py_library` declaring dormant
+  `type_deps` or depending on one (through `deps` or eager `type_deps`, including across
+  repositories) skips type checking by default because those targets are not on its search path.
+  A terminal target whose closure contains a library with dormant `type_deps` that its `.lazy`
+  graph did not collect (for example through a `select()`, another repository, an alias without a
+  `.lazy` node, an eager `type_deps` edge, or a `@rules_python` intermediary) skips type checking
+  by default for the same reason. Custom rules outside `rules_py` that re-export `PyInfo` without
+  forwarding `PyLazyClosureInfo` or `@rules_python`'s `PyInfo` cannot be traced this way. In each
+  case, an explicit `type_check = True` opts back in (though missing modules either fail with
+  `unresolved-import` or resolve to `Unknown`), and terminal targets do not yet re-check skipped
+  library `srcs`. Libraries with `virtual_deps` skip type checking by default until a binary
+  resolves them.
 - **Packages split between source and generated files**: when a regular (non-PEP 420) package has
   checked-in files and generated ones, such as `_pb2.py` modules generated into it, runfiles merge
   them into one directory, but the checker sees the source tree and the output tree as separate

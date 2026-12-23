@@ -8,8 +8,16 @@ files they own.
 """
 
 load("//py/private:import_dirs_info.bzl", "ImportDirsInfo", "get_import_dirs")
+load("//py/private:lazy_closure_info.bzl", "PyLazyClosureInfo")
 load("//py/private:pth.bzl", "dep_import_dirs", "own_import_dirs", "own_import_paths")
 load("//py/private:py_info_interop.bzl", "RulesPythonPyInfo")
+
+ForeignDormantTypeOwnersInfo = provider(
+    doc = "Dormant `type_deps` owners reached through targets carrying only `@rules_python`'s `PyInfo`.",
+    fields = {
+        "owners": "depset[str] — label strings of rules_py libraries with dormant `type_deps` reached through foreign targets.",
+    },
+)
 
 def _own_files(target):
     info = target[RulesPythonPyInfo]
@@ -70,11 +78,22 @@ def _foreign_import_dirs_aspect_impl(target, ctx):
     import_dirs = own_import_dirs(import_paths, files, ctx.workspace_name)
     if imports:
         import_dirs += dep_import_dirs(import_paths[:len(imports)], deps, ctx.workspace_name)
-    return [ImportDirsInfo(
-        import_dirs = depset(direct = import_dirs, transitive = [dep_dirs]),
-        # @rules_python merges pyi_deps' import roots into `imports`.
-        pyi_import_dirs = depset(),
-    )]
+    owner_depsets = []
+    for dep in deps:
+        if PyLazyClosureInfo in dep:
+            owner_depsets.append(dep[PyLazyClosureInfo].dormant_type_owners)
+        elif ForeignDormantTypeOwnersInfo in dep:
+            owner_depsets.append(dep[ForeignDormantTypeOwnersInfo].owners)
+    return [
+        ImportDirsInfo(
+            import_dirs = depset(direct = import_dirs, transitive = [dep_dirs]),
+            # @rules_python merges pyi_deps' import roots into `imports`.
+            pyi_import_dirs = depset(),
+        ),
+        ForeignDormantTypeOwnersInfo(
+            owners = depset(transitive = owner_depsets),
+        ),
+    ]
 
 foreign_import_dirs_aspect = aspect(
     implementation = _foreign_import_dirs_aspect_impl,

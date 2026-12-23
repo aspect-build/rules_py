@@ -29,7 +29,7 @@ load("@bazel_lib//lib:expand_make_vars.bzl", "expand_locations", "expand_variabl
 load("@bazel_lib//lib:paths.bzl", "BASH_RLOCATION_FUNCTION", "to_rlocation_path")
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("//py/private:import_dirs_info.bzl", "ImportDirsInfo")
-load("//py/private:lazy_graph.bzl", "HAS_DORMANT_DEPS", "LAZY_EXECUTABLE_ATTRS", "PyLazyClosureInfo", "check_lazy_closure", "declare_lazy_node", "lazy_closure_info", "lazy_deps_of", "lazy_executable_kwargs")
+load("//py/private:lazy_graph.bzl", "HAS_DORMANT_DEPS", "LAZY_EXECUTABLE_ATTRS", "PyLazyClosureInfo", "check_lazy_closure", "declare_lazy_node", "has_unmaterialized_type_deps", "lazy_closure_info", "lazy_deps_of", "lazy_executable_kwargs")
 load("//py/private:py_info_interop.bzl", "get_transitive_sources", "has_py_info")
 load("//py/private:py_library.bzl", _py_library = "py_library_utils")
 load("//py/private:py_semantics.bzl", _py_semantics = "semantics")
@@ -175,8 +175,20 @@ def _venv_providers(ctx, venv, import_dirs_info, venv_only, executable = None, i
 
     # A binary or test may be a dep of another target, whose closure check
     # must see what this venv carries: its deps and what it materialized.
-    closure = [lazy_closure_info(ctx, [], ctx.attr.deps + lazy_deps_of(ctx))] if HAS_DORMANT_DEPS else []
-    return closure + [
+    closure = lazy_closure_info(
+        ctx,
+        [],
+        ctx.attr.deps + lazy_deps_of(ctx),
+        type_deps = ctx.attr.type_deps,
+        resolutions = ctx.attr.resolutions.values(),
+        materialized = True,
+    ) if HAS_DORMANT_DEPS else None
+    skip_type_check = (
+        closure != None and
+        not ctx.attr.type_check_explicit and
+        has_unmaterialized_type_deps(closure)
+    )
+    return ([closure] if closure != None else []) + [
         DefaultInfo(
             files = depset([executable]) if executable != None else None,
             executable = executable,
@@ -192,7 +204,7 @@ def _venv_providers(ctx, venv, import_dirs_info, venv_only, executable = None, i
             PYC_OUTPUT_GROUP: pyc.all,
             "_validation": type_check_action(
                 ctx,
-                srcs = ctx.files.srcs + getattr(ctx.files, "pyi_srcs", []),
+                srcs = [] if skip_type_check else ctx.files.srcs + ctx.files.pyi_srcs,
                 transitive_sources = venv.transitive_sources,
                 transitive_pyi_files = venv.transitive_pyi_files,
                 import_dirs = import_dirs_info.import_dirs,
@@ -467,10 +479,13 @@ def _wrap_with_debug(rule):
             Label(":debug_venv_setting"): True,
             "//conditions:default": False,
         })
+        if HAS_DORMANT_DEPS:
+            kwargs.setdefault("type_check_explicit", "type_check" in kwargs)
         if "lazy_graph" not in kwargs and "lazy_untraced" not in kwargs:
             kwargs.update(lazy_executable_kwargs(
                 kwargs["name"],
                 kwargs.get("deps"),
+                resolutions = kwargs.get("resolutions"),
                 visibility = kwargs.get("visibility"),
                 testonly = kwargs.get("testonly"),
                 declare_node = True,
@@ -577,7 +592,9 @@ def py_binary_with_venv(py_rule, name, main, srcs = [], pyi_srcs = [], deps = []
     venv_kwargs["srcs"] = srcs
     venv_kwargs["pyi_srcs"] = pyi_srcs
     venv_kwargs["deps"] = deps
-    venv_kwargs.update(lazy_executable_kwargs(name, deps, testonly = testonly))
+    if HAS_DORMANT_DEPS:
+        venv_kwargs["type_check_explicit"] = "type_check" in venv_kwargs
+    venv_kwargs.update(lazy_executable_kwargs(name, deps, resolutions = venv_kwargs.get("resolutions"), testonly = testonly))
     venv_kwargs["imports"] = imports
     venv_kwargs["data"] = data
     venv_kwargs["isolated"] = isolated
@@ -615,7 +632,7 @@ def py_binary_with_venv(py_rule, name, main, srcs = [], pyi_srcs = [], deps = []
 
     # `deps` may name a binary or test, so it summarizes the lazy graph of
     # its own deps the way a library does.
-    declare_lazy_node(name, deps, visibility = visibility, testonly = testonly)
+    declare_lazy_node(name, deps, resolutions = venv_kwargs.get("resolutions"), visibility = visibility, testonly = testonly)
 
     py_rule(
         name = name,

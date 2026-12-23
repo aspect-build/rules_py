@@ -487,26 +487,27 @@ source: a first-party group's layer or the "default" layer. All binaries of one
 <pre>
 load("@rules_py//py:defs.bzl", "py_library")
 
-py_library(<a href="#py_library-name">name</a>, <a href="#py_library-lazy_deps">lazy_deps</a>, <a href="#py_library-kwargs">**kwargs</a>)
+py_library(<a href="#py_library-name">name</a>, <a href="#py_library-lazy_deps">lazy_deps</a>, <a href="#py_library-type_deps">type_deps</a>, <a href="#py_library-kwargs">**kwargs</a>)
 </pre>
 
 A Python library: sources, their deps, and the imports they leave out of the build graph.
 
-`deps` are imports run when a module loads; they must be acyclic.
-`lazy_deps` name imports Python resolves later, inside function bodies,
-which may form cycles.
+`deps` are imports run when a module loads; they must be acyclic. Two more
+attributes name imports Python resolves later, which may form cycles.
 
 With `--experimental_dormant_deps` and `--@rules_py//py:enable_lazy_deps`,
 they become dormant dependencies of a sibling `<name>.lazy` node (tagged
 `manual`), which records them without an edge and summarizes those
-reachable through `deps`. Without both flags, `lazy_deps` join `deps`, so a
-build behaves as if they had been listed there: an acyclic one works, a
-cyclic one fails as it always has.
+reachable through `deps`. Without both flags, `lazy_deps` join `deps` and
+`type_deps` stay a direct type-checking-only edge on the library, so a
+build behaves eagerly: an acyclic graph works and checks the library, while
+a cyclic one fails as it always has.
 
 A `py_binary`, `py_test` or `py_venv` that depends on the library
 materializes the `lazy_deps` its `deps` reach: they join its runfiles,
 `sys.path` and venv like any other dependency, so a deferred import
-resolves hermetically. Since materialization follows one lazy edge, an
+resolves hermetically. Their `type_deps` reach only its type-checking
+fields, never its runfiles. Since materialization follows one lazy edge, an
 executable fails analysis when a library its lazy graph reaches lists a
 lazy dependency that nothing else in its closure brings, and names what to
 add. The graph reaches the deps of the executable's repository that are
@@ -528,7 +529,8 @@ the node of the library it stands for, or to `@rules_py//py:no_lazy_graph`.
 | :------------- | :------------- | :------------- |
 | <a id="py_library-name"></a>name |  Name of the library.   |  none |
 | <a id="py_library-lazy_deps"></a>lazy_deps |  Libraries imported inside function bodies, which may form cycles with this one. Until materialization can follow one lazy edge to the next, list the transitive closure: if `:b` lazily imports `:c`, a library that lazily imports `:b` lists both.   |  `[]` |
-| <a id="py_library-kwargs"></a>kwargs |  Attributes of the `py_library` rule: `srcs`, `deps`, `type_deps`, `pyi_srcs`, `data`, `imports`, `resolutions`, `type_check`, `virtual_deps` and the common attributes.   |  none |
+| <a id="py_library-type_deps"></a>type_deps |  Dependencies needed only for type checking (imports under `if TYPE_CHECKING:` and custom stub targets) without adding them to runtime `deps`, runfiles, or `sys.path`. Without both `--experimental_dormant_deps` and `--@rules_py//py:enable_lazy_deps` (or when given as a `select()`), they are direct type-check-only edges on the library and every library type-checks as usual. With both flags enabled, every literal-list entry becomes dormant on `<name>.lazy`, allowing `TYPE_CHECKING` cycles, and terminal targets (`py_binary`, `py_test`, `py_venv`) materialize them into `PyInfo.transitive_pyi_files`, `PyInfo.pyi_imports`, and `ImportDirsInfo.pyi_import_dirs`, never into runfiles or `sys.path`. Because dormant `type_deps` are not on a library's search path, this library and any `py_library` that transitively depends on it (through `deps`, eager `type_deps`, or `@rules_python` intermediaries, including across repositories) skip type checking by default; terminal targets also skip when any dormant `type_deps` library in their closure is not reached by the `.lazy` graph (for example through a `select()`, another repository, an alias without a `.lazy` node, an eager `type_deps` edge, or a `@rules_python` intermediary). Custom rules outside `rules_py` that re-export `PyInfo` without forwarding `PyLazyClosureInfo` or `@rules_python`'s `PyInfo` cannot be traced this way. An explicit `type_check = True` opts back in, though missing modules fail with `unresolved-import` or resolve to `Unknown`, and terminal targets do not yet re-check skipped library sources. The same one-edge limit as `lazy_deps` applies, but nothing checks it: a missing entry only hides types from the checker.   |  `None` |
+| <a id="py_library-kwargs"></a>kwargs |  Attributes of the `py_library` rule: `srcs`, `deps`, `pyi_srcs`, `data`, `imports`, `resolutions`, `type_check`, `virtual_deps` and the common attributes.   |  none |
 
 
 <a id="py_pytest_main"></a>

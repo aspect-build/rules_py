@@ -35,6 +35,7 @@ bzl_library(
     srcs = ["foreign_import_dirs.bzl"],
     deps = [
         "//py/private:import_dirs_info",
+        "//py/private:lazy_closure_info",
         "//py/private:pth",
         "//py/private:py_info_interop",
     ],
