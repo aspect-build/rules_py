@@ -349,6 +349,14 @@ def _terminal_venv(ctx):
 
 _LAUNCHER_RULE_KINDS = ("py_binary", "py_test", "py_venv_exec", "py_venv_exec_test")
 
+def _attr_targets(value):
+    """The targets an attribute of a rule holds, whatever else the attribute carries."""
+    if type(value) == "Target":
+        return [value]
+    if type(value) in ("dict", "list"):
+        return [dep for dep in value if type(dep) == "Target"]
+    return []
+
 def _collect_from_deps(ctx, provider):
     """Walk deps/data/actual/venv and return a list of provider values from each matching dep.
 
@@ -359,7 +367,7 @@ def _collect_from_deps(ctx, provider):
     venv = _terminal_venv(ctx)
     attr_names = ["data"] if venv != None and ctx.rule.kind in _LAUNCHER_RULE_KINDS else ["deps", "data", "_lazy"]
     for attr_name in attr_names:
-        for dep in getattr(ctx.rule.attr, attr_name, []):
+        for dep in _attr_targets(getattr(ctx.rule.attr, attr_name, None)):
             if provider in dep:
                 results.append(dep[provider])
 
@@ -392,7 +400,7 @@ def _opaque_dep_files(rule_attr, attr_names):
     # PyInfo deps (including wheel leaves) self-capture via the aspect.
     parts = []
     for attr_name in attr_names:
-        for dep in getattr(rule_attr, attr_name, None) or []:
+        for dep in _attr_targets(getattr(rule_attr, attr_name, None)):
             if not has_py_info(dep) and DefaultInfo in dep:
                 parts.append(_runtime_files(dep))
     return parts
