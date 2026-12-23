@@ -1,5 +1,5 @@
+load("@bazel_skylib//rules:diff_test.bzl", "diff_test")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
-load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load(":extension_test.bzl", "extension_test_suite")
 load(":repository_test.bzl", "repository_test_suite")
 load(":runtime_test.bzl", "runtime_test_suite")
@@ -50,15 +50,8 @@ write_file(
     ],
 )
 
-sh_test(
+diff_test(
     name = "toolchain_constraints_test",
-    srcs = ["files_equal_test.sh"],
-    args = [
-        "$(rootpath :expected_toolchain_constraints)",
-        "$(rootpath :toolchain_constraints)",
-    ],
-    data = [
-        ":expected_toolchain_constraints",
-        ":toolchain_constraints",
-    ],
+    file1 = ":expected_toolchain_constraints",
+    file2 = ":toolchain_constraints",
 )
