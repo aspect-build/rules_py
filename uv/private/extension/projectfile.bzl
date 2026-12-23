@@ -5,9 +5,19 @@ Machinery specific to interacting with a pyproject.toml
 load("//uv/private:normalize_name.bzl", "normalize_name")
 load("//uv/private/versions:versions.bzl", "find_matching_version", "version_satisfies")
 load(":dep_groups.bzl", "resolve_dependency_group_specs")
+load(":lockfile.bzl", "collect_package_resolution_markers", "conjoin_markers")
 load(":marker_simplify.bzl", "conflict_group_extras", "simplify_conflict_markers")
 
-def extract_requirement_marker_pairs(projectfile, lock_id, req_string, version_map, package_versions = {}, preferred_versions = {}, fail_if_missing = True, split_versions = {}):
+def extract_requirement_marker_pairs(
+        projectfile,
+        lock_id,
+        req_string,
+        version_map,
+        package_versions = {},
+        preferred_versions = {},
+        fail_if_missing = True,
+        candidate_versions = {},
+        package_resolution_markers = {}):
     """Parses a requirement string into a list of dependency-marker pairs.
 
     This function parses a PEP 508 requirement string (e.g.,
@@ -19,10 +29,12 @@ def extract_requirement_marker_pairs(projectfile, lock_id, req_string, version_m
         req_string: The requirement string to parse.
         version_map: A dictionary mapping package names to their default version
             dependency tuples.
-        split_versions: The versions a dependency group locks a package at,
+        candidate_versions: The versions a configuration locks a package at,
             each under a marker, as `collect_activated_extras` decides them. A
             requirement on such a package yields every version its specifier
             admits, under that version's marker.
+        package_resolution_markers: Map of base dependency tuples to effective
+            per-package resolution markers from `uv.lock`.
         fail_if_missing: If True (the default), fail when the requirement's
             package can't be located in the lockfile. If False, return an empty
             list — useful for advisory requirements like the project-level
@@ -95,122 +107,152 @@ def extract_requirement_marker_pairs(projectfile, lock_id, req_string, version_m
     # lockfile versions. Otherwise match against all lockfile versions, then
     # fall back to the unchecked preference.
     specifier = remainder.strip()
-    split = {
-        version: markers
-        for version, markers in split_versions.get(pkg_name, {}).items()
-        if not specifier or version_satisfies(version, specifier)
-    }
-    if split:
-        return [
-            ((lock_id, pkg_name, version, extra), _and_markers(marker, residual))
-            for version, residuals in split.items()
-            for residual in residuals
-            for extra in ["__base__"] + extras
-        ]
+    resolved = []
+    for candidate_dep, candidate_marker in candidate_versions.get(pkg_name, []):
+        if not specifier or version_satisfies(candidate_dep[2], specifier):
+            resolved.append((candidate_dep, conjoin_markers(marker, candidate_marker)))
 
-    known = [preferred_versions.get(pkg_name), version_map.get(pkg_name)]
-    v = None
-    for candidate in known:
-        if candidate != None and (not specifier or version_satisfies(candidate[2], specifier)):
-            v = candidate
-            break
-    if v == None:
-        pkg_vers = package_versions.get(pkg_name, {})
-        if pkg_vers:
-            candidates = {
-                ver: (lock_id, pkg_name, ver, "__base__")
-                for ver in pkg_vers
-            }
-            v = find_matching_version(specifier if specifier else ">=0", candidates)
-    if v == None:
-        v = known[0] or known[1]
-    if v == None:
-        if not fail_if_missing:
-            return []
-        fail("Unable to resolve a default version for requirement {} in {}".format(repr(req_string), projectfile))
-    else:
-        lock_id, pkg_name, version, _ = v
+    if not resolved:
+        known = [preferred_versions.get(pkg_name), version_map.get(pkg_name)]
+        v = None
+        for candidate in known:
+            if candidate != None and (not specifier or version_satisfies(candidate[2], specifier)):
+                v = candidate
+                break
+        if v == None:
+            pkg_vers = package_versions.get(pkg_name, {})
+            if pkg_vers:
+                matching_vers = [
+                    ver
+                    for ver in pkg_vers
+                    if not specifier or version_satisfies(ver, specifier)
+                ]
+                has_res_markers = len(matching_vers) > 1 and any([
+                    (lock_id, pkg_name, ver, "__base__") in package_resolution_markers
+                    for ver in matching_vers
+                ])
+                if has_res_markers:
+                    for ver in matching_vers:
+                        dep = (lock_id, pkg_name, ver, "__base__")
+                        resolved.append((dep, conjoin_markers(marker, package_resolution_markers.get(dep, ""))))
+                else:
+                    candidates = {
+                        ver: (lock_id, pkg_name, ver, "__base__")
+                        for ver in pkg_vers
+                    }
+                    v = find_matching_version(specifier if specifier else ">=0", candidates)
+        if not resolved and v == None:
+            v = known[0] or known[1]
+        if not resolved and v == None:
+            if not fail_if_missing:
+                return []
+            fail("Unable to resolve a default version for requirement {} in {}".format(repr(req_string), projectfile))
+        elif not resolved:
+            resolved.append((v, conjoin_markers(marker, package_resolution_markers.get(v, ""))))
 
     # 5. Construct results
     # Each result is ((name, ver, extra), marker)
     results = []
+    for base_dep, eff_marker in resolved:
+        lock_id, resolved_name, version, _ = base_dep
 
-    # Base requirement
-    base_dep = (lock_id, pkg_name, version, "__base__")
-    results.append((base_dep, marker or ""))
+        # Base requirement
+        results.append(((lock_id, resolved_name, version, "__base__"), eff_marker or ""))
 
-    # Extras
-    for e in extras:
-        dep = (lock_id, pkg_name, version, e)
-        results.append((dep, marker or ""))
+        # Extras
+        for e in extras:
+            results.append(((lock_id, resolved_name, version, e), eff_marker or ""))
 
     return results
 
-def _and_markers(left, right):
-    """Conjoins two marker strings, either of which may be empty."""
-    if not left:
-        return right
-    if not right:
-        return left
-    return "({}) and ({})".format(left, right)
+def _append_candidate(candidates, pkg_name, entry):
+    entries = candidates.setdefault(pkg_name, [])
+    if entry not in entries:
+        entries.append(entry)
 
-def _extract_lockfile_group_versions(lock_id, lock_data):
-    """Extracts the versions each package is locked at per dependency group.
+def _extract_lockfile_root_candidates(lock_id, project_name, lock_data, pkg_res_markers):
+    """Extracts resolved `(dep, marker)` candidates for version-disambiguated root entries.
 
-    uv.lock encodes in the root package's `dev-dependencies` every version a
-    package takes for a group, each under the marker that selects it.
+    Reads the root virtual or editable package's `dependencies` (for
+    `project.dependencies`) and `dev-dependencies` (for `[dependency-groups]`),
+    preserving every version fork and conjoining each entry's marker with any
+    per-package `resolution-markers`. Entries without a `version` field are
+    left to `default_versions`.
 
     Args:
         lock_id: The lockfile identifier used in dependency tuples.
+        project_name: The project name from `pyproject.toml`, or `""` for a
+            virtual workspace root without `[project]`.
         lock_data: The parsed content of the `uv.lock` file.
+        pkg_res_markers: Map of base dependency tuples to effective resolution markers.
 
     Returns:
-        A dictionary mapping normalized group names to dictionaries of
-        {package_name: [(version, marker), ...]}.
+        A tuple `(project_candidates, group_candidates)` where
+        `project_candidates` maps `{pkg_name: [(dep, marker), ...]}` and
+        `group_candidates` maps `{group_name: {pkg_name: [(dep, marker), ...]}}`.
     """
-    result = {}
+    normalized_project = normalize_name(project_name) if project_name else ""
+    project_candidates = {}
+    group_candidates = {}
     for pkg in lock_data.get("package", []):
-        if "virtual" not in pkg.get("source", {}):
+        source = pkg.get("source", {})
+        is_project_root = bool(normalized_project) and normalize_name(pkg.get("name", "")) == normalized_project
+        if "virtual" not in source and not ("editable" in source and is_project_root):
             continue
-        for raw_group_name, deps in pkg.get("dev-dependencies", {}).items():
-            group_name = normalize_name(raw_group_name)
-            for dep in deps:
+        if is_project_root:
+            for dep in pkg.get("dependencies", []):
+                if "version" not in dep:
+                    continue
                 pkg_name = normalize_name(dep["name"])
-                if "version" in dep:
-                    result.setdefault(group_name, {}).setdefault(pkg_name, []).append((dep["version"], dep.get("marker", "")))
-    return result
+                dep_tuple = (lock_id, pkg_name, dep["version"], "__base__")
+                eff_marker = conjoin_markers(dep.get("marker", ""), pkg_res_markers.get(dep_tuple, ""))
+                _append_candidate(project_candidates, pkg_name, (dep_tuple, eff_marker))
+        if "virtual" in source or is_project_root:
+            for raw_group_name, deps in pkg.get("dev-dependencies", {}).items():
+                group_name = normalize_name(raw_group_name)
+                group_map = group_candidates.setdefault(group_name, {})
+                for dep in deps:
+                    if "version" not in dep:
+                        continue
+                    pkg_name = normalize_name(dep["name"])
+                    dep_tuple = (lock_id, pkg_name, dep["version"], "__base__")
+                    eff_marker = conjoin_markers(dep.get("marker", ""), pkg_res_markers.get(dep_tuple, ""))
+                    _append_candidate(group_map, pkg_name, (dep_tuple, eff_marker))
+    return project_candidates, group_candidates
 
-def _decide_group_versions(lock_id, group_versions, conflict):
-    """Decides uv's conflict-routing markers for the versions a group locks.
+def _decide_group_candidates(raw_candidates, conflict):
+    """Decides uv's conflict-routing markers for a group's locked candidates.
 
-    A package left at one version is the group's preference, as it is when
-    the lock names one. A package left at several is a split: each version
-    keeps the marker uv wrote for it and none is preferred, since which one
-    applies depends on the environment.
+    Drops entries whose conflict-routing marker evaluates false for this group,
+    simplifies remaining routing markers, and marks a package as preferred only
+    when it reduces to a single unconditional candidate.
 
     Args:
-        lock_id: The lockfile identifier used in dependency tuples.
-        group_versions: One group's entry from `_extract_lockfile_group_versions`.
+        raw_candidates: `{pkg_name: [(dep_tuple, marker), ...]}` before conflict
+            simplification.
         conflict: The group's entry from `conflict_group_extras`, or None when
             the lockfile has no conflicts.
 
     Returns:
-        A tuple `(preferences, splits)`: `{package_name: dependency tuple}` and
-        `{package_name: {version: {marker: 1}}}`.
+        A tuple `(candidates, preferences)` where `candidates` maps
+        `{pkg_name: [(dep_tuple, marker), ...]}` and `preferences` maps
+        `{pkg_name: dep_tuple}`.
     """
+    candidates = {}
     preferences = {}
-    splits = {}
-    for pkg_name, locked in group_versions.items():
-        left = {}
-        for version, marker in locked:
+    for pkg_name, entries in raw_candidates.items():
+        kept = []
+        for dep_tuple, marker in entries:
             decided = simplify_conflict_markers({marker: 1}, conflict)
-            if decided:
-                left.setdefault(version, {}).update(decided)
-        if len(left) == 1:
-            preferences[pkg_name] = (lock_id, pkg_name, list(left.keys())[0], "__base__")
-        elif left:
-            splits[pkg_name] = left
-    return preferences, splits
+            for simplified in decided:
+                entry = (dep_tuple, simplified)
+                if entry not in kept:
+                    kept.append(entry)
+        if kept:
+            candidates[pkg_name] = kept
+            if len(kept) == 1 and kept[0][1] == "":
+                preferences[pkg_name] = kept[0][0]
+    return candidates, preferences
 
 def _marker_clause(marker):
     """Returns a canonical conjunction clause for a marker expression."""
@@ -299,7 +341,13 @@ def collect_activated_extras(
 
     all_group_preferences = {}
 
-    lockfile_group_versions = _extract_lockfile_group_versions(lock_id, lock_data)
+    pkg_res_markers = collect_package_resolution_markers(lock_id, lock_data)
+    project_candidates, lockfile_group_candidates = _extract_lockfile_root_candidates(
+        lock_id,
+        project_data.get("project", {}).get("name", ""),
+        lock_data,
+        pkg_res_markers,
+    )
 
     # uv's conflict-routing label for each configuration, when the lock has conflicts.
     conflict_extras = conflict_group_extras(
@@ -312,31 +360,46 @@ def collect_activated_extras(
     for group_name in dep_groups:
         resolved_specs = default_specs + resolve_dependency_group_specs(dep_groups, group_name)
 
-        # The lockfile's group names are normalized; look the group up the same way.
+        raw_candidates = dict(project_candidates) if (
+            include_project_dependencies and "dependency-groups" in project_data
+        ) else {}
+        for pkg_name, group_entries in lockfile_group_candidates.get(normalize_name(group_name), {}).items():
+            existing = raw_candidates.get(pkg_name)
+            if (
+                existing and
+                all([marker != "" for _, marker in existing]) and
+                all([marker != "" for _, marker in group_entries])
+            ):
+                merged = list(existing)
+                for entry in group_entries:
+                    if entry not in merged:
+                        merged.append(entry)
+                raw_candidates[pkg_name] = merged
+            else:
+                raw_candidates[pkg_name] = group_entries
+
         conflict = conflict_extras.get(group_name)
-        group_preferences, group_splits = _decide_group_versions(
-            lock_id,
-            lockfile_group_versions.get(normalize_name(group_name), {}),
-            conflict,
-        )
+        candidates, group_preferences = _decide_group_candidates(raw_candidates, conflict)
 
         direct_versions = {}
+        direct_has_marker = {}
         for spec in resolved_specs:
-            for dep, _marker in extract_requirement_marker_pairs(
+            for dep, marker in extract_requirement_marker_pairs(
                 projectfile,
                 lock_id,
                 spec,
                 default_versions,
                 package_versions,
                 group_preferences,
-                split_versions = group_splits,
+                candidate_versions = candidates,
+                package_resolution_markers = pkg_res_markers,
             ):
                 direct_versions.setdefault(dep[1], {})[(dep[0], dep[1], dep[2], "__base__")] = 1
+                if marker:
+                    direct_has_marker[dep[1]] = True
 
         for package, versions in direct_versions.items():
-            if package in group_splits:
-                continue
-            if len(versions) == 1:
+            if len(versions) == 1 and not direct_has_marker.get(package):
                 group_preferences[package] = list(versions.keys())[0]
             elif package in group_preferences:
                 group_preferences.pop(package)
@@ -351,7 +414,8 @@ def collect_activated_extras(
                 default_versions,
                 package_versions,
                 group_preferences,
-                split_versions = group_splits,
+                candidate_versions = candidates,
+                package_resolution_markers = pkg_res_markers,
             ):
                 # Note that this is the base case for the reach set walk below
                 # We do this here so it's easy to handle marker expressions

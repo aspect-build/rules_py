@@ -51,6 +51,7 @@ bzl_library(
         "//uv/private:parse_whl_name",
         "//uv/private/constraints/platform:defs",
         "//uv/private/constraints/python:defs",
+        "//uv/private/markers:pep508_evaluate",
         "//uv/private/whl_install:repository",
         "@bazel_lib//lib:strings",
     ],
@@ -72,6 +73,7 @@ bzl_library(
     visibility = ["//uv:__subpackages__"],
     deps = [
         ":dep_groups",
+        ":lockfile",
         ":marker_simplify",
         "//uv/private:normalize_name",
         "//uv/private/versions",

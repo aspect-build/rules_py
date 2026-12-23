@@ -8,6 +8,7 @@ load("//uv/private:normalize_version.bzl", "normalize_version")
 load("//uv/private:parse_whl_name.bzl", "parse_whl_name")
 load("//uv/private/constraints/platform:defs.bzl", "supported_platform")
 load("//uv/private/constraints/python:defs.bzl", "supported_python")
+load("//uv/private/markers:pep508_evaluate.bzl", "tokenize")
 load("//uv/private/whl_install:repository.bzl", "compatible_python_tags")
 load(":git_utils.bzl", "parse_git_url", "try_git_to_http_archive")
 load(":marker_simplify.bzl", "simplify_extra_marker")
@@ -125,6 +126,75 @@ def normalize_deps(lock_id, lock_data):
 
     return default_versions, package_versions, lock_data
 
+def _disjoin_markers(markers):
+    """Joins non-empty PEP 508 markers into a single disjunction expression."""
+    unique = []
+    seen = {}
+    for marker in markers:
+        if marker and marker not in seen:
+            seen[marker] = 1
+            unique.append(marker)
+    if not unique:
+        return ""
+    if len(unique) == 1:
+        return unique[0]
+    return " or ".join(["({})".format(marker) for marker in unique])
+
+def conjoin_markers(left, right):
+    """Conjoins two PEP 508 marker strings, treating empty as unconditional."""
+    if not left:
+        return right
+    if not right:
+        return left
+    if left == right or tokenize(left) == tokenize(right):
+        return left
+    return "({}) and ({})".format(left, right)
+
+def collect_package_resolution_markers(lock_id, lock_data):
+    """Computes the effective resolution marker for each locked `(name, version)` package.
+
+    A package record carrying `resolution-markers` is only active in those
+    resolution forks. When any record for `(name, version)` omits
+    `resolution-markers`, or when the union of its records covers every
+    top-level lockfile resolution marker, the package is unconditional and is
+    omitted from the returned map.
+
+    Args:
+        lock_id: The lockfile identifier used in dependency tuples.
+        lock_data: The parsed content of the `uv.lock` file.
+
+    Returns:
+        A dictionary mapping `(lock_id, name, version, "__base__")` tuples to
+        their effective PEP 508 resolution marker string.
+    """
+    top_markers = set(lock_data.get("resolution-markers", []))
+    unconditional = {}
+    grouped = {}
+    for spec in lock_data.get("package", []):
+        key = (
+            lock_id,
+            normalize_name(spec["name"]),
+            spec.get("version", DYNAMIC_VERSION),
+            "__base__",
+        )
+        markers = spec.get("resolution-markers", [])
+        if not markers:
+            unconditional[key] = 1
+            continue
+        grouped.setdefault(key, []).extend(markers)
+
+    result = {}
+    for key, markers in grouped.items():
+        if key in unconditional:
+            continue
+        marker_set = set(markers)
+        if top_markers and all([marker in marker_set for marker in top_markers]):
+            continue
+        joined = _disjoin_markers(markers)
+        if joined:
+            result[key] = joined
+    return result
+
 def build_marker_graph(lock_id, lock_data):
     """Builds a dependency graph from a lockfile.
 
@@ -145,20 +215,38 @@ def build_marker_graph(lock_id, lock_data):
         A dictionary representing the dependency graph.
     """
 
+    top_markers = set(lock_data.get("resolution-markers", []))
+    pkg_res_markers = collect_package_resolution_markers(lock_id, lock_data)
+    record_counts = {}
+    for spec in lock_data.get("package", []):
+        k = (lock_id, spec["name"], spec["version"], "__base__")
+        record_counts[k] = record_counts.get(k, 0) + 1
+
     graph = {}
     for spec in lock_data.get("package", []):
         # spec: RequirementSpec
         k = (lock_id, spec["name"], spec["version"], "__base__")
         graph.setdefault(k, {})
+        record_rm = ""
+        if record_counts[k] > 1:
+            spec_markers = spec.get("resolution-markers", [])
+            if spec_markers and not (top_markers and all([marker in set(spec_markers) for marker in top_markers])):
+                record_rm = _disjoin_markers(spec_markers)
+
         for dep in spec.get("dependencies", []):
             extras = dep.get("extra", ["__base__"])
             if "__base__" not in extras:
                 extras = ["__base__"] + extras
 
+            target_base = (lock_id, dep["name"], dep["version"], "__base__")
+            edge_marker = conjoin_markers(
+                conjoin_markers(dep.get("marker", ""), record_rm),
+                pkg_res_markers.get(target_base, ""),
+            )
             for e in extras:
                 ek = (lock_id, dep["name"], dep["version"], e)
                 graph[k].setdefault(ek, {})
-                graph[k][ek][dep.get("marker", "")] = 1
+                graph[k][ek][edge_marker] = 1
 
         for extra_name, optional_deps in spec.get("optional-dependencies", {}).items():
             ek = (lock_id, spec["name"], spec["version"], extra_name)
@@ -173,10 +261,15 @@ def build_marker_graph(lock_id, lock_data):
                 if "__base__" not in extras:
                     extras = ["__base__"] + extras
 
+                target_base = (lock_id, dep["name"], dep["version"], "__base__")
+                edge_marker = conjoin_markers(
+                    conjoin_markers(marker, record_rm),
+                    pkg_res_markers.get(target_base, ""),
+                )
                 for e in extras:
                     eek = (lock_id, dep["name"], dep["version"], e)
                     graph[ek].setdefault(eek, {})
-                    graph[ek][eek][marker] = 1
+                    graph[ek][eek][edge_marker] = 1
 
     return graph
 
