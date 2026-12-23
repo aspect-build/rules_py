@@ -164,6 +164,9 @@ tools that run under your configured interpreter use 3.10 syntax, and CI only ex
 3.10 and newer. Older interpreters can still be fetched via `interpreters.configure()`,
 but `py_binary` and `py_test` targets will fail at startup on them.
 
+On Windows the minimum is **3.11**: `py_binary`, `py_test` and `py_venv` targets that use an
+older version fail during analysis.
+
 Some `uv` features need newer versions:
 
 | Feature                                                                                                                 | Python |

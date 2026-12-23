@@ -53,6 +53,20 @@ def _venv_root_escape(package_depth):
     """
     return _relative_up(2 + package_depth)
 
+def _check_windows_python(py_toolchain):
+    """Fail for a Python that can't start from a relocatable venv on Windows.
+
+    With the empty ``home`` that Windows needs (see ``_uses_empty_venv_home``),
+    CPython 3.10 and older find their standard library only if the venv's
+    ``python.exe`` is a symlink to the interpreter, which Windows can't rely on.
+    """
+    version = py_toolchain.interpreter_version_info
+    if (version.major, version.minor) < (3, 11):
+        fail("rules_py venvs on Windows need Python 3.11 or newer, but this target uses Python {}.{}.".format(
+            version.major,
+            version.minor,
+        ))
+
 def _uses_empty_venv_home(py_toolchain, is_windows):
     """Whether to leave ``home`` empty in ``pyvenv.cfg``.
 
@@ -196,6 +210,8 @@ def resolve_venv_toolchain(ctx, *, py_toolchain, is_windows, venv_name):
       ``pyvenv_home``, ``versioned_python_names``,
       ``bin_python_target_path``, ``windows_bin_links``.
     """
+    if is_windows:
+        _check_windows_python(py_toolchain)
     wheel_py_ver, venv_py_ver = _py_versions(py_toolchain)
     depth = _package_depth(ctx)
     venv_to_runfiles_escape = _venv_root_escape(depth)
