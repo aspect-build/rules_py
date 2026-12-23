@@ -1,5 +1,10 @@
 """Providers to share information between targets in the graph."""
 
+load("//py/private:wheel_layout.bzl", "derive_layout")
+
+_PACKAGE_NAME_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789._-"
+_PACKAGE_NAME_EDGES = "abcdefghijklmnopqrstuvwxyz0123456789"
+
 PyWheelsInfo = provider(
     doc = """Installed wheel records used by venv assembly and image layering.
 
@@ -53,14 +58,25 @@ Duplicate dependency edges do not create another precedence position. Fields:
     `sys.prefix`. Validated by `make_wheel_record`. May be absent on structs
     from older producers; consumers use `getattr` with `()`.
   * `install_tree`: File — complete installed wheel tree.
+  * `site_packages_subdir`: str — directory of `install_tree` that holds
+    site-packages; empty when that is the root of the tree. It is where
+    `site_packages_rfpath` points inside the tree. Absent on structs from older
+    producers; consumers read it through `site_packages_subdir_of`.
+  * `data_subdir`: str — directory of `install_tree` the `data_files` paths are
+    relative to; empty when that is the root of the tree. May be absent on
+    structs from older producers; consumers use `getattr` with `""`.
+  * `package_name`: str — the distribution name of the wheel, as PEP 503 spells
+    it; `None` when its producer does not know it.
   * `tl_claims`, `metadata_top_levels`, `cs_claims`: derived fields
     precomputed by `make_wheel_record` so venv assembly's collision
     resolution does per-wheel parsing once instead of per consuming binary.
     Each `tl_claims` entry carries the top-level's namespace, directory,
     native-root, namespace-entry, and namespace-directory facts.
 
-Records must be built with `make_wheel_record` so the derived fields are
-present and consistent with the raw ones.
+The rules of this repository build their records with the private
+`make_wheel_record`; a rule elsewhere builds its own with `py_wheel_record`.
+Both precompute the derived fields so they are present and consistent with
+the raw ones.
 """,
     },
 )
@@ -91,6 +107,72 @@ def _validate_data_files(data_files, site_packages_rfpath, install_tree):
                   "environment prefix. PEP 427 `.data/data/` paths must be relative " +
                   "and free of `.`/`..` components.").format(site_packages_rfpath, path))
 
+def _validate_subdir(value, param):
+    """Reject a directory of the install tree that does not stay inside it.
+
+    An empty value is the root of the tree. Anything else splits like a data
+    path: an empty, `.`, or `..` component would take a consumer that joins it
+    onto `install_tree.path` out of the tree.
+    """
+    if not value:
+        return
+    for seg in value.split("/"):
+        if seg and seg not in (".", ".."):
+            continue
+        fail(("`{}` must be a directory inside the install tree, free of empty, " +
+              "`.` and `..` components; got `{}`").format(param, value))
+
+def _runfiles_path(file):
+    """The path of a file from the root of the runfiles tree."""
+    short_path = file.short_path
+    if short_path.startswith("../"):
+        return short_path[3:]
+    return "_main/" + short_path
+
+def site_packages_rfpath_of(install_tree, site_packages_subdir):
+    """The runfiles path of a wheel's site-packages inside its install tree.
+
+    A file of the main workspace lives under `_main` in the runfiles tree and
+    one of another repository under that repository's name, which is also how
+    `py_image_layer` places files.
+
+    Args:
+        install_tree: File. The directory artifact a wheel was installed into.
+        site_packages_subdir: str. Directory of the tree that holds
+            site-packages; empty when that is the root of the tree.
+
+    Returns:
+        The path of that directory from the root of the runfiles tree.
+    """
+    root = _runfiles_path(install_tree)
+    return root + "/" + site_packages_subdir if site_packages_subdir else root
+
+def _normalized_package_name(name):
+    """Check a distribution name and return it as PEP 503 spells it."""
+    name = name.lower()
+    if not name or any([char not in _PACKAGE_NAME_CHARS for char in name.elems()]):
+        fail("not a distribution name: `{}`".format(name))
+    if name[0] not in _PACKAGE_NAME_EDGES or name[-1] not in _PACKAGE_NAME_EDGES:
+        fail("a distribution name starts and ends with a letter or a digit: `{}`".format(name))
+    return "-".join([
+        part
+        for part in name.replace("_", "-").replace(".", "-").split("-")
+        if part
+    ])
+
+def _record_segments(record_paths):
+    """The segment lists of a wheel's RECORD entries that stay inside the tree.
+
+    Some wheels list `../../bin/...` scripts in RECORD; like the wheel
+    repository, this drops every entry whose first segment is empty, `.` or
+    `..` instead of failing on it.
+    """
+    return [
+        segments
+        for segments in [path.split("/") for path in record_paths]
+        if segments[0] and segments[0] not in (".", "..")
+    ]
+
 def make_wheel_record(
         *,
         site_packages_rfpath,
@@ -103,7 +185,10 @@ def make_wheel_record(
         regular_roots = (),
         native_roots = (),
         console_scripts = (),
-        data_files = ()):
+        data_files = (),
+        package_name = None,
+        site_packages_subdir = None,
+        data_subdir = ""):
     """Build one PyWheelsInfo wheel record.
 
     Precomputes the collision-resolution claim structs that venv assembly
@@ -121,13 +206,35 @@ def make_wheel_record(
         regular_roots: minimal `__init__.py`-carrying directories under the top-levels.
         native_roots: collision-relevant roots containing native-library entries.
         console_scripts: entry points encoded as `"name=module:func"`.
-        data_files: PEP 427 `.data/data/` prefix-relative install paths. Must be
-            the wheel's complete prefix tree (see the PyWheelsInfo field docs).
+        data_files: PEP 427 `.data/data/` install paths relative to `data_subdir`.
+            Must be the wheel's complete prefix tree (see the PyWheelsInfo field
+            docs).
+        package_name: the distribution name of the wheel, already spelled as
+            PEP 503 spells it.
+        site_packages_subdir: directory of `install_tree` that holds site-packages.
+            When given, `site_packages_rfpath` has to be where it points inside
+            the tree.
+        data_subdir: directory of `install_tree` that the data files are relative to.
 
     Returns:
         A struct for PyWheelsInfo.wheels.
     """
     _validate_data_files(data_files, site_packages_rfpath, install_tree)
+    if package_name != None and _normalized_package_name(package_name) != package_name:
+        fail("package_name is not spelled as PEP 503 spells it: `{}`".format(package_name))
+    _validate_subdir(data_subdir, "data_subdir")
+    if site_packages_subdir != None:
+        _validate_subdir(site_packages_subdir, "site_packages_subdir")
+        if install_tree == None:
+            fail("a wheel record with `site_packages_subdir` needs its `install_tree`")
+        expected = site_packages_rfpath_of(install_tree, site_packages_subdir)
+        if site_packages_rfpath != expected:
+            fail(("site_packages_rfpath `{}` is not where `site_packages_subdir` `{}` " +
+                  "points inside the install tree: `{}`").format(
+                site_packages_rfpath,
+                site_packages_subdir,
+                expected,
+            ))
 
     ns_set = set(namespace_top_levels)
     top_level_dir_set = set(top_level_dirs)
@@ -186,7 +293,84 @@ def make_wheel_record(
         console_scripts = tuple(console_scripts),
         data_files = tuple(data_files),
         install_tree = install_tree,
+        package_name = package_name,
+        site_packages_subdir = site_packages_subdir,
+        data_subdir = data_subdir,
         tl_claims = tuple(tl_claims),
         metadata_top_levels = tuple(metadata_top_levels),
         cs_claims = tuple(cs_claims),
     )
+
+def py_wheel_record(
+        *,
+        install_tree,
+        package_name,
+        site_packages_subdir,
+        record_paths = (),
+        data_subdir = "",
+        data_files = (),
+        console_scripts = ()):
+    """Build one PyWheelsInfo wheel record for a rule that installs a wheel its own way.
+
+    The tree the rule installed, the site-packages directory inside it and the
+    wheel's RECORD entries are all the rule has to know. The record's path and
+    collision fields are derived from them here, so they cannot disagree with
+    the tree. See the PyWheelsInfo field docs for what each one means to the
+    consuming rules.
+
+    Args:
+        install_tree: File. The directory artifact the rule installed the wheel into.
+        package_name: str. The distribution name of the wheel. The record carries it
+            as PEP 503 spells it.
+        site_packages_subdir: str. Directory of `install_tree` that holds
+            site-packages; empty when that is the root of the tree.
+        record_paths: sequence of str. The wheel's site-packages entries as RECORD
+            lists them. Entries that escape the install tree are ignored. Empty
+            leaves the layout unknown, and a consuming venv resolves the wheel
+            through its `.pth` file.
+        data_subdir: str. Directory of `install_tree` that the `data_files` paths
+            are relative to; empty when that is the root of the tree.
+        data_files: sequence of str. PEP 427 `.data/data/` paths relative to
+            `data_subdir`. Must be the wheel's complete prefix tree (see the
+            PyWheelsInfo field docs).
+        console_scripts: sequence of str. Entry points encoded as `"name=module:func"`.
+
+    Returns:
+        A struct for PyWheelsInfo.wheels.
+    """
+    layout = derive_layout(_record_segments(record_paths))
+    return make_wheel_record(
+        top_levels = layout.top_levels,
+        top_level_dirs = layout.top_level_dirs,
+        namespace_top_levels = layout.namespace_top_levels,
+        namespace_entries = layout.namespace_entries,
+        namespace_dirs = layout.namespace_dirs,
+        regular_roots = layout.regular_roots,
+        native_roots = layout.native_roots,
+        site_packages_rfpath = site_packages_rfpath_of(install_tree, site_packages_subdir),
+        install_tree = install_tree,
+        console_scripts = console_scripts,
+        data_files = data_files,
+        package_name = _normalized_package_name(package_name),
+        site_packages_subdir = site_packages_subdir,
+        data_subdir = data_subdir,
+    )
+
+def site_packages_subdir_of(wheel):
+    """The directory of a wheel's install tree that holds site-packages.
+
+    Records built before `site_packages_subdir` existed all come from trees
+    laid out as `lib/<python>/site-packages`, so that is what the last three
+    segments of their path are taken to be.
+
+    Args:
+        wheel: a record of `PyWheelsInfo.wheels`.
+
+    Returns:
+        The directory inside the wheel's `install_tree`; an empty string when
+        site-packages is the root of the tree.
+    """
+    subdir = getattr(wheel, "site_packages_subdir", None)
+    if subdir != None:
+        return subdir
+    return "/".join(wheel.site_packages_rfpath.rsplit("/", 3)[1:])

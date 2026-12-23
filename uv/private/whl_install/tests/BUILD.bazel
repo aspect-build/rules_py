@@ -1,4 +1,4 @@
-load(":whl_install_test.bzl", "compile_pyc_version_test_suite", "metadata_selection_test_suite", "whl_install_suite")
+load(":whl_install_test.bzl", "compile_pyc_version_test_suite", "main_workspace_import_suite", "metadata_selection_test_suite", "whl_install_suite")
 
 package(default_testonly = True)
 
@@ -7,3 +7,21 @@ whl_install_suite()
 metadata_selection_test_suite(name = "metadata_selection")
 
 compile_pyc_version_test_suite(name = "compile_pyc_version")
+
+genrule(
+    name = "__main_workspace_import_wheel",
+    testonly = True,
+    srcs = [
+        ":__main_workspace_import_metadata",
+        ":__main_workspace_import_module",
+    ],
+    outs = ["__main_workspace_import-1.0-py3-none-any.whl"],
+    cmd = " ".join([
+        "$(execpath @bazel_tools//tools/zip:zipper) c $@",
+        "demo/__init__.py=$(execpath :__main_workspace_import_module)",
+        "demo-1.0.dist-info/METADATA=$(execpath :__main_workspace_import_metadata)",
+    ]),
+    tools = ["@bazel_tools//tools/zip:zipper"],
+)
+
+main_workspace_import_suite(name = "main_workspace_import")

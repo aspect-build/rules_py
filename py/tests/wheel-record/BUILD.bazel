@@ -1,0 +1,176 @@
+load("//py/tests:analysis_failure_test.bzl", "analysis_failure_test")
+load(
+    ":tests.bzl",
+    "guarded_record_probe",
+    "record_at_tree_root_test",
+    "record_in_another_repo_test",
+    "record_probe",
+    "record_test",
+    "record_with_data_subdir_test",
+    "record_with_escaping_paths_test",
+)
+
+package(default_testonly = True)
+
+record_probe(
+    name = "_record",
+    package_name = "Zope.Interface",
+    console_scripts = ["demo=demo:main"],
+    data_files = ["share/demo/data.json"],
+    install_tree = "tree.txt",
+    record_paths = [
+        "demo/__init__.py",
+        "demo/util.py",
+        "ns/part/__init__.py",
+        "ns/part/a.py",
+        "demo-1.0.dist-info/METADATA",
+    ],
+    site_packages_subdir = "lib/python3.12/site-packages",
+)
+
+record_test(
+    name = "record_test",
+    target_under_test = ":_record",
+)
+
+record_probe(
+    name = "_record_at_tree_root",
+    package_name = "demo",
+    install_tree = "tree.txt",
+    site_packages_subdir = "",
+)
+
+record_at_tree_root_test(
+    name = "record_at_tree_root_test",
+    target_under_test = ":_record_at_tree_root",
+)
+
+record_probe(
+    name = "_record_in_another_repo",
+    package_name = "demo",
+    install_tree = "@bazel_skylib//:LICENSE",
+    site_packages_subdir = "python",
+)
+
+record_in_another_repo_test(
+    name = "record_in_another_repo_test",
+    target_under_test = ":_record_in_another_repo",
+)
+
+record_probe(
+    name = "_record_with_escaping_paths",
+    package_name = "demo",
+    install_tree = "tree.txt",
+    record_paths = [
+        "../../bin/demo",
+        "/etc/passwd",
+        "./demo.py",
+        "demo/__init__.py",
+    ],
+    site_packages_subdir = "site-packages",
+)
+
+record_with_escaping_paths_test(
+    name = "record_with_escaping_paths_test",
+    target_under_test = ":_record_with_escaping_paths",
+)
+
+record_probe(
+    name = "_record_with_data_subdir",
+    package_name = "demo",
+    data_files = ["share/demo/data.json"],
+    data_subdir = "prefix",
+    install_tree = "tree.txt",
+    site_packages_subdir = "site-packages",
+)
+
+record_with_data_subdir_test(
+    name = "record_with_data_subdir_test",
+    target_under_test = ":_record_with_data_subdir",
+)
+
+record_probe(
+    name = "_record_with_bad_name",
+    package_name = "not a name!",
+    install_tree = "tree.txt",
+    site_packages_subdir = "site-packages",
+    tags = ["manual"],
+)
+
+analysis_failure_test(
+    name = "record_with_bad_name_test",
+    expected_error = "not a distribution name: `not a name!`",
+    target_under_test = ":_record_with_bad_name",
+)
+
+record_probe(
+    name = "_record_with_edge_name",
+    package_name = "-demo",
+    install_tree = "tree.txt",
+    site_packages_subdir = "site-packages",
+    tags = ["manual"],
+)
+
+analysis_failure_test(
+    name = "record_with_edge_name_test",
+    expected_error = "starts and ends with a letter or a digit: `-demo`",
+    target_under_test = ":_record_with_edge_name",
+)
+
+record_probe(
+    name = "_record_with_bad_subdir",
+    package_name = "demo",
+    install_tree = "tree.txt",
+    site_packages_subdir = "../site-packages",
+    tags = ["manual"],
+)
+
+analysis_failure_test(
+    name = "record_with_bad_subdir_test",
+    expected_error = "`site_packages_subdir` must be a directory inside the install tree",
+    target_under_test = ":_record_with_bad_subdir",
+)
+
+record_probe(
+    name = "_record_with_bad_data_subdir",
+    package_name = "demo",
+    data_subdir = "prefix//share",
+    install_tree = "tree.txt",
+    site_packages_subdir = "",
+    tags = ["manual"],
+)
+
+analysis_failure_test(
+    name = "record_with_bad_data_subdir_test",
+    expected_error = "`data_subdir` must be a directory inside the install tree",
+    target_under_test = ":_record_with_bad_data_subdir",
+)
+
+record_probe(
+    name = "_record_with_escaping_data_file",
+    package_name = "demo",
+    data_files = ["../share/demo/data.json"],
+    install_tree = "tree.txt",
+    site_packages_subdir = "site-packages",
+    tags = ["manual"],
+)
+
+analysis_failure_test(
+    name = "record_with_escaping_data_file_test",
+    expected_error = "which escapes the virtual environment prefix",
+    target_under_test = ":_record_with_escaping_data_file",
+)
+
+guarded_record_probe(
+    name = "_record_disagreeing_with_its_tree",
+    install_tree = "tree.txt",
+    site_packages_rfpath = "elsewhere/site-packages",
+    site_packages_subdir = "site-packages",
+    tags = ["manual"],
+)
+
+analysis_failure_test(
+    name = "record_disagreeing_with_its_tree_test",
+    expected_error = "is not where `site_packages_subdir` `site-packages` points inside the install tree: `_main/py/tests/wheel-record/tree.txt/site-packages`",
+    target_under_test = ":_record_disagreeing_with_its_tree",
+)

@@ -1,0 +1,86 @@
+load("@bazel_lib//lib:testing.bzl", "assert_contains")
+load("@rules_py//py:defs.bzl", "py_binary", "py_pex_binary", "py_test")
+load(":defs.bzl", "tree_wheel")
+
+package(default_testonly = True)
+
+tree_wheel(
+    name = "alpha",
+    package_name = "Alpha.Tools",
+    console_scripts = ["alpha-tool=alpha.tool:main"],
+    data = {"share/alpha/greeting.txt": "hello from alpha\n"},
+    data_subdir = "data",
+    site_packages_subdir = "py/site-packages",
+    sources = {
+        "alpha-1.0.dist-info/METADATA": "Metadata-Version: 2.1\nName: alpha-tools\nVersion: 1.0\n",
+        "alpha/__init__.py": "NAME = 'alpha'\n",
+        "alpha/tool.py": "def main():\n    print('alpha-tool')\n",
+        "nspkg/part/__init__.py": "",
+        "nspkg/part/alpha_mod.py": "SIDE = 'alpha'\n",
+    },
+)
+
+tree_wheel(
+    name = "beta",
+    package_name = "beta",
+    site_packages_subdir = "lib",
+    sources = {
+        "beta-1.0.dist-info/METADATA": "Metadata-Version: 2.1\nName: beta\nVersion: 1.0\n",
+        "beta/__init__.py": "NAME = 'beta'\n",
+        "nspkg/part/beta_mod.py": "SIDE = 'beta'\n",
+    },
+)
+
+tree_wheel(
+    name = "gamma",
+    package_name = "gamma",
+    data = {"share/gamma/note.txt": "from gamma\n"},
+    site_packages_subdir = "",
+    sources = {
+        "gamma-1.0.dist-info/METADATA": "Metadata-Version: 2.1\nName: gamma\nVersion: 1.0\n",
+        "gamma/__init__.py": "NAME = 'gamma'\n",
+    },
+)
+
+py_test(
+    name = "test",
+    srcs = ["__test__.py"],
+    include_console_scripts = True,
+    main = "__test__.py",
+    python_version = "3.11",
+    deps = [
+        ":alpha",
+        ":beta",
+        ":gamma",
+    ],
+)
+
+py_binary(
+    name = "app",
+    srcs = ["app.py"],
+    main = "app.py",
+    python_version = "3.11",
+    deps = [
+        ":alpha",
+        ":beta",
+    ],
+)
+
+py_pex_binary(
+    name = "pex",
+    binary = ":app",
+    python_interpreter_constraints = [],
+)
+
+genrule(
+    name = "run_pex",
+    outs = ["pex.out"],
+    cmd = "PEX_ROOT=.pex $(execpath :pex) >$@",
+    tools = [":pex"],
+)
+
+assert_contains(
+    name = "test_pex",
+    actual = "pex.out",
+    expected = "alpha,beta,alpha",
+)
