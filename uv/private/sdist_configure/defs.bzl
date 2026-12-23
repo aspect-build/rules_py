@@ -19,8 +19,12 @@ Where:
   context provided by the repository rule. See "Context input" below.
 
 The tool MUST write a JSON object to stdout and exit 0 on success.
-The tool SHOULD exit non-zero on failure. The repository rule will log
-the tool's stderr and fall back to generating a default pure-Python build.
+Exit code 2 signals a hard configuration or input error (for example a
+malformed Cargo.lock or an unrepresentable Cargo workspace layout) and fails
+repository generation with the tool's stderr. Other non-zero exits also fail
+repository generation when `cargo_lock` is declared; otherwise the repository
+rule logs the tool's stderr (when verbose) and falls back to a default
+pure-Python build.
 
 ## Context input
 
@@ -91,6 +95,29 @@ The JSON object MAY contain any of the following fields:
         When `build_file_content` is present, the custom BUILD content owns
         attaching this metadata; an explicit console-script override remains
         available for source producers that cannot expose it.
+
+    "cargo_manifest": <string>
+
+        Archive member path of the Cargo.toml selected by the Rust backend
+        (maturin or setuptools-rust).
+
+    "cargo_workspace_root": <string>
+
+        Archive member directory of the Cargo workspace root governing
+        `cargo_manifest`.
+
+    "cargo_workspace_root_rel": <string>
+
+        Worktree-relative Cargo workspace root directory (`.` for the
+        unpacked sdist root), passed to `build_helper.py` for injecting
+        `cargo_lock`.
+
+    "cargo_crates": [<dict>, ...]
+
+        External crates parsed from the declared `cargo_lock` or the
+        workspace-root Cargo.lock shipped in the sdist. Omitted (`None`) when
+        no lock is present, `[]` for a valid workspace-only lock with no
+        external crates.
 
     "reproducible": <bool>
 
