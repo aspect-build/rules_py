@@ -79,6 +79,8 @@ echo "PASS: rules_py Python version selected the 3.13 launcher"
 "$BAZEL" test --lockfile_mode=off \
     --@rules_py//py:python_version=3.13 \
     -- \
+    //reset-data-edges:exec_tools_without_reset_test \
+    //reset-data-edges:exec_tools_with_public_reset_test \
     //reset-data-edges:passthrough_terminals_test \
     //reset-data-edges:reset_data_edges_test \
     //reset-data-edges:shared_binaries_test

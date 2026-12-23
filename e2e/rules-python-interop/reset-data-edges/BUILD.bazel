@@ -1,5 +1,5 @@
 load("@rules_py//py:defs.bzl", "py_binary", "py_library", "py_venv")
-load(":tests.bzl", "probe", "reset_data_edges_test_suite", "root", "terminal", "versioned_terminal")
+load(":tests.bzl", "exec_generator", "exec_reset_generator", "exec_root", "exec_tools_test_suite", "native_leaf", "probe", "reset_data_edges_test_suite", "root", "terminal", "versioned_terminal")
 
 package(default_testonly = True)
 
@@ -195,3 +195,50 @@ root(
 )
 
 reset_data_edges_test_suite()
+
+native_leaf(
+    name = "native_leaf",
+    tags = ["manual"],
+)
+
+exec_generator(
+    name = "native_generator",
+    tags = ["manual"],
+    tool = ":native_leaf",
+)
+
+terminal(
+    name = "before_terminal",
+    dep_group = "grpc-tests",
+    tags = ["manual"],
+    deps = [":native_generator"],
+)
+
+exec_root(
+    name = "before_exec",
+    tags = ["manual"],
+    tool = ":native_leaf",
+    deps = [":before_terminal"],
+)
+
+exec_reset_generator(
+    name = "native_reset_generator",
+    tags = ["manual"],
+    tool = ":native_leaf",
+)
+
+terminal(
+    name = "after_terminal",
+    dep_group = "grpc-tests",
+    tags = ["manual"],
+    deps = [":native_reset_generator"],
+)
+
+exec_root(
+    name = "after_exec",
+    tags = ["manual"],
+    tool = ":native_leaf",
+    deps = [":after_terminal"],
+)
+
+exec_tools_test_suite()

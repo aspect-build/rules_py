@@ -2,8 +2,9 @@
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
+load("@rules_py//py:transitions.bzl", "reset_python_flags_transition")
 load("@rules_py//py/private:py_info.bzl", "PyInfo")
-load("@rules_py//py/private:transitions.bzl", "python_transition", "reset_python_flags_transition")
+load("@rules_py//py/private:transitions.bzl", "python_transition")
 
 _DEP_GROUP_FLAG = "@rules_py//uv/private/constraints/dep_group:dep_group"
 _PYTHON_VERSION_FLAG = "@rules_py//py/private/interpreter:python_version"
@@ -312,4 +313,76 @@ def reset_data_edges_test_suite():
         name = "shared_binaries_test",
         tags = ["manual"],
         target_under_test = ":binaries_root",
+    )
+
+_ExecConfigsInfo = provider(fields = ["bin_dirs"])
+
+def _exec_aspect_impl(target, ctx):
+    direct = [ctx.bin_dir.path] if target.label.name == "native_leaf" else []
+    transitive = []
+    for attr_name in ["data", "deps", "tool"]:
+        value = getattr(ctx.rule.attr, attr_name, None)
+        if value == None:
+            continue
+        deps = value if type(value) == "list" else [value]
+        for dep in deps:
+            if _ExecConfigsInfo in dep:
+                transitive.append(dep[_ExecConfigsInfo].bin_dirs)
+    return [_ExecConfigsInfo(bin_dirs = depset(direct = direct, transitive = transitive))]
+
+_exec_aspect = aspect(
+    implementation = _exec_aspect_impl,
+    attr_aspects = ["data", "deps", "tool"],
+)
+
+def _exec_root_impl(ctx):
+    return [_ExecConfigsInfo(bin_dirs = depset(transitive = [
+        dep[_ExecConfigsInfo].bin_dirs
+        for dep in ctx.attr.deps + [ctx.attr.tool]
+    ]))]
+
+native_leaf = rule(implementation = _terminal_impl)
+
+exec_generator = rule(
+    implementation = _terminal_impl,
+    attrs = {"tool": attr.label(cfg = "exec", mandatory = True)},
+)
+
+exec_reset_generator = rule(
+    implementation = _terminal_impl,
+    attrs = {"tool": attr.label(cfg = "exec", mandatory = True)},
+    cfg = reset_python_flags_transition,
+)
+
+exec_root = rule(
+    implementation = _exec_root_impl,
+    attrs = {
+        "deps": attr.label_list(aspects = [_exec_aspect]),
+        "tool": attr.label(cfg = "exec", mandatory = True, aspects = [_exec_aspect]),
+    },
+)
+
+def _exec_config_count_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    bin_dirs = analysistest.target_under_test(env)[_ExecConfigsInfo].bin_dirs.to_list()
+    asserts.equals(env, ctx.attr.expected, len(bin_dirs), "unexpected native exec configuration count")
+    return analysistest.end(env)
+
+_exec_config_count_test = analysistest.make(
+    _exec_config_count_test_impl,
+    attrs = {"expected": attr.int()},
+)
+
+def exec_tools_test_suite():
+    _exec_config_count_test(
+        name = "exec_tools_without_reset_test",
+        expected = 2,
+        tags = ["manual"],
+        target_under_test = ":before_exec",
+    )
+    _exec_config_count_test(
+        name = "exec_tools_with_public_reset_test",
+        expected = 1,
+        tags = ["manual"],
+        target_under_test = ":after_exec",
     )

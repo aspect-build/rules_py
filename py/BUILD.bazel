@@ -5,10 +5,13 @@ load("//py/private:lazy_graph.bzl", "py_lazy_graph_leaf")
 load("//py/private:pyc.bzl", "PRECOMPILE_MODES", "PYC_MODES")
 load("//py/private/interpreter:launcher.bzl", "py_interpreter_launcher")
 
-# Consumed by //docs:py_api (stardoc). exports_files gives the implicit .bzl file
-# target cross-package visibility; scoped to the docs package only.
+# Consumed by the Stardoc targets in //docs. exports_files gives the implicit
+# .bzl file target cross-package visibility; scoped to the docs package only.
 exports_files(
-    ["defs.bzl"],
+    [
+        "defs.bzl",
+        "transitions.bzl",
+    ],
     visibility = ["//docs:__pkg__"],
 )
 
@@ -175,6 +178,13 @@ bzl_library(
     srcs = ["current_py_toolchain.bzl"],
     visibility = ["//visibility:public"],
     deps = ["//py/private/interpreter:current_py_toolchain"],
+)
+
+bzl_library(
+    name = "transitions",
+    srcs = ["transitions.bzl"],
+    visibility = ["//visibility:public"],
+    deps = ["//py/private:transitions"],
 )
 
 bzl_library(
