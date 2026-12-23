@@ -34,6 +34,7 @@ py_binary(
 sh_test(
     name = "test_options_on_binary",
     srcs = ["check_binary.sh"],
+    args = ["$(rootpath :bin_O)"],
     data = [":bin_O"],
 )
 
