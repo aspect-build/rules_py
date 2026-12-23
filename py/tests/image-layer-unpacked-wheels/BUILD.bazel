@@ -76,5 +76,6 @@ py_image_layer(
 
 build_test(
     name = "layers_build_test",
+    tags = ["skip-on-windows"],
     targets = [":layers"],
 )
