@@ -1,0 +1,17 @@
+# Regression test: uv.lock entries hashed with sha512/sha384 (as served by some
+# indexes, e.g. AWS CodeArtifact) must be fetched and verified. The colorama
+# wheel and docopt sdist are hashed with sha512, the wheel wheel with sha384.
+load("@aspect_rules_py//py/unstable:defs.bzl", "py_venv_test")
+
+py_venv_test(
+    name = "test",
+    srcs = ["__test__.py"],
+    main = "__test__.py",
+    python_version = "3.11",
+    venv = "uv-sha512-hashes",
+    deps = [
+        "@pypi-sha512//colorama",
+        "@pypi-sha512//docopt",
+        "@pypi-sha512//wheel",
+    ],
+)

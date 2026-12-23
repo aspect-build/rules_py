@@ -595,6 +595,23 @@ uv.project(
 use_repo(uv, "pypi-malformed-abi")
 # }}}
 
+# For cases/uv-sha512-hashes
+# Regression: sha384/sha512 hashes in uv.lock must be passed to http_file as an
+# SRI integrity instead of being dropped or misread as sha256.
+# {{{
+uv.declare_hub(hub_name = "pypi-sha512")
+uv.project(
+    default_build_dependencies = [
+        "build",
+        "setuptools",
+    ],
+    hub_name = "pypi-sha512",
+    lock = "//cases/uv-sha512-hashes:uv.lock",
+    pyproject = "//cases/uv-sha512-hashes:pyproject.toml",
+)
+use_repo(uv, "pypi-sha512")
+# }}}
+
 use_repo(uv, "pypi")
 
 register_toolchains("@uv//:all")

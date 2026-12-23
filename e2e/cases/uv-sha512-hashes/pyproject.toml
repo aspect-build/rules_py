@@ -1,0 +1,13 @@
+[project]
+name = "uv-sha512-hashes"
+version = "0.0.0"
+requires-python = "==3.11.*"
+dependencies = [
+    "build",
+    "colorama",
+    # docopt ships only a setup.py sdist, so its sha512-hashed sdist is
+    # fetched and built from source.
+    "docopt",
+    "setuptools<76",
+    "wheel",
+]
