@@ -4,5 +4,4 @@
 # read_data.py asserts the file is present in runfiles and readable.
 set -euo pipefail
 
-ROOT="$(dirname "$0")"
-"$ROOT"/bin_data py/tests/data-files/data.txt
+"$1" py/tests/data-files/data.txt
