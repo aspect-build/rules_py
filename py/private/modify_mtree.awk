@@ -152,6 +152,19 @@ function replace_metadata_field(row, pattern, replacement) {
         next
     }
 
+    # Runfiles symlink entries come first. They own their destination, and the
+    # skip set (files other layers ship elsewhere) does not apply to them.
+    if ($0 == "#runfiles-symlinks" || $0 == "#source") {
+        in_entries = ($0 == "#runfiles-symlinks")
+        next
+    }
+    if ($1 in claimed) {
+        next
+    }
+    if (in_entries) {
+        claimed[$1] = 1
+    }
+
     # A link Starlark already knows (an interpreter symlink its repository
     # rule recorded): the target is literal, not an exec path to readlink.
     if (match($0, /[[:space:]]rules_py_literal_link=1/)) {
@@ -159,7 +172,7 @@ function replace_metadata_field(row, pattern, replacement) {
         next
     }
 
-    if (skip_argind && source_path != "" && path_in_set(source_path, skip_set, skip_dirs)) {
+    if (skip_argind && !in_entries && source_path != "" && path_in_set(source_path, skip_set, skip_dirs)) {
         next
     }
 
