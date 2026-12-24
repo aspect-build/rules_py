@@ -1,4 +1,4 @@
-load("//py:defs.bzl", "py_binary", "py_unpacked_wheel")
+load("//py:defs.bzl", "py_binary", "py_test", "py_unpacked_wheel")
 
 py_unpacked_wheel(
     name = "pex_unpacked",
@@ -10,5 +10,13 @@ py_binary(
     srcs = ["main.py"],
     main = "main.py",
     visibility = ["//visibility:public"],
+    deps = [":pex_unpacked"],
+)
+
+py_test(
+    name = "main_test",
+    srcs = ["main_test.py"],
+    data = ["main.py"],
+    main = "main_test.py",
     deps = [":pex_unpacked"],
 )
