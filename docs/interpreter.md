@@ -16,8 +16,8 @@ it — no repinning, no manifest regeneration.
 **No editorial decisions.** We don't decide which Python versions you can use.
 Any version published in a PBS release is available. Need a version that newer
 releases dropped? Add an older release date that includes it. Note that the
-rules themselves require Python 3.10 or newer at runtime (see
-[Requirements](../README.md#requirements)).
+rules themselves require Python 3.10 or newer at runtime, and 3.11 or newer on
+Windows (see [Requirements](../README.md#requirements)).
 
 **Windows and cross-platform support.** 9 platforms are registered out of the
 box, including Windows (x86_64, aarch64, i686), Linux (glibc and musl), and
@@ -321,6 +321,9 @@ The following platforms are registered by default:
 | `x86_64-pc-windows-msvc`     | Windows       | x86_64       |
 | `aarch64-pc-windows-msvc`    | Windows       | ARM64        |
 | `i686-pc-windows-msvc`       | Windows       | x86 (32-bit) |
+
+`py_binary`, `py_test` and `py_venv` can't target 32-bit Windows, since
+hermetic_launcher has no launcher for it.
 
 Not all Python versions are available on all platforms. Unavailable combinations
 are silently skipped during toolchain resolution.

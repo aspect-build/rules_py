@@ -16,11 +16,20 @@ bazel_dep(name = "bazel_lib", version = "3.0.0")
 bazel_dep(name = "bazel_skylib", version = "1.9.0")
 bazel_dep(name = "gawk", version = "5.3.2.bcr.7")
 bazel_dep(name = "platforms", version = "1.1.0")
-bazel_dep(name = "rules_cc", version = "0.2.18")
+bazel_dep(name = "rules_cc", version = "0.2.31")
 bazel_dep(name = "rules_python", version = "1.9.0")
 bazel_dep(name = "rules_shell", version = "0.6.1")
 bazel_dep(name = "tar.bzl", version = "0.10.1")
-bazel_dep(name = "hermetic_launcher", version = "0.0.17")
+bazel_dep(name = "hermetic_launcher", version = "1.0.0")
+
+# Not for merging: Windows venvs need `runfiles_discovery = "own"`, which no
+# hermetic_launcher release has yet. Delete this once one does, and bump the
+# version above.
+git_override(
+    module_name = "hermetic_launcher",
+    commit = "32054b9ca79f16bbc782b2816ad1e0442baf93ec",
+    remote = "https://github.com/TrapsterDK/hermetic-launcher.git",
+)
 
 python_config = use_extension("//py:config.bzl", "python_config")
 use_repo(python_config, "rules_py_config")
@@ -93,7 +102,7 @@ register_toolchains("@python_interpreters//:all")
 # Dev deps are the remainder of the file
 
 # LLVM configuration
-bazel_dep(name = "llvm", version = "0.8.3", dev_dependency = True)
+bazel_dep(name = "llvm", version = "0.8.5", dev_dependency = True)
 
 register_toolchains(
     "@llvm//toolchain:all",
@@ -124,6 +133,14 @@ use_repo(multitool, "multitool")
 dev_interpreters = use_extension("//py:extensions.bzl", "python_interpreters", dev_dependency = True)
 dev_interpreters.toolchain(
     python_version = "3.12",
+)
+
+# The oldest and the newest version that a Windows venv is tested with.
+dev_interpreters.toolchain(
+    python_version = "3.11",
+)
+dev_interpreters.toolchain(
+    python_version = "3.14",
 )
 
 # Third-party deps come from our own uv machinery

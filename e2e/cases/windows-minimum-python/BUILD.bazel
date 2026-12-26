@@ -1,0 +1,24 @@
+load("@rules_py//py:defs.bzl", "py_binary")
+load(":windows_analysis_failure_test.bzl", "windows_analysis_failure_test")
+
+platform(
+    name = "windows_x64",
+    constraint_values = [
+        "@platforms//os:windows",
+        "@platforms//cpu:x86_64",
+    ],
+)
+
+py_binary(
+    name = "app",
+    srcs = ["app.py"],
+    main = "app.py",
+    python_version = "3.10",
+    tags = ["manual"],
+)
+
+windows_analysis_failure_test(
+    name = "test",
+    expected_error = "rules_py venvs on Windows need Python 3.11 or newer, but this target uses Python 3.10.",
+    target_under_test = ":app",
+)
