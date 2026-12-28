@@ -20,7 +20,12 @@ extension built from an sdist, `cc_deps` wires Bazel `cc_library` targets
 
 ## Prerequisites
 
-The patching features require a `patch` binary (from diffutils) available on the host system. The extension automatically discovers it; no manual toolchain registration is needed.
+Post-install patches are applied by rules_py itself on every platform. They must
+be unified text diffs whose context matches the installed file; hunks may sit at
+a different line, but fuzzy matching, renames and binary diffs are not supported.
+
+Pre-build patches require a `patch` binary (from diffutils) on the host system.
+The extension discovers it automatically.
 
 ## Examples
 

@@ -38,8 +38,8 @@ source_built_wheel(
 )
 
 # A patch whose hunk applies with a large offset (its header claims line 20 but
-# the context lives at line 1). GNU patch's default would drop a `.orig` backup
-# here; the fix passes --no-backup-if-mismatch so it must not.
+# the context lives at line 1). GNU patch would drop a `.orig` backup here;
+# rules_py applies the patch itself and must not.
 whl_install(
     name = "offset_patch",
     src = ":fake_wheel_dist",
@@ -47,9 +47,7 @@ whl_install(
     tags = ["manual"],
 )
 
-# Deletes a line that does not exist. `patch`'s fuzz only relaxes context lines,
-# never `-` lines, so this is rejected regardless of fuzz factor/version (a
-# context-only mismatch would be silently absorbed by GNU patch's default fuzz).
+# Deletes a line that does not exist.
 whl_install(
     name = "broken_patch",
     src = ":fake_wheel_dist",
