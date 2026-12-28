@@ -181,6 +181,23 @@ class _SkippedModules:
         return self._skipped and not self._other
 
 
+class _IgnoredFiles:
+    """Applies collect_ignore, --ignore and pytest_ignore_collect to the test files.
+
+    pytest only ignores files that it finds itself, but ours are passed by name.
+    """
+
+    @pytest.hookimpl(tryfirst=True)
+    def pytest_make_collect_report(self, collector: pytest.Collector) -> "pytest.CollectReport | None":
+        # Collector.path and the collection_path argument are new in pytest 7.
+        if not isinstance(collector, pytest.Module) or not hasattr(collector, "path"):
+            return None
+        if not collector.ihook.pytest_ignore_collect(collection_path=collector.path, config=collector.config):
+            return None
+        reason = "Skipped: ignored by the pytest configuration"
+        return pytest.CollectReport(collector.nodeid, "skipped", (str(collector.path), 1, reason), [])
+
+
 def main() -> int:
     # Resolve the explicit test files from the .pytest_paths file written by the
     # pytest_paths rule before any chdir: the file and the paths it lists are
@@ -218,7 +235,7 @@ def main() -> int:
     os.environ["ENV"] = "testing"
 
     skipped_modules = _SkippedModules()
-    plugins: list[object] = [skipped_modules]
+    plugins: list[object] = [skipped_modules, _IgnoredFiles()]
     args: list[str] = []
 
     # Apply each default only when the caller has not passed a flag that

@@ -56,8 +56,9 @@ py_pytest_test(
 )
 ```
 
-The target also passes if every module skips itself, for example with
-`pytest.importorskip`.
+Files that the pytest configuration ignores, for example with `collect_ignore`
+in `conftest.py`, are reported as skipped. The target also passes if every
+module is ignored or skips itself, for example with `pytest.importorskip`.
 
 ### Gazelle
 

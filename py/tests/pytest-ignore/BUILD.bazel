@@ -1,0 +1,16 @@
+load("//py:defs.bzl", "py_pytest_test")
+
+package(default_testonly = True)
+
+# Regression: the test files are passed to pytest by name, and pytest doesn't
+# apply collect_ignore to those.
+py_pytest_test(
+    name = "collect_ignore_test",
+    srcs = [
+        "collected_test.py",
+        "ignored_test.py",
+    ],
+    data = ["conftest.py"],
+    tags = ["skip-on-windows"],
+    deps = ["@pypi//pytest"],
+)
