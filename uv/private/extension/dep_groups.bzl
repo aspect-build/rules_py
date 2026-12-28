@@ -22,18 +22,15 @@ def resolve_dependency_group_specs(dep_groups, group_name):
             ", ".join(sorted(dep_groups.keys())),
         ))
 
-    # Track which groups we've visited to detect cycles.
-    # We expand iteratively, one level at a time, until no include-groups remain.
-    visited = set([group_name])
-
-    # Start with the specs from the requested group, tagged with their source for error messages.
+    # Start with the specs from the requested group. We expand iteratively, one level at a time,
+    # until no include-groups remain.
     # Each item is either a string (requirement) or a tuple (included_group_name, parent_path).
     pending = []
     for spec in dep_groups[group_name]:
         if type(spec) == "dict":
             if "include-group" not in spec:
                 fail("Unknown dict spec in dependency-group '{}': {}".format(group_name, spec))
-            pending.append((spec["include-group"], group_name))
+            pending.append((spec["include-group"], [group_name]))
         else:
             pending.append(spec)
 
@@ -45,29 +42,27 @@ def resolve_dependency_group_specs(dep_groups, group_name):
         for item in pending:
             if type(item) == "tuple":
                 has_includes = True
-                included_group, parent = item
+                included_group, path = item
 
-                if included_group in visited:
+                if included_group in path:
                     fail("Circular dependency-group reference detected: '{}' includes '{}' which was already visited".format(
-                        parent,
+                        path[-1],
                         included_group,
                     ))
 
                 if included_group not in dep_groups:
                     fail("Dependency group '{}' not found (included from '{}'). Available groups: {}".format(
                         included_group,
-                        parent,
+                        path[-1],
                         ", ".join(sorted(dep_groups.keys())),
                     ))
-
-                visited.add(included_group)
 
                 # Expand this include-group inline
                 for spec in dep_groups[included_group]:
                     if type(spec) == "dict":
                         if "include-group" not in spec:
                             fail("Unknown dict spec in dependency-group '{}': {}".format(included_group, spec))
-                        next_pending.append((spec["include-group"], included_group))
+                        next_pending.append((spec["include-group"], path + [included_group]))
                     else:
                         next_pending.append(spec)
             else:
