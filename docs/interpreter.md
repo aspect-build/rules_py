@@ -5,9 +5,10 @@
 (PBS). This replaces the need to use `rules_python`'s `python.toolchain()` for
 interpreter management.
 
-**No version manifests.** Unlike `rules_python`, there is no checked-in table of
-SHA256 hashes or version metadata to maintain. Interpreter versions and checksums
-are discovered automatically from PBS release artifacts and cached in your
+**No version manifests.** Unlike with `rules_python`, you don't depend on a table
+of SHA256 hashes or version metadata in the rules. `rules_py` ships the index of
+its default releases. For any other release, interpreter versions and checksums
+are discovered automatically from the PBS release artifacts and cached in your
 `MODULE.bazel.lock`.
 
 **Easy updates.** To get new interpreter versions, add a PBS release date. That's
@@ -126,6 +127,9 @@ The `base_url` must point to a directory structure matching PBS releases, where
 `{base_url}/{date}/SHA256SUMS` and `{base_url}/{date}/{asset}` are valid paths.
 
 ## Using a checked-in SHA256SUMS
+
+rules_py ships the index of its default releases, for the default `base_url`
+and `build_config`. For other releases it downloads `SHA256SUMS`.
 
 To resolve the release index without network access, check in the
 `SHA256SUMS` file of the release and point `sha256sums` at it:

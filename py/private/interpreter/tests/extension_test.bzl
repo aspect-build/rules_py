@@ -2,7 +2,7 @@
 
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
 load("//py/private/interpreter:extension.bzl", "extension_testlib")
-load("//py/private/interpreter:versions.bzl", "PLATFORMS")
+load("//py/private/interpreter:versions.bzl", "DEFAULT_RELEASE_BASE_URL", "DEFAULT_RELEASE_DATES", "PLATFORMS")
 
 _RELEASE_DATE = "20260303"
 
@@ -130,6 +130,38 @@ def _fetch_release_index_local_sha256sums_test_impl(ctx):
 
 fetch_release_index_local_sha256sums_test = unittest.make(_fetch_release_index_local_sha256sums_test_impl)
 
+def _fetch_release_index_pinned_test_impl(ctx):
+    env = unittest.begin(ctx)
+
+    downloads = []
+    module_ctx = struct(
+        read = lambda path: _SHA256SUMS,
+        download = lambda **kwargs: downloads.append(kwargs),
+        path = lambda name: name,
+        report_progress = lambda msg: None,
+    )
+    build_config = extension_testlib.default_build_config
+    modes = extension_testlib.resolve_modes(build_config)
+
+    # The defaults resolve without a download and without facts.
+    for date in DEFAULT_RELEASE_DATES:
+        index = extension_testlib.fetch_release_index(module_ctx, date, DEFAULT_RELEASE_BASE_URL, build_config, modes, {})
+        asserts.equals(env, [], downloads, date)
+
+        # The pinned index is what SHA256SUMS with the same files parses to.
+        sha256sums = "\n".join(["{sha256}  {filename}".format(**entry) for entry in index.values()])
+        asserts.equals(env, extension_testlib.parse_sha256sums(sha256sums, date, modes), index)
+
+    # A mirror and another build_config have their own index.
+    extension_testlib.fetch_release_index(module_ctx, _RELEASE_DATE, "https://example.invalid", build_config, modes, {})
+    asserts.equals(env, 1, len(downloads))
+    extension_testlib.fetch_release_index(module_ctx, _RELEASE_DATE, DEFAULT_RELEASE_BASE_URL, "debug-full", extension_testlib.resolve_modes("debug-full"), {})
+    asserts.equals(env, 2, len(downloads))
+
+    return unittest.end(env)
+
+fetch_release_index_pinned_test = unittest.make(_fetch_release_index_pinned_test_impl)
+
 def _parse_sha256sums_rejects_mismatched_date_and_slashes_test_impl(ctx):
     env = unittest.begin(ctx)
 
@@ -155,5 +187,6 @@ def extension_test_suite():
         parse_sha256sums_test,
         parse_sha256sums_build_config_test,
         fetch_release_index_local_sha256sums_test,
+        fetch_release_index_pinned_test,
         parse_sha256sums_rejects_mismatched_date_and_slashes_test,
     )

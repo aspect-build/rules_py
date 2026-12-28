@@ -1,6 +1,7 @@
 """Module extension for provisioning Python interpreters from python-build-standalone."""
 
 load("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
+load(":pinned_pbs_index.bzl", "PBS_INDEX")
 load(":repository.bzl", "python_interpreter", "python_interpreter_unavailable", "python_toolchains")
 load(":sanitize.bzl", "sanitize")
 load(":version_util.bzl", "is_decimal", "is_pre_release", "version_gt")
@@ -173,6 +174,9 @@ def _resolve_latest(module_ctx, base_url):
 def _fetch_release_index(module_ctx, release_date, base_url, build_config, modes, facts, sha256sums = None):
     """Fetch and parse SHA256SUMS for a release, using facts as cache.
 
+    The indices of the default releases are part of this module, and are not
+    downloaded.
+
     When `sha256sums` is a label, the file is read from the workspace instead
     of being downloaded, and facts are not consulted.
 
@@ -188,6 +192,16 @@ def _fetch_release_index(module_ctx, release_date, base_url, build_config, modes
     cached = facts.get(facts_key)
     if cached:
         return cached
+    pinned = PBS_INDEX.get(facts_key)
+    if pinned:
+        return {
+            key: {
+                "filename": filename,
+                "full_version": filename[len("cpython-"):filename.find("+")],
+                "sha256": sha256,
+            }
+            for key, (filename, sha256) in pinned.items()
+        }
 
     # Download SHA256SUMS
     sha256sums_url = "{}/{}/SHA256SUMS".format(base_url, release_date)
@@ -648,6 +662,7 @@ python_interpreters = module_extension(
 
 # Exposed for unit tests only.
 extension_testlib = struct(
+    default_build_config = _DEFAULT_BUILD_CONFIG,
     fetch_release_index = _fetch_release_index,
     parse_sha256sums = _parse_sha256sums,
     resolve_modes = _resolve_modes,

@@ -18,6 +18,7 @@ bzl_library(
     srcs = ["extension.bzl"],
     deps = [
         ":exclude_feature_bzl",
+        ":pinned_pbs_index",
         ":repository",
         ":sanitize",
         ":version_util",
@@ -156,6 +157,11 @@ bzl_library(
         "@bazel_skylib//rules:common_settings",
         "@rules_py_config//:config",
     ],
+)
+
+bzl_library(
+    name = "pinned_pbs_index",
+    srcs = ["pinned_pbs_index.bzl"],
 )
 
 bzl_library(
