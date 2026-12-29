@@ -479,11 +479,12 @@ def _parse_hunk(lines: list[bytes], index: int) -> tuple[int, list[bytes], list[
 
 
 def _find_hunk(content: list[bytes], old: list[bytes], expected: int, floor: int) -> int | None:
-    last = len(content) - len(old)
-    for distance in range(len(content) + 1):
-        for position in (expected - distance, expected + distance):
-            if floor <= position <= last and content[position : position + len(old)] == old:
-                return position
+    # The header may name a line far past the end of the file, so the distance has
+    # no bound: try every position, nearest first and the earlier one on a tie.
+    positions = range(floor, len(content) - len(old) + 1)
+    for position in sorted(positions, key=lambda position: abs(position - expected)):
+        if content[position : position + len(old)] == old:
+            return position
     return None
 
 

@@ -1160,6 +1160,20 @@ def main() -> None:
             assert rejected.returncode != 0, rejected.stdout + rejected.stderr
             assert expected_error in rejected.stderr, rejected.stderr
 
+        find_hunk = _load_unpack(unpack)._find_hunk
+        repeated = [b"a\n", b"b\n", b"a\n", b"b\n", b"a\n"]
+        for expected, floor, position in [
+            (2, 0, 2),
+            (1, 0, 0),  # Both neighbours match: the earlier one wins.
+            (3, 3, 4),
+            (19, 0, 4),  # The header names a line past the end of the file.
+            (-19, 0, 0),
+            (19, 5, None),
+        ]:
+            assert find_hunk(repeated, [b"a\n"], expected, floor) == position, (expected, floor)
+        assert find_hunk(repeated, [b"c\n"], 19, 0) is None
+        assert find_hunk([b"a\n"], [b"a\n", b"b\n"], 19, 0) is None
+
         lines_wheel = root / "lines_fixture-1.0-py3-none-any.whl"
         _write_wheel(
             lines_wheel,
