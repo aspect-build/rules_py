@@ -148,9 +148,46 @@ parse_sha256sums_rejects_mismatched_date_and_slashes_test = unittest.make(
     _parse_sha256sums_rejects_mismatched_date_and_slashes_test_impl,
 )
 
+def _bytecode_compilers_test_impl(ctx):
+    env = unittest.begin(ctx)
+
+    # Only the older release has a Windows archive, and macOS has another patch
+    # version.
+    entry = lambda version, sha256: {"filename": sha256 + ".tar.gz", "full_version": version, "sha256": sha256}
+    indices = {
+        "20260303": {
+            "3.13/aarch64-apple-darwin/default": entry("3.13.3", "mac3"),
+            "3.13/x86_64-unknown-linux-gnu/default": entry("3.13.2", "linux2"),
+            "3.13/x86_64-unknown-linux-gnu/freethreaded": entry("3.13.2", "linux2t"),
+        },
+        "20260101": {
+            "3.13/x86_64-pc-windows-msvc/default": entry("3.13.2", "windows2"),
+            "3.13/x86_64-unknown-linux-gnu/default": entry("3.13.2", "linux2old"),
+        },
+    }
+    compilers = extension_testlib.bytecode_compilers(
+        "3.13",
+        "default",
+        "3.13.2",
+        ["20260303", "20260101"],
+        indices,
+        {"20260303": "https://new.invalid", "20260101": "https://old.invalid"},
+    )
+
+    # Bytecode of another patch version could differ, so macOS has no entry.
+    asserts.equals(env, {
+        "x86_64-pc-windows-msvc": ["https://old.invalid/20260101/windows2.tar.gz", "windows2"],
+        "x86_64-unknown-linux-gnu": ["https://new.invalid/20260303/linux2.tar.gz", "linux2"],
+    }, compilers)
+
+    return unittest.end(env)
+
+bytecode_compilers_test = unittest.make(_bytecode_compilers_test_impl)
+
 def extension_test_suite():
     unittest.suite(
         "extension_tests",
+        bytecode_compilers_test,
         resolve_modes_test,
         parse_sha256sums_test,
         parse_sha256sums_build_config_test,

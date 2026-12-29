@@ -89,3 +89,6 @@ Each job runs `aspect test //...` first, then its `test.sh` (if it has one):
 - `interpreter-build-config` — `//...` asserts a valid `build_config` resolves and
   runs, then `test.sh` asserts the invalid `root-*/` fixtures fail extension
   evaluation.
+- `interpreter-stdlib-bytecode` — `//...` checks the bytecode that
+  `interpreters.configure(stdlib_bytecode = True)` puts in the repositories. It has
+  its own module because the setting applies to every interpreter.

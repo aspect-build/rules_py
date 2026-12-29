@@ -93,6 +93,7 @@ jobs:
                 - { path: "e2e/interpreter-toolchain-settings", slug: "e2e-interpreter-toolchain-settings" }
                 - { path: "e2e/interpreter-input-validation", slug: "e2e-interpreter-input-validation" }
                 - { path: "e2e/interpreter-build-config", slug: "e2e-interpreter-build-config" }
+                - { path: "e2e/interpreter-stdlib-bytecode", slug: "e2e-interpreter-stdlib-bytecode" }
                 - { path: "e2e/rules-python-interop", slug: "e2e-rules-python-interop" }
                 - { path: "e2e/rules-python-provider-compat", slug: "e2e-rules-python-provider-compat" }
                 - { path: "e2e/rules-python-protobuf", slug: "e2e-rules-python-protobuf" }
