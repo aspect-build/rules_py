@@ -27,7 +27,7 @@ def _feature_filegroups_exclude_pycache_test_impl(ctx):
 
 feature_filegroups_exclude_pycache_test = unittest.make(_feature_filegroups_exclude_pycache_test_impl)
 
-def _build_file(abi_flags, is_macos = False, is_windows = False):
+def _build_file(abi_flags, is_macos = False, is_windows = False, stdlib_bytecode = False):
     return repository_testlib.build_file_content(
         major = "3",
         minor = "14",
@@ -38,6 +38,7 @@ def _build_file(abi_flags, is_macos = False, is_windows = False):
         abi_flags = abi_flags,
         releaselevel = "final",
         serial = "0",
+        stdlib_bytecode = stdlib_bytecode,
     )
 
 def _target(content, name):
@@ -333,11 +334,56 @@ def _stdlib_pyc_test_impl(ctx):
 
 stdlib_pyc_test = unittest.make(_stdlib_pyc_test_impl)
 
+def _stdlib_bytecode_in_repository_test_impl(ctx):
+    env = unittest.begin(ctx)
+
+    for abi_flags, is_windows, stdlib in [("", False, "lib/python3.14"), ("t", False, "lib/python3.14t"), ("", True, "Lib")]:
+        case = "abi_flags={} is_windows={}".format(abi_flags, is_windows)
+        content = _build_file(abi_flags, is_windows = is_windows, stdlib_bytecode = True)
+
+        # The bytecode the repository rule compiled is an input. What Python
+        # writes later is not: temporary and optimized files, and bytecode of
+        # the modules left uncompiled.
+        core_exclude = _target(content, "_core").split("exclude = ")[1]
+        asserts.false(env, repr("**/__pycache__/*.pyc*") in core_exclude, case)
+        for pattern in [
+            "**/__pycache__/*.pyc.*",
+            "**/__pycache__/*.opt-*.pyc",
+            stdlib + "/__pycache__/turtle.*.pyc",
+        ]:
+            asserts.true(env, repr(pattern) in core_exclude, case + " " + pattern)
+
+        # A second copy from the build action would collide with it.
+        asserts.false(env, "stdlib_pyc" in content, case)
+
+    return unittest.end(env)
+
+stdlib_bytecode_in_repository_test = unittest.make(_stdlib_bytecode_in_repository_test_impl)
+
+def _host_triple_test_impl(ctx):
+    env = unittest.begin(ctx)
+
+    for os_name, arch, triple in [
+        ("linux", "amd64", "x86_64-unknown-linux-gnu"),
+        ("linux", "aarch64", "aarch64-unknown-linux-gnu"),
+        ("mac os x", "aarch64", "aarch64-apple-darwin"),
+        ("mac os x", "x86_64", "x86_64-apple-darwin"),
+        ("windows server 2022", "amd64", "x86_64-pc-windows-msvc"),
+        ("Windows 11", "arm64", "aarch64-pc-windows-msvc"),
+    ]:
+        asserts.equals(env, triple, repository_testlib.host_triple(os_name, arch))
+
+    return unittest.end(env)
+
+host_triple_test = unittest.make(_host_triple_test_impl)
+
 def repository_test_suite():
     unittest.suite(
         "repository_tests",
         feature_filegroups_exclude_pycache_test,
         stdlib_pyc_test,
+        stdlib_bytecode_in_repository_test,
+        host_triple_test,
         freethreaded_stdlib_excludes_test,
         windows_features_test,
         python_headers_gil_disabled_test,

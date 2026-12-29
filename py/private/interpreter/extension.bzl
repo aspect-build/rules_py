@@ -224,6 +224,7 @@ def _python_interpreters_impl(module_ctx):
     release_base_urls = {}  # date -> base_url
     release_sha256sums = {}  # date -> label of a local SHA256SUMS
     build_config = _DEFAULT_BUILD_CONFIG
+    stdlib_bytecode = False
     has_configure = False
 
     for mod in module_ctx.modules:
@@ -237,6 +238,7 @@ def _python_interpreters_impl(module_ctx):
                 )
             has_configure = True
             build_config = tag.build_config
+            stdlib_bytecode = tag.stdlib_bytecode
             base_url = tag.base_url if tag.base_url else DEFAULT_RELEASE_BASE_URL
             for date in tag.releases:
                 if date == "latest":
@@ -409,16 +411,19 @@ def _python_interpreters_impl(module_ctx):
                 if mode["name"] == "default":
                     default_mode_found = True
 
-                base_url = release_base_urls.get(asset_info["release_date"], DEFAULT_RELEASE_BASE_URL)
-                url = "{}/{}/{}".format(
-                    base_url,
-                    asset_info["release_date"],
-                    asset_info["filename"],
-                )
+                url = _asset_url(release_base_urls, asset_info["release_date"], asset_info["filename"])
                 python_interpreter(
                     name = repo_name,
                     abi_flags = config["abi_flags"],
                     archive = "@{}_archive//file".format(repo_name),
+                    bytecode_compilers = _bytecode_compilers(
+                        major_minor,
+                        mode["name"],
+                        asset_info["full_version"],
+                        release_dates,
+                        release_indices,
+                        release_base_urls,
+                    ) if stdlib_bytecode else {},
                     python_version = asset_info["full_version"],
                     platform = platform_triple,
                     url = url,
@@ -509,6 +514,25 @@ def _find_asset(major_minor, platform, runtime_mode, release_dates, release_indi
             }
     return None
 
+def _asset_url(release_base_urls, release_date, filename):
+    base_url = release_base_urls.get(release_date, DEFAULT_RELEASE_BASE_URL)
+    return "{}/{}/{}".format(base_url, release_date, filename)
+
+def _bytecode_compilers(major_minor, runtime_mode, full_version, release_dates, release_indices, release_base_urls):
+    """The `[url, sha256]` of the archive of exactly `full_version` for each platform that has one."""
+    compilers = {}
+    for platform in PLATFORMS:
+        key = "{}/{}/{}".format(major_minor, platform, runtime_mode)
+        for date in release_dates:
+            entry = release_indices[date].get(key)
+            if entry and entry["full_version"] == full_version:
+                compilers[platform] = [
+                    _asset_url(release_base_urls, date, entry["filename"]),
+                    entry["sha256"],
+                ]
+                break
+    return compilers
+
 _configure_tag = tag_class(
     attrs = {
         "build_config": attr.string(
@@ -577,6 +601,18 @@ available releases.
 
 Only honored from the root module. Non-root modules may include this tag
 without error, but it will be silently ignored.
+""",
+        ),
+        "stdlib_bytecode": attr.bool(
+            default = False,
+            doc = """\
+Compile the standard library when an interpreter is fetched, and keep the
+bytecode in the interpreter's repository, where every process reads it. The
+fetching host must be able to run an interpreter of the same release. The
+repositories leave out the bundled pip. See "Precompiled standard library" in
+docs/interpreter.md.
+
+Only honored from the root module.
 """,
         ),
     },
@@ -648,6 +684,7 @@ python_interpreters = module_extension(
 
 # Exposed for unit tests only.
 extension_testlib = struct(
+    bytecode_compilers = _bytecode_compilers,
     fetch_release_index = _fetch_release_index,
     parse_sha256sums = _parse_sha256sums,
     resolve_modes = _resolve_modes,

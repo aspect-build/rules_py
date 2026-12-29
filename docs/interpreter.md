@@ -48,6 +48,24 @@ standard library, because an attribute cannot change the configuration of
 the toolchain. Build actions run the exec-tools interpreter, which compiles
 this bytecode and therefore does not carry it.
 
+To have every process read bytecode, in sandboxes and runfiles too, keep it in
+the interpreter's repository, beside the real sources:
+
+```starlark
+interpreters.configure(
+    releases = ["20260303"],
+    stdlib_bytecode = True,
+)
+```
+
+The standard library is then compiled to unchecked-hash bytecode when an
+interpreter is fetched, by the archive of the same Python version for the
+fetching host. The bytecode is the same whichever host compiled it. Fetching
+takes longer, needs one more download if the interpreter is for another
+platform, and fails on a host that can't run these archives, such as Alpine
+Linux. The repositories leave out the bundled pip, images get the bytecode too,
+and `--@rules_py//py:precompile` no longer affects the standard library.
+
 ## Quickstart
 
 ```starlark
