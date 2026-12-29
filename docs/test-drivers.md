@@ -56,6 +56,9 @@ py_pytest_test(
 )
 ```
 
+The target also passes if every module skips itself, for example with
+`pytest.importorskip`.
+
 ### Gazelle
 
 Don't map `py_test` directly to `py_pytest_test`. Gazelle only adds `pytest` to
