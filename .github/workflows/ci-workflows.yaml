@@ -54,7 +54,7 @@ jobs:
               run: bazel run @uv -- run --locked --group dev -- ruff check .
             - name: Typecheck maintained Python
               run: |
-                runtime310=(
+                runtime=(
                   py/private/launcher_env/rules_py_launcher_env.py
                   py/private/py_image_layer_validator.py
                   py/private/py_venv/templates/link.py
@@ -70,14 +70,10 @@ jobs:
                   uv/private/pep517_whl/tools/build_helper.py
                   uv/private/pep517_whl/tools/memory_monitor.py
                   uv/private/py_entrypoint_binary/search.py
-                )
-                runtime311=(
                   uv/private/sdist_configure/detect_native.py
                 )
-                bazel run @uv -- run --locked --group dev -- pyright --pythonversion 3.10 --warnings "${runtime310[@]}"
-                bazel run @uv -- run --locked --group dev -- pyright --pythonversion 3.11 --warnings "${runtime311[@]}"
-                bazel run @uv -- run --locked --group dev -- ty check --python-version 3.10 --error-on-warning --output-format github "${runtime310[@]}"
-                bazel run @uv -- run --locked --group dev -- ty check --python-version 3.11 --error-on-warning --output-format github "${runtime311[@]}"
+                bazel run @uv -- run --locked --group dev -- pyright --pythonversion 3.11 --warnings "${runtime[@]}"
+                bazel run @uv -- run --locked --group dev -- ty check --python-version 3.11 --error-on-warning --output-format github "${runtime[@]}"
     test:
         name: test (${{ matrix.workspace.path }}, ${{ matrix.bazel.id }})
         runs-on: ubuntu-latest

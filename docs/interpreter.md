@@ -16,8 +16,8 @@ it — no repinning, no manifest regeneration.
 **No editorial decisions.** We don't decide which Python versions you can use.
 Any version published in a PBS release is available. Need a version that newer
 releases dropped? Add an older release date that includes it. Note that the
-rules themselves require Python 3.10 or newer at runtime, and 3.11 or newer on
-Windows (see [Requirements](../README.md#requirements)).
+rules themselves require Python 3.11 or newer (see
+[Requirements](../README.md#requirements)).
 
 **Windows and cross-platform support.** 9 platforms are registered out of the
 box, including Windows (x86_64, aarch64, i686), Linux (glibc and musl), and
@@ -86,7 +86,7 @@ interpreters.configure(
 )
 
 interpreters.toolchain(python_version = "3.12")
-interpreters.toolchain(python_version = "3.10")  # Resolved from 20241002 once newer releases drop it
+interpreters.toolchain(python_version = "3.11")  # Resolved from 20241002 once newer releases drop it
 
 use_repo(interpreters, "python_interpreters")
 register_toolchains("@python_interpreters//:all")

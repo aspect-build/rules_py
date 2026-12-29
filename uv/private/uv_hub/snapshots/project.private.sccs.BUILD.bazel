@@ -26,21 +26,10 @@ py_library(
 # scc: asgiref__3_8_1
 
 
-alias(
-    name = "_maybe__asgiref__3_8_1__typing_extensions",
-    actual = select({
-        "//private/markers:marker_0": "//:typing_extensions",
-        "//conditions:default": ":empty",
-    }),
-    visibility = ["//:__subpackages__"],
-)
-
-
 py_library(
     name = "asgiref__3_8_1",
     deps = [
         "@whl_install__rules_py__asgiref__3_8_1//:install",
-        ":_maybe__asgiref__3_8_1__typing_extensions",
     ],
     visibility = ["//:__subpackages__"],
 )
@@ -149,27 +138,7 @@ py_library(
 alias(
     name = "_maybe__build__1_3_0__colorama",
     actual = select({
-        "//private/markers:marker_3": "//:colorama",
-        "//conditions:default": ":empty",
-    }),
-    visibility = ["//:__subpackages__"],
-)
-
-
-alias(
-    name = "_maybe__build__1_3_0__importlib_metadata",
-    actual = select({
-        "//private/markers:marker_1": "//:importlib_metadata",
-        "//conditions:default": ":empty",
-    }),
-    visibility = ["//:__subpackages__"],
-)
-
-
-alias(
-    name = "_maybe__build__1_3_0__tomli",
-    actual = select({
-        "//private/markers:marker_0": "//:tomli",
+        "//private/markers:marker_0": "//:colorama",
         "//conditions:default": ":empty",
     }),
     visibility = ["//:__subpackages__"],
@@ -181,10 +150,8 @@ py_library(
     deps = [
         "@whl_install__rules_py__build__1_3_0//:install",
         ":_maybe__build__1_3_0__colorama",
-        ":_maybe__build__1_3_0__importlib_metadata",
         "//:packaging",
         "//:pyproject_hooks",
-        ":_maybe__build__1_3_0__tomli",
     ],
     visibility = ["//:__subpackages__"],
 )
@@ -220,7 +187,7 @@ py_library(
 alias(
     name = "_maybe__click__8_1_7__colorama",
     actual = select({
-        "//private/markers:marker_4": "//:colorama",
+        "//private/markers:marker_1": "//:colorama",
         "//conditions:default": ":empty",
     }),
     visibility = ["//:__subpackages__"],
@@ -279,7 +246,7 @@ py_library(
 alias(
     name = "_maybe__django__4_2_15__tzdata",
     actual = select({
-        "//private/markers:marker_4": "//:tzdata",
+        "//private/markers:marker_1": "//:tzdata",
         "//conditions:default": ":empty",
     }),
     visibility = ["//:__subpackages__"],
@@ -293,30 +260,6 @@ py_library(
         "//:asgiref",
         "//:sqlparse",
         ":_maybe__django__4_2_15__tzdata",
-    ],
-    visibility = ["//:__subpackages__"],
-)
-
-
-# scc: exceptiongroup__1_3_1
-
-
-alias(
-    name = "_maybe__exceptiongroup__1_3_1__typing_extensions",
-    actual = select({
-        "//private/markers:marker_5": "//:typing_extensions",
-        "//private/markers:marker_6": "//:typing_extensions",
-        "//conditions:default": ":empty",
-    }),
-    visibility = ["//:__subpackages__"],
-)
-
-
-py_library(
-    name = "exceptiongroup__1_3_1",
-    deps = [
-        "@whl_install__rules_py__exceptiongroup__1_3_1//:install",
-        ":_maybe__exceptiongroup__1_3_1__typing_extensions",
     ],
     visibility = ["//:__subpackages__"],
 )
@@ -392,30 +335,6 @@ py_library(
     name = "idna__3_7",
     deps = [
         "@whl_install__rules_py__idna__3_7//:install",
-    ],
-    visibility = ["//:__subpackages__"],
-)
-
-
-# scc: importlib_metadata__8_7_1
-
-
-alias(
-    name = "_maybe__importlib_metadata__8_7_1__zipp",
-    actual = select({
-        "//private/markers:marker_2": "//:zipp",
-        "//private/markers:marker_6": "//:zipp",
-        "//conditions:default": ":empty",
-    }),
-    visibility = ["//:__subpackages__"],
-)
-
-
-py_library(
-    name = "importlib_metadata__8_7_1",
-    deps = [
-        "@whl_install__rules_py__importlib_metadata__8_7_1//:install",
-        ":_maybe__importlib_metadata__8_7_1__zipp",
     ],
     visibility = ["//:__subpackages__"],
 )
@@ -522,21 +441,10 @@ py_library(
 # scc: maturin__1_11_5
 
 
-alias(
-    name = "_maybe__maturin__1_11_5__tomli",
-    actual = select({
-        "//private/markers:marker_0": "//:tomli",
-        "//conditions:default": ":empty",
-    }),
-    visibility = ["//:__subpackages__"],
-)
-
-
 py_library(
     name = "maturin__1_11_5",
     deps = [
         "@whl_install__rules_py__maturin__1_11_5//:install",
-        ":_maybe__maturin__1_11_5__tomli",
     ],
     visibility = ["//:__subpackages__"],
 )
@@ -572,7 +480,7 @@ py_library(
 alias(
     name = "_maybe__neptune__1_10_2__setuptools",
     actual = select({
-        "//private/markers:marker_7": "//:setuptools",
+        "//private/markers:marker_2": "//:setuptools",
         "//conditions:default": ":empty",
     }),
     visibility = ["//:__subpackages__"],
@@ -737,27 +645,7 @@ py_library(
 alias(
     name = "_maybe__pytest__8_1_1__colorama",
     actual = select({
-        "//private/markers:marker_4": "//:colorama",
-        "//conditions:default": ":empty",
-    }),
-    visibility = ["//:__subpackages__"],
-)
-
-
-alias(
-    name = "_maybe__pytest__8_1_1__exceptiongroup",
-    actual = select({
-        "//private/markers:marker_0": "//:exceptiongroup",
-        "//conditions:default": ":empty",
-    }),
-    visibility = ["//:__subpackages__"],
-)
-
-
-alias(
-    name = "_maybe__pytest__8_1_1__tomli",
-    actual = select({
-        "//private/markers:marker_0": "//:tomli",
+        "//private/markers:marker_1": "//:colorama",
         "//conditions:default": ":empty",
     }),
     visibility = ["//:__subpackages__"],
@@ -769,11 +657,9 @@ py_library(
     deps = [
         "@whl_install__rules_py__pytest__8_1_1//:install",
         ":_maybe__pytest__8_1_1__colorama",
-        ":_maybe__pytest__8_1_1__exceptiongroup",
         "//:iniconfig",
         "//:packaging",
         "//:pluggy",
-        ":_maybe__pytest__8_1_1__tomli",
     ],
     visibility = ["//:__subpackages__"],
 )
@@ -1023,18 +909,6 @@ py_library(
 )
 
 
-# scc: tomli__2_4_0
-
-
-py_library(
-    name = "tomli__2_4_0",
-    deps = [
-        "@whl_install__rules_py__tomli__2_4_0//:install",
-    ],
-    visibility = ["//:__subpackages__"],
-)
-
-
 # scc: types_python_dateutil__2_9_0_20240316
 
 
@@ -1126,18 +1000,6 @@ py_library(
     name = "websocket_client__1_8_0",
     deps = [
         "@whl_install__rules_py__websocket_client__1_8_0//:install",
-    ],
-    visibility = ["//:__subpackages__"],
-)
-
-
-# scc: zipp__3_23_0
-
-
-py_library(
-    name = "zipp__3_23_0",
-    deps = [
-        "@whl_install__rules_py__zipp__3_23_0//:install",
     ],
     visibility = ["//:__subpackages__"],
 )

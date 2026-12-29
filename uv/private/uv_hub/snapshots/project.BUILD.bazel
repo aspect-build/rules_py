@@ -344,47 +344,6 @@ alias(
 )
 
 
-# exceptiongroup
-
-
-alias(
-    name = "_package_exceptiongroup__0",
-    actual = select({
-        "//private/markers:marker_0": "//private/sccs:exceptiongroup__1_3_1",
-        "//conditions:default": "//private/sccs:empty",
-    }),
-    visibility = ["//visibility:private"],
-)
-
-
-alias(
-    name = "_package_exceptiongroup_whl__0",
-    actual = select({
-        "//private/markers:marker_0": "@whl_install__rules_py__exceptiongroup__1_3_1//:whl",
-        "//conditions:default": ":empty_whl",
-    }),
-    visibility = ["//visibility:private"],
-)
-
-
-alias(
-    name = "exceptiongroup",
-    actual = select({
-        "//private/dep_group:rules_py": ":_package_exceptiongroup__0",
-    }),
-    visibility = ["//visibility:public"],
-)
-
-
-alias(
-    name = "exceptiongroup_whl",
-    actual = select({
-        "//private/dep_group:rules_py": ":_package_exceptiongroup_whl__0",
-    }),
-    visibility = ["//visibility:public"],
-)
-
-
 # fqdn
 
 
@@ -506,47 +465,6 @@ alias(
     name = "idna_whl",
     actual = select({
         "//private/dep_group:rules_py": "@whl_install__rules_py__idna__3_7//:whl",
-    }),
-    visibility = ["//visibility:public"],
-)
-
-
-# importlib_metadata
-
-
-alias(
-    name = "_package_importlib_metadata__0",
-    actual = select({
-        "//private/markers:marker_1": "//private/sccs:importlib_metadata__8_7_1",
-        "//conditions:default": "//private/sccs:empty",
-    }),
-    visibility = ["//visibility:private"],
-)
-
-
-alias(
-    name = "_package_importlib_metadata_whl__0",
-    actual = select({
-        "//private/markers:marker_1": "@whl_install__rules_py__importlib_metadata__8_7_1//:whl",
-        "//conditions:default": ":empty_whl",
-    }),
-    visibility = ["//visibility:private"],
-)
-
-
-alias(
-    name = "importlib_metadata",
-    actual = select({
-        "//private/dep_group:rules_py": ":_package_importlib_metadata__0",
-    }),
-    visibility = ["//visibility:public"],
-)
-
-
-alias(
-    name = "importlib_metadata_whl",
-    actual = select({
-        "//private/dep_group:rules_py": ":_package_importlib_metadata_whl__0",
     }),
     visibility = ["//visibility:public"],
 )
@@ -1392,47 +1310,6 @@ alias(
 )
 
 
-# tomli
-
-
-alias(
-    name = "_package_tomli__0",
-    actual = select({
-        "//private/markers:marker_0": "//private/sccs:tomli__2_4_0",
-        "//conditions:default": "//private/sccs:empty",
-    }),
-    visibility = ["//visibility:private"],
-)
-
-
-alias(
-    name = "_package_tomli_whl__0",
-    actual = select({
-        "//private/markers:marker_0": "@whl_install__rules_py__tomli__2_4_0//:whl",
-        "//conditions:default": ":empty_whl",
-    }),
-    visibility = ["//visibility:private"],
-)
-
-
-alias(
-    name = "tomli",
-    actual = select({
-        "//private/dep_group:rules_py": ":_package_tomli__0",
-    }),
-    visibility = ["//visibility:public"],
-)
-
-
-alias(
-    name = "tomli_whl",
-    actual = select({
-        "//private/dep_group:rules_py": ":_package_tomli_whl__0",
-    }),
-    visibility = ["//visibility:public"],
-)
-
-
 # types_python_dateutil
 
 
@@ -1601,47 +1478,6 @@ alias(
 )
 
 
-# zipp
-
-
-alias(
-    name = "_package_zipp__0",
-    actual = select({
-        "//private/markers:marker_2": "//private/sccs:zipp__3_23_0",
-        "//conditions:default": "//private/sccs:empty",
-    }),
-    visibility = ["//visibility:private"],
-)
-
-
-alias(
-    name = "_package_zipp_whl__0",
-    actual = select({
-        "//private/markers:marker_2": "@whl_install__rules_py__zipp__3_23_0//:whl",
-        "//conditions:default": ":empty_whl",
-    }),
-    visibility = ["//visibility:private"],
-)
-
-
-alias(
-    name = "zipp",
-    actual = select({
-        "//private/dep_group:rules_py": ":_package_zipp__0",
-    }),
-    visibility = ["//visibility:public"],
-)
-
-
-alias(
-    name = "zipp_whl",
-    actual = select({
-        "//private/dep_group:rules_py": ":_package_zipp_whl__0",
-    }),
-    visibility = ["//visibility:public"],
-)
-
-
 filegroup(
     name = "gazelle_index_whls",
     srcs = [
@@ -1661,14 +1497,12 @@ filegroup(
         "@whl_install__rules_py__coverage__7_6_10//:whl",
         "@whl_install__rules_py__cowsay__6_1//:whl",
         "@whl_install__rules_py__django__4_2_15//:whl",
-        "@whl_install__rules_py__exceptiongroup__1_3_1//:whl",
         "@whl_install__rules_py__fqdn__1_5_1//:whl",
         "@whl_install__rules_py__ftfy__6_2_0//:whl",
         "@whl_install__rules_py__future__1_0_0//:whl",
         "@whl_install__rules_py__gitdb__4_0_12//:whl",
         "@whl_install__rules_py__gitpython__3_1_43//:whl",
         "@whl_install__rules_py__idna__3_7//:whl",
-        "@whl_install__rules_py__importlib_metadata__8_7_1//:whl",
         "@whl_install__rules_py__iniconfig__2_0_0//:whl",
         "@whl_install__rules_py__isoduration__20_11_0//:whl",
         "@whl_install__rules_py__jmespath__1_0_1//:whl",
@@ -1708,7 +1542,6 @@ filegroup(
         "@whl_install__rules_py__snakesay__0_10_3//:whl",
         "@whl_install__rules_py__sqlparse__0_5_1//:whl",
         "@whl_install__rules_py__swagger_spec_validator__3_0_3//:whl",
-        "@whl_install__rules_py__tomli__2_4_0//:whl",
         "@whl_install__rules_py__types_python_dateutil__2_9_0_20240316//:whl",
         "@whl_install__rules_py__typing_extensions__4_12_2//:whl",
         "@whl_install__rules_py__tzdata__2024_1//:whl",
@@ -1717,7 +1550,6 @@ filegroup(
         "@whl_install__rules_py__wcwidth__0_2_13//:whl",
         "@whl_install__rules_py__webcolors__1_13//:whl",
         "@whl_install__rules_py__websocket_client__1_8_0//:whl",
-        "@whl_install__rules_py__zipp__3_23_0//:whl",
     ],
     visibility = ["//visibility:public"],
 )

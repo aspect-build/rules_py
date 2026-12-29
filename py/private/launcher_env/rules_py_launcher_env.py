@@ -7,7 +7,6 @@ resolves the environment they set up, so the two drivers cannot drift apart.
 
 import atexit
 import hashlib
-import importlib
 import json
 import os
 import re
@@ -215,17 +214,17 @@ def _write_process_config_file(config: Any, serialized: str) -> str | None:
     """
     if "TEST_TMPDIR" not in os.environ:
         return None
+    import tomllib
+
     # One per process: a test that starts another test launcher shares TEST_TMPDIR with it.
     path = os.path.join(os.path.abspath(os.environ["TEST_TMPDIR"]), _PROCESS_CONFIG_FILE % os.getpid())
     try:
-        # What coverage parses TOML with; before Python 3.11, only if installed.
-        toml_parser = importlib.import_module("tomllib" if sys.version_info >= (3, 11) else "tomli")
         # Deserialized, the config has the absolute paths a subprocess needs.
         toml = _process_config_toml(config.deserialize(serialized))
-        toml_parser.loads(toml)
+        tomllib.loads(toml)
         with open(path, "w", encoding="utf-8") as f:
             f.write(toml)
-    except (AttributeError, ImportError, OSError, TypeError, ValueError):
+    except (AttributeError, OSError, TypeError, ValueError):
         return None
     return path
 

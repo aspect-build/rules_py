@@ -30,6 +30,8 @@ interpreters.configure(
         "20260814",
     ],
 )
+
+# Older than the minimum, for //minimum-python and the tests of version selection.
 interpreters.toolchain(
     python_version = "3.10",
 )
