@@ -154,10 +154,9 @@ bazel_dep(name = "rules_py", version = "<version>")  # See https://github.com/as
 
 ### Requirements
 
-The minimum supported Python version is **3.10**. The launcher, test runners, and build
-tools that run under your configured interpreter use 3.10 syntax, and CI only exercises
-3.10 and newer. Older interpreters can still be fetched via `interpreters.configure()`,
-but `py_binary` and `py_test` targets will fail at startup on them.
+The minimum supported Python version is **3.11**. Older interpreters can still be
+fetched via `interpreters.configure()`, but `py_binary`, `py_test` and `py_venv` targets
+that use them fail during analysis.
 
 Some `uv` features need newer versions:
 

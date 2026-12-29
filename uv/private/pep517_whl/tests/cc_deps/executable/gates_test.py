@@ -15,9 +15,7 @@ Each case asserts the gate's OWN message, so an unrelated exit 1 fails the test.
 
 The subprocess env is built from scratch (PATH + a PYTHONPATH that only prepends
 a controlled fake setuptools dist-info), so an ambient DIST_EXTRA_CONFIG /
-SETUPTOOLS_USE_DISTUTILS on the host cannot perturb the helper. tomli still
-resolves from this test's own venv (the runfiles interpreter), exactly as it
-does for backend_gate_test.
+SETUPTOOLS_USE_DISTUTILS on the host cannot perturb the helper.
 """
 
 from __future__ import annotations

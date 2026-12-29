@@ -24,16 +24,12 @@ import shutil
 import stat
 import sys
 import textwrap
+import tomllib
 import zipfile
 from os import chmod, defpath, listdir, makedirs, path, pathsep
 from subprocess import CalledProcessError, check_call, check_output, list2cmdline, STDOUT, run
 from tempfile import TemporaryFile, gettempdir
 from urllib.parse import quote
-
-try:
-    tomllib = importlib.import_module("tomllib")
-except ModuleNotFoundError:
-    tomllib = importlib.import_module("tomli")
 
 _SETUPTOOLS_BACKENDS = (
     None,

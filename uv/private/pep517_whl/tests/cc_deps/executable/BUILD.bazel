@@ -110,14 +110,6 @@ py_test(
     deps = ["@pypi//bazel_runfiles"],
 )
 
-# build_helper.py prefers stdlib tomllib and only falls back to tomli below
-# Python 3.11; the tomli dep is dead on a >=3.11 toolchain and lives only for the
-# cp39 rules_py default toolchain these helper subprocesses run under.
-_HELPER_SUBPROCESS_DEPS = [
-    "@pypi//bazel_runfiles",
-    "@pypi//tomli",
-]
-
 # Negative: build_helper.py must reject cc_deps against a non-setuptools backend
 # rather than silently drop the inputs. Runs the helper as a subprocess; the
 # sdist tar and cc-deps params file are synthesized in the test.
@@ -127,7 +119,7 @@ py_test(
     data = ["//uv/private/pep517_whl/tools:build_helper.py"],
     main = "backend_gate_test.py",
     tags = ["skip-on-windows"],
-    deps = _HELPER_SUBPROCESS_DEPS,
+    deps = ["@pypi//bazel_runfiles"],
 )
 
 # The rest of the runtime gate matrix + the setup.cfg [build_ext] REPLACE-merge,
@@ -139,5 +131,5 @@ py_test(
     data = ["//uv/private/pep517_whl/tools:build_helper.py"],
     main = "gates_test.py",
     tags = ["skip-on-windows"],
-    deps = _HELPER_SUBPROCESS_DEPS,
+    deps = ["@pypi//bazel_runfiles"],
 )

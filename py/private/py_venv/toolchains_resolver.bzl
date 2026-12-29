@@ -53,6 +53,15 @@ def _venv_root_escape(package_depth):
     """
     return _relative_up(2 + package_depth)
 
+def _check_python_version(py_toolchain):
+    """Fail for a Python older than the minimum that rules_py supports."""
+    version = py_toolchain.interpreter_version_info
+    if (version.major, version.minor) < (3, 11):
+        fail("rules_py needs Python 3.11 or newer, but this target uses Python {}.{}.".format(
+            version.major,
+            version.minor,
+        ))
+
 def _uses_empty_venv_home(py_toolchain, is_windows):
     """Whether to leave ``home`` empty in ``pyvenv.cfg``.
 
@@ -62,7 +71,7 @@ def _uses_empty_venv_home(py_toolchain, is_windows):
     symlink:
     https://github.com/python/cpython/blob/v3.14.3/Modules/getpath.py#L448-L449
 
-    CPython 3.11+ runfiles interpreters with build-time venv support
+    CPython runfiles interpreters with build-time venv support
     elsewhere resolve a relocatable ``bin/python`` symlink correctly
     only when ``home`` is empty and ``relocatable = true``. With a
     non-empty relative ``home``, ``getpath.py`` resolves from the startup
@@ -84,9 +93,7 @@ def _uses_empty_venv_home(py_toolchain, is_windows):
         return True
     return (
         getattr(py_toolchain.toolchain, "implementation_name", None) == "cpython" and
-        getattr(py_toolchain.toolchain, "supports_build_time_venv", False) and
-        py_toolchain.interpreter_version_info.major == 3 and
-        py_toolchain.interpreter_version_info.minor >= 11
+        getattr(py_toolchain.toolchain, "supports_build_time_venv", False)
     )
 
 def _pyvenv_home(ctx, py_toolchain, is_windows, venv_root_escape):
@@ -94,7 +101,7 @@ def _pyvenv_home(ctx, py_toolchain, is_windows, venv_root_escape):
 
     Two branches:
 
-    - Empty on Windows and for qualifying CPython 3.11+ (see
+    - Empty on Windows and for qualifying CPython (see
       ``_uses_empty_venv_home``).
     - A venv-root-relative path to the interpreter's ``bin/`` otherwise.
     """
@@ -196,6 +203,7 @@ def resolve_venv_toolchain(ctx, *, py_toolchain, is_windows, venv_name):
       ``pyvenv_home``, ``versioned_python_names``,
       ``bin_python_target_path``, ``windows_bin_links``.
     """
+    _check_python_version(py_toolchain)
     wheel_py_ver, venv_py_ver = _py_versions(py_toolchain)
     depth = _package_depth(ctx)
     venv_to_runfiles_escape = _venv_root_escape(depth)
