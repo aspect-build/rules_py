@@ -426,6 +426,166 @@ def install_wheel(
     return original_import_roots
 
 
+def _patch_lines(data: bytes) -> list[bytes]:
+    pieces = data.split(b"\n")
+    return [piece + b"\n" for piece in pieces[:-1]] + ([pieces[-1]] if pieces[-1] else [])
+
+
+def _patch_target(header: bytes, strip: int, root: Path, prefix: Path) -> Path | None:
+    name = header[4:].split(b"\t")[0].rstrip(b"\r\n").decode("utf-8")
+    if name == "/dev/null":
+        return None
+    # git quotes a name that holds a quote, a backslash or, by default, non-ASCII.
+    if name.startswith('"'):
+        raise SystemExit("Error: patch quotes a path, use git -c core.quotePath=false: {}".format(name))
+    parts = name.split("/")[strip:]
+    target = Path(os.path.normpath(root.joinpath(*parts)))
+    if not parts or Path(*parts).is_absolute() or Path(os.path.normpath(prefix)) not in target.parents:
+        raise SystemExit("Error: patch names an unusable path: {}".format(name))
+    return target
+
+
+def _parse_hunk(lines: list[bytes], index: int) -> tuple[int, list[bytes], list[bytes], int]:
+    match = re.match(rb"@@ -(\d+)(?:,(\d+))? \+\d+(?:,(\d+))? @@", lines[index])
+    if not match:
+        raise SystemExit("Error: malformed hunk header: {!r}".format(lines[index]))
+    start = int(match.group(1))
+    old_count = 1 if match.group(2) is None else int(match.group(2))
+    new_count = 1 if match.group(3) is None else int(match.group(3))
+    old: list[bytes] = []
+    new: list[bytes] = []
+    last: tuple[list[bytes], ...] = ()
+    index += 1
+    while index < len(lines):
+        tag, body = lines[index][:1], lines[index][1:]
+        if tag == b"\\":
+            for side in last:
+                side[-1] = side[-1].removesuffix(b"\n")
+        elif len(old) >= old_count and len(new) >= new_count:
+            break
+        elif tag == b" " or tag == b"\n":
+            last = (old, new)
+            for side in last:
+                side.append(body if tag == b" " else tag)
+        elif tag in (b"-", b"+"):
+            last = (old,) if tag == b"-" else (new,)
+            last[0].append(body)
+        else:
+            break
+        index += 1
+    if len(old) != old_count or len(new) != new_count:
+        raise SystemExit("Error: truncated hunk")
+    return (start if not old else start - 1), old, new, index
+
+
+def _find_hunk(content: list[bytes], old: list[bytes], expected: int, floor: int) -> int | None:
+    # The header may name a line far past the end of the file, so the distance has
+    # no bound: try every position, nearest first and the earlier one on a tie.
+    positions = range(floor, len(content) - len(old) + 1)
+    for position in sorted(positions, key=lambda position: abs(position - expected)):
+        if content[position : position + len(old)] == old:
+            return position
+    return None
+
+
+def _git_names(line: bytes) -> tuple[bytes, bytes]:
+    """The names in `diff --git a/NAME b/NAME`, as in the ---/+++ lines."""
+    names = line.rstrip(b"\r\n").removeprefix(b"diff --git ")
+    middle = len(names) // 2
+    return b"--- " + names[:middle], b"+++ " + names[middle + 1 :]
+
+
+def _remove_file(path: Path, root: Path) -> None:
+    """Remove a file, and the directories below root that it leaves empty."""
+    path.unlink()
+    directory = path.parent
+    while directory != Path(os.path.normpath(root)) and not any(directory.iterdir()):
+        directory.rmdir()
+        directory = directory.parent
+
+
+def _apply_patch(patch_file: Path, strip: int, root: Path, prefix: Path) -> None:
+    """Apply a unified diff below root: hunks may move, but context must match exactly."""
+    lines = _patch_lines(patch_file.read_bytes())
+    # Git on Windows may check out the patch itself with CRLF. A diff of a CRLF
+    # file is different: its headers end in LF.
+    if all(line.endswith(b"\r\n") for line in lines[:-1]):
+        lines = [line.removesuffix(b"\r\n") + b"\n" if line.endswith(b"\r\n") else line for line in lines]
+    index = 0
+    files = 0
+    git_names = (b"", b"")
+    while index < len(lines):
+        if lines[index].startswith((b"rename from ", b"GIT binary patch", b"Binary files ")):
+            raise SystemExit("Error: {}: only text diffs are supported".format(patch_file))
+        if lines[index].startswith(b"diff --git "):
+            git_names = _git_names(lines[index])
+        elif (
+            lines[index].startswith((b"new file mode ", b"deleted file mode "))
+            and lines[index + 1 : index + 2]
+            and lines[index + 1].startswith(b"index ")
+            and not (lines[index + 2 : index + 3] and lines[index + 2].startswith((b"--- ", b"Binary ", b"GIT ")))
+        ):
+            # git writes no ---/+++ lines for an empty file.
+            created = lines[index].startswith(b"new")
+            path = _patch_target(git_names[created], strip, root, prefix)
+            if path is None or path.exists() == created or (not created and path.read_bytes()):
+                raise SystemExit("Error: failed to apply patch {}: {} is not as expected".format(patch_file, path))
+            if created:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+            else:
+                _remove_file(path, root)
+            files += 1
+        if not (lines[index].startswith(b"--- ") and index + 1 < len(lines) and lines[index + 1].startswith(b"+++ ")):
+            index += 1
+            continue
+        source = _patch_target(lines[index], strip, root, prefix)
+        target = _patch_target(lines[index + 1], strip, root, prefix)
+        path = source if target is None else target
+        # `diff -N` names a deleted file on both sides and dates it to the epoch.
+        deleted = target is None or re.search(rb"\t(1970-01-01|1969-12-31) ", lines[index + 1]) is not None
+        if path is None:
+            raise SystemExit("Error: {}: patch names no file".format(patch_file))
+        if source is not None and path.is_file():
+            content = _patch_lines(path.read_bytes())
+        elif source is None and path.exists():
+            raise SystemExit("Error: {}: {} already exists".format(patch_file, path))
+        else:
+            content = []
+        index += 2
+        offset = 0
+        floor = 0
+        hunks = 0
+        while index < len(lines) and lines[index].startswith(b"@@ "):
+            start, old, new, index = _parse_hunk(lines, index)
+            position = _find_hunk(content, old, start + offset, floor)
+            if position is None:
+                raise SystemExit(
+                    "Error: failed to apply patch {}: hunk at line {} of {} does not match".format(
+                        patch_file, start + 1, path
+                    )
+                )
+            if new and not new[-1].endswith(b"\n") and position + len(old) < len(content):
+                # The hunk was the end of the file, but more lines follow here.
+                new[-1] += b"\n"
+            content[position : position + len(old)] = new
+            offset = position - start + len(new) - len(old)
+            floor = position + len(new)
+            hunks += 1
+        if not hunks:
+            raise SystemExit("Error: {}: no hunk for {}".format(patch_file, path))
+        if deleted and (target is None or not content):
+            if content:
+                raise SystemExit("Error: {}: deleting {} leaves content".format(patch_file, path))
+            _remove_file(path, root)
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"".join(content))
+        files += 1
+    if not files:
+        raise SystemExit("Error: {}: no unified diff found".format(patch_file))
+
+
 class _Args:
     into: Path
     wheel: Path
@@ -434,7 +594,6 @@ class _Args:
     def __init__(self) -> None:
         self.patches: list[Path] = []
         self.patch_strip = 1
-        self.patch_tool = Path("patch")
         self.preserve_path: list[str] = []
         self.exclude_glob: list[tuple[str, ...]] = []
         # Interpreter that compiles the bytecode; presence enables compilation.
@@ -461,8 +620,6 @@ def _parse_args(argv: Sequence[str]) -> _Args:
             args.patches.append(Path(value))
         elif flag == "--patch-strip":
             args.patch_strip = int(value)
-        elif flag == "--patch-tool":
-            args.patch_tool = Path(value)
         elif flag == "--preserve-path":
             args.preserve_path.append(value)
         elif flag == "--exclude-glob":
@@ -523,27 +680,7 @@ def main() -> None:
 
     prefix_before = _prefix_files(args.into, site_packages) if args.patches else set()
     for patch_file in args.patches:
-        import subprocess
-
-        # --no-backup-if-mismatch: a fuzz/offset apply otherwise drops a
-        # `<file>.orig` into the install tree, leaking into every consuming venv.
-        with patch_file.open("rb") as patch_stream:
-            r = subprocess.run(
-                [
-                    str(args.patch_tool),
-                    "--no-backup-if-mismatch",
-                    "-p{}".format(args.patch_strip),
-                    "-d",
-                    str(site_packages),
-                ],
-                stdin=patch_stream,
-            )
-        # patch's rejected-hunk details go to the inherited stderr; fail the
-        # action rather than emit a half-patched wheel.
-        if r.returncode != 0:
-            raise SystemExit(
-                "Error: failed to apply patch {} (patch exited {}).".format(patch_file, r.returncode)
-            )
+        _apply_patch(patch_file, args.patch_strip, site_packages, args.into)
 
     for relative in observed_files:
         if not (site_packages / relative).is_file():

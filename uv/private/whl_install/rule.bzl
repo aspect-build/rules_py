@@ -249,7 +249,6 @@ def _whl_install(ctx):
         outputs = [
             install_dir,
         ],
-        use_default_shell_env = bool(patch_files),
         execution_requirements = {
             "supports-path-mapping": "1",
         },
