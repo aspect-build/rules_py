@@ -61,6 +61,22 @@ def _runfile(workspace_name: str, short_path: str) -> str:
     return os.path.join(runfiles_dir, rpath)
 
 
+def _test_loader(
+    workspace_name: str, short_path: str, mod_name: str
+) -> importlib.machinery.SourceFileLoader | importlib.machinery.SourcelessFileLoader:
+    """Load a declared test file from its source, or from the colocated
+    bytecode that `precompile = "sourceless"` ships in its place.
+    """
+    try:
+        path = _runfile(workspace_name, short_path)
+    except ImportError:
+        path = None
+    if path is not None and os.path.exists(path):
+        return importlib.machinery.SourceFileLoader(mod_name, path)
+    pyc = _runfile(workspace_name, short_path[: -len(".py")] + ".pyc")
+    return importlib.machinery.SourcelessFileLoader(mod_name, pyc)
+
+
 def _import_test_modules(workspace_name: str, test_files: list[str]) -> list[ModuleType]:
     """Import each declared source file exactly once, under a module name
     derived from its full path.
@@ -75,17 +91,16 @@ def _import_test_modules(workspace_name: str, test_files: list[str]) -> list[Mod
     for short_path in test_files:
         if not short_path.endswith(".py"):
             continue
-        path = _runfile(workspace_name, short_path)
         # Strip the leading ../ of external-repo runfiles paths so the derived
         # module name carries no leading dots; the original path still loads it.
         rel = short_path
         while rel.startswith("../"):
             rel = rel[len("../"):]
         mod_name = rel[:-len(".py")].replace("/", ".")
-        loader = importlib.machinery.SourceFileLoader(mod_name, path)
+        loader = _test_loader(workspace_name, short_path, mod_name)
         spec = importlib.util.spec_from_loader(mod_name, loader)
         if spec is None:
-            raise ImportError("cannot load test module from %r" % path)
+            raise ImportError("cannot load test module from %r" % loader.path)
         module = importlib.util.module_from_spec(spec)
         sys.modules[mod_name] = module
         loader.exec_module(module)

@@ -1,0 +1,68 @@
+load("//py:defs.bzl", "py_library", "py_test")
+load("//py/tests/indexed-imports:defs.bzl", "indexed_imports_test")
+load(":uncompilable.bzl", "skewed_exec_tools", "uncompilable_indexed_test")
+
+package(default_testonly = True)
+
+py_library(
+    name = "idxpkg",
+    srcs = [
+        "src/idxpkg/__init__.py",
+        "src/idxpkg/mod.py",
+    ],
+    imports = ["src"],
+)
+
+[
+    py_test(
+        name = mode + "_bin",
+        srcs = ["indexed_bytecode_test.py"],
+        env = {
+            "MODE": mode,
+            "PYTHONDONTWRITEBYTECODE": "1",
+        },
+        main = "indexed_bytecode_test.py",
+        precompile = mode,
+        tags = ["manual"],
+        deps = [":idxpkg"],
+    )
+    for mode in [
+        "pycache",
+        "sourceless",
+    ]
+]
+
+[
+    indexed_imports_test(
+        name = mode + "_indexed_test",
+        binary = ":" + mode + "_bin",
+    )
+    for mode in [
+        "pycache",
+        "sourceless",
+    ]
+]
+
+skewed_exec_tools(name = "skewed_exec_tools")
+
+toolchain(
+    name = "skewed_exec_tools_toolchain",
+    toolchain = ":skewed_exec_tools",
+    toolchain_type = "//py/private/toolchain:exec_tools_toolchain_type",
+)
+
+py_test(
+    name = "uncompilable_bin",
+    srcs = ["uncompilable_test.py"],
+    env = {"PYTHONDONTWRITEBYTECODE": "1"},
+    main = "uncompilable_test.py",
+    precompile = "sourceless",
+    tags = ["manual"],
+    deps = [":idxpkg"],
+)
+
+uncompilable_indexed_test(
+    name = "uncompilable_indexed_test",
+    binary = ":uncompilable_bin",
+    exec_tools = ":skewed_exec_tools_toolchain",
+)
