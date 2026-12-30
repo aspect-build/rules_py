@@ -154,10 +154,12 @@ bazel_dep(name = "rules_py", version = "<version>")  # See https://github.com/as
 
 ### Requirements
 
-The minimum supported Python version is **3.10**. The launcher, test runners, and build
-tools that run under your configured interpreter use 3.10 syntax, and CI only exercises
-3.10 and newer. Older interpreters can still be fetched via `interpreters.configure()`,
-but `py_binary` and `py_test` targets will fail at startup on them.
+The minimum supported Python version is **3.11**. Older interpreters can still be
+fetched via `interpreters.configure()`, but `py_binary`, `py_test` and `py_venv` targets
+that use them fail during analysis.
+
+On Windows without `--enable_runfiles`, a program that starts `sys.executable` must keep
+`RUNFILES_MANIFEST_FILE` in the child's environment.
 
 Some `uv` features need newer versions:
 
@@ -502,6 +504,10 @@ Then point your IDE to the virtualenv path printed by the command:
 - **VSCode**: Set `python.defaultInterpreterPath` to the printed path
 - **PyCharm**: Add the printed venv path as a Python interpreter
 - **Neovim/LSP**: Configure `python-lsp-server` or `pyright` to use the virtualenv
+
+On Windows, pass `--enable_runfiles` to `bazel run`, since Bazel makes no runfiles
+tree by default, and turn on Developer Mode, which allows the command to create the
+symlink. The interpreter to select is `<printed path>\bin\python.exe`.
 
 ### Underlying mechanism
 

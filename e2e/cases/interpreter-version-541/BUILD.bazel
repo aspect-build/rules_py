@@ -39,7 +39,6 @@ load("@rules_py//py:defs.bzl", "py_test")
         ),
     ]
     for ver in [
-        "3.10",
         "3.11",
         "3.14",
     ]

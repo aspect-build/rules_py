@@ -28,6 +28,7 @@ layout details.
 load("@bazel_lib//lib:expand_make_vars.bzl", "expand_locations", "expand_variables")
 load("@bazel_lib//lib:paths.bzl", "BASH_RLOCATION_FUNCTION", "to_rlocation_path")
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
+load("@hermetic_launcher//launcher:lib.bzl", "launcher")
 load("//py/private:import_dirs_info.bzl", "ImportDirsInfo")
 load("//py/private:lazy_graph.bzl", "HAS_DORMANT_DEPS", "LAZY_EXECUTABLE_ATTRS", "PyLazyClosureInfo", "check_lazy_closure", "declare_lazy_node", "lazy_closure_info", "lazy_deps_of", "lazy_executable_kwargs")
 load("//py/private:py_info_interop.bzl", "get_transitive_sources", "has_py_info")
@@ -138,6 +139,7 @@ def _assemble_venv_target(ctx, executable, console_scripts):
 
     return VirtualenvInfo(
         bin_python = assembled.bin_python,
+        windows_python = assembled.windows_python,
         imports = imports_depset,
         pyi_imports = _py_library.make_pyi_imports_depset(
             ctx,
@@ -409,6 +411,10 @@ _venv_toolchains = [
     # site_merge action. Optional so venvs keep analyzing in setups
     # that never registered rules_py's exec-tools toolchain.
     config_common.toolchain_type(EXEC_TOOLS_TOOLCHAIN, mandatory = False),
+    # Optional: only a Windows venv's `bin/python.exe` is a launcher, and
+    # hermetic_launcher doesn't have a stub for every other platform.
+    config_common.toolchain_type(launcher.finalizer_toolchain_type, mandatory = False),
+    config_common.toolchain_type(launcher.template_toolchain_type, mandatory = False),
 ]
 
 _py_venv = rule(

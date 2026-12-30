@@ -1,0 +1,16 @@
+load("@rules_py//py:defs.bzl", "py_binary")
+load(":analysis_failure_test.bzl", "analysis_failure_test")
+
+py_binary(
+    name = "app",
+    srcs = ["app.py"],
+    main = "app.py",
+    python_version = "3.10",
+    tags = ["manual"],
+)
+
+analysis_failure_test(
+    name = "test",
+    expected_error = "rules_py needs Python 3.11 or newer, but this target uses Python 3.10.",
+    target_under_test = ":app",
+)

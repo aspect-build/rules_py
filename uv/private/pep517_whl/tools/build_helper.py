@@ -24,16 +24,12 @@ import shutil
 import stat
 import sys
 import textwrap
+import tomllib
 import zipfile
 from os import chmod, defpath, listdir, makedirs, path, pathsep
 from subprocess import CalledProcessError, check_call, check_output, list2cmdline, STDOUT, run
 from tempfile import TemporaryFile, gettempdir
 from urllib.parse import quote
-
-try:
-    tomllib = importlib.import_module("tomllib")
-except ModuleNotFoundError:
-    tomllib = importlib.import_module("tomli")
 
 _SETUPTOOLS_BACKENDS = (
     None,
@@ -806,10 +802,17 @@ def _short_interpreter(
     """Return the interpreter to launch build tools with.
 
     The venv interpreter sits under a deep runfiles tree on Windows and can be
-    too long for CreateProcess. The base interpreter is short, but does not see
+    too long for CreateProcess. Outside a runfiles tree it is a launcher that
+    can't find the base interpreter without the RUNFILES_* variables, which the
+    build doesn't get. The base interpreter has neither problem, but does not see
     the venv's packages, so hand it the helper's own sys.path and .pth files.
     """
-    if len(executable) < _WINDOWS_EXECUTABLE_LIMIT or not base_executable or len(base_executable) >= len(executable):
+    if not base_executable or base_executable == executable:
+        return executable
+    if not re.search(r"\.runfiles[\\/]", executable):
+        # The venv's bin/ is on PATH too, with the same launcher as `python`.
+        env["PATH"] = pathsep.join(entry for entry in (path.dirname(base_executable), env.get("PATH")) if entry)
+    elif len(executable) < _WINDOWS_EXECUTABLE_LIMIT or len(base_executable) >= len(executable):
         return executable
     site_dir = path.join(tmpdir, ".venv_pth_site")
     _write_generated_file(

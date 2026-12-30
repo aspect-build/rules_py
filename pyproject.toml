@@ -2,7 +2,7 @@
 name = "rules_py"
 version = "0.0.0"
 authors = []
-requires-python = ">=3.10, <3.14"
+requires-python = ">=3.11, <3.14"
 dependencies = [
    "setuptools",
    "build",
@@ -30,7 +30,7 @@ dev-dependencies = [
 ]
 
 [tool.ruff]
-target-version = "py310"
+target-version = "py311"
 extend-exclude = [
    # Intentionally unparsable .py-as-data fixture.
    "py/tests/py-venv-multi-exec/broken_data.py",
