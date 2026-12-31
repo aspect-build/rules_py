@@ -117,6 +117,10 @@ an implicit default group with the name of the project itself is created.
 common --@pypi//dep_group=dummy
 ```
 
+No group has the packages of `project.optional-dependencies` by default. To use
+those of an extra, list the extra in a group, such as
+`dev = ["my-project[test]"]`, and update `uv.lock`.
+
 Individual targets can request different dependency groups if multiple dependency groups are configured.
 
 ```
