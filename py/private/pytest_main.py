@@ -15,6 +15,7 @@
 
 import importlib
 import sys
+import tempfile
 import os
 
 import rules_py_launcher_env as launcher_env
@@ -121,6 +122,7 @@ _PYTEST_CONFIG_FILES = (
 
 
 def _is_pytest_config(path: str) -> bool:
+    """Whether pytest's search ends at this file, also if it fails there."""
     name = os.path.basename(path)
     if name in ("pytest.toml", ".pytest.toml", "pytest.ini", ".pytest.ini"):
         return True
@@ -131,31 +133,47 @@ def _is_pytest_config(path: str) -> bool:
                 return "pytest" in toml_parser.load(f).get("tool", {})
         import iniconfig
 
-        section = "pytest" if name == "tox.ini" else "tool:pytest"
-        return section in iniconfig.IniConfig(path).sections
-    except Exception:
-        # pytest reports an unreadable config file itself.
+        # pytest rejects [pytest] in setup.cfg.
+        sections = ("pytest",) if name == "tox.ini" else ("tool:pytest", "pytest")
+        return any(section in iniconfig.IniConfig(path).sections for section in sections)
+    except ImportError:
         return False
+    except Exception:
+        return True
 
 
-def _config_in_runfiles(paths: list[str], runfiles_root: str) -> bool:
-    """Whether pytest's upward config search from `paths` stops inside `runfiles_root`."""
+def _find_pytest_config(paths: list[str]) -> tuple[str | None, str | None]:
+    """What pytest's upward search from `paths` finds, in or above the runfiles.
+
+    Returns the config file and the nearest pyproject.toml. Without a config file
+    pytest 8.1 and newer use the latter, also if it has no options for pytest.
+    """
     try:
-        start = os.path.commonpath([p if os.path.isdir(p) else os.path.dirname(p) for p in paths])
-        if os.path.commonpath([start, runfiles_root]) != runfiles_root:
-            return False
+        current = os.path.commonpath([p if os.path.isdir(p) else os.path.dirname(p) for p in paths])
     except ValueError:
         # Paths on different drives.
-        return False
-    current = start
+        return None, None
+    pyproject = None
     while True:
         for name in _PYTEST_CONFIG_FILES:
             candidate = os.path.join(current, name)
-            if os.path.isfile(candidate) and _is_pytest_config(candidate):
-                return True
-        if current == runfiles_root:
-            return False
-        current = os.path.dirname(current)
+            if os.path.isfile(candidate):
+                if _is_pytest_config(candidate):
+                    return candidate, pyproject
+                if name == "pyproject.toml":
+                    pyproject = pyproject or candidate
+        parent = os.path.dirname(current)
+        if parent == current:
+            return None, pyproject
+        current = parent
+
+
+def _is_inside(path: str | None, directory: str) -> bool:
+    try:
+        return path is not None and os.path.commonpath([path, directory]) == directory
+    except ValueError:
+        # Paths on different drives.
+        return False
 
 
 def main() -> int:
@@ -217,8 +235,22 @@ def main() -> int:
     # files and fails with FileNotFoundError on Windows. A config file the
     # target ships in its runfiles already keeps the rootdir inside the tree,
     # and its relative paths (testpaths, --deselect) assume its own directory.
-    if not _config_in_runfiles(test_paths or [os.getcwd()], runfiles_root):
+    config, pyproject = _find_pytest_config(test_paths or [os.getcwd()])
+    if not _is_inside(config, runfiles_root):
         args.append(f"--rootdir={runfiles_root}")
+
+    # A config file or conftest.py above the runfiles tree is not an input of
+    # the test. Other repositories' runfiles are siblings of the root. An empty
+    # config file is passed only when needed, since relative paths in `-o`
+    # resolve against its directory. It is not os.devnull, which has no normal
+    # absolute path on Windows.
+    empty_config = None
+    if not _is_inside(config or pyproject, os.path.dirname(runfiles_root)):
+        args.append(f"--confcutdir={runfiles_root}")
+        if config is not None:
+            handle, empty_config = tempfile.mkstemp(suffix=".ini")
+            os.close(handle)
+            args.extend(["-c", empty_config])
 
     # Ignore the legacy external/ symlink tree that Bazel may create
     # in WORKSPACE mode or as a compat shim under bzlmod.
@@ -259,6 +291,8 @@ def main() -> int:
     args.extend(test_paths)
 
     exit_code = pytest.main(args, plugins=plugins)
+    if empty_config is not None:
+        os.unlink(empty_config)
 
     if exit_code != 0:
         print("Pytest exit code: " + str(exit_code), file=sys.stderr)
