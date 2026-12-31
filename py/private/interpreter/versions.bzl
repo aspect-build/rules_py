@@ -4,7 +4,8 @@ This file contains platform mappings and build-configuration parsing for CPython
 interpreters built by the python-build-standalone project
 (https://github.com/astral-sh/python-build-standalone).
 
-The actual interpreter versions, URLs, and SHA256 checksums are discovered at
+The actual interpreter versions, URLs, and SHA256 checksums come from
+pinned_pbs_index.bzl for the default releases. For others they are discovered at
 extension evaluation time by downloading the SHA256SUMS file from each release,
 then cached in the MODULE.bazel.lock via the Bazel facts API.
 """
@@ -17,6 +18,8 @@ DEFAULT_RELEASE_BASE_URL = "https://github.com/astral-sh/python-build-standalone
 # does not specify any release dates via interpreters.release(). Together they
 # cover Python 3.10 through 3.15. Older versions remain reachable by adding an
 # older release date via interpreters.configure(releases = ...).
+#
+# pinned_pbs_index.bzl holds the index of each of them; update it with this list.
 #
 # To find available releases:
 #   gh api 'repos/astral-sh/python-build-standalone/releases?per_page=20' --jq '.[].tag_name'
