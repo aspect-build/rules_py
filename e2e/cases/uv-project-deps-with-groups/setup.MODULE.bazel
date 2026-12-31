@@ -15,3 +15,16 @@ uv.project(
     pyproject = "//uv-project-deps-with-groups:group_only/pyproject.toml",
 )
 use_repo(uv, "pypi_uv_project_deps_group_only")
+
+uv.declare_hub(hub_name = "pypi_uv_workspace_members_with_groups")
+uv.project(
+    hub_name = "pypi_uv_workspace_members_with_groups",
+    lock = "//uv-project-deps-with-groups:workspace/uv.lock",
+    pyproject = "//uv-project-deps-with-groups:workspace/pyproject.toml",
+)
+uv.override_package(
+    name = "member",
+    lock = "//uv-project-deps-with-groups:workspace/uv.lock",
+    target = "//uv-project-deps-with-groups:member",
+)
+use_repo(uv, "pypi_uv_workspace_members_with_groups")
