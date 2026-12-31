@@ -31,3 +31,11 @@ py_pytest_test(
     tags = ["skip-on-windows"],
     deps = ["@pypi//pytest"],
 )
+
+# Without a sandbox, the files of the execroot and the workspace are above the
+# runfiles tree.
+py_pytest_test(
+    name = "pytest_config_above_runfiles_test",
+    srcs = ["pytest_config_above_runfiles_test.py"],
+    deps = ["@pypi//pytest"],
+)
