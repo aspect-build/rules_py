@@ -1149,9 +1149,9 @@ _project_tag = tag_class(
         ),
         "include_project_dependencies": attr.bool(
             default = True,
-            doc = "Whether `project.dependencies` remain available in every explicit " +
-                  "dependency group. Set to false to make selected groups expose only " +
-                  "their own requirements.",
+            doc = "Whether `project.dependencies` and the requirements of the workspace " +
+                  "members remain available in every explicit dependency group. Set to " +
+                  "false to make selected groups expose only their own requirements.",
         ),
     },
     doc = """Register a `pyproject.toml` + `uv.lock` pair into a hub, resolving the project's locked dependency graph.""",

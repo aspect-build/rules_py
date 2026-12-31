@@ -329,6 +329,83 @@ collect_activated_extras_keeps_project_dependencies_in_groups_test = unittest.ma
     _collect_activated_extras_keeps_project_dependencies_in_groups_test_impl,
 )
 
+def _collect_activated_extras_keeps_workspace_members_in_groups_test_impl(ctx):
+    """Dependency groups don't drop what the workspace members need."""
+    env = unittest.begin(ctx)
+    root = {"name": "test-project", "source": {"virtual": "."}}
+    lock_data = {
+        "manifest": {"members": ["clashing-member", "member", "other-member", "test-project"]},
+        "conflicts": [
+            [{"package": "clashing-member"}, {"package": "test-project", "group": "dev"}],
+            [{"package": "other-member", "extra": "clashing"}, {"package": "test-project", "group": "dev"}],
+        ],
+        "package": [root, {"name": "member", "source": {"virtual": "member"}}],
+    }
+    names = ["test_project", "clashing_member", "clashing_dep", "member", "member_dep", "other_member", "other_dep", "extra_dep", "nested_extra_dep", "transitive", "devtool"]
+    default_versions = {name: ("lock", name, "1.0.0", "__base__") for name in names}
+    for extra in ["clashing", "extra", "nested"]:
+        default_versions["other_member[{}]".format(extra)] = ("lock", "other_member", "1.0.0", extra)
+    graph = {dep: {} for dep in default_versions.values()}
+    for parent, child, marker in [
+        ("clashing_member", "clashing_dep", ""),
+        ("member", "member_dep", "sys_platform == 'linux'"),
+        ("member", "other_member", ""),
+        ("member", "other_member[clashing]", ""),
+        ("member", "other_member[extra]", "sys_platform == 'win32'"),
+        ("other_member", "other_dep", ""),
+        ("other_member[clashing]", "clashing_dep", ""),
+        ("other_member[extra]", "extra_dep", ""),
+        ("other_member[extra]", "other_member[nested]", ""),
+        ("other_member[nested]", "nested_extra_dep", ""),
+        ("member_dep", "transitive", ""),
+    ]:
+        graph[default_versions[parent]][default_versions[child]] = {marker: 1}
+
+    def _packages(project = {"name": "test-project"}, lock_data = lock_data, groups = {"dev": ["devtool"]}, **kwargs):
+        _configuration_names, activated_extras = collect_activated_extras(
+            "//:pyproject.toml",
+            "lock",
+            {"project": project, "dependency-groups": groups} if project else {"dependency-groups": groups},
+            lock_data,
+            default_versions,
+            graph,
+            **kwargs
+        )
+        return {
+            dep[1]: list(activations["dev"][dep])
+            for dep, activations in activated_extras.items()
+        }
+
+    member_needs = {
+        "devtool": [""],
+        "extra_dep": ["sys_platform == 'win32'"],
+        "member_dep": ["sys_platform == 'linux'"],
+        "nested_extra_dep": ["sys_platform == 'win32'"],
+        "other_dep": [""],
+        "transitive": ["sys_platform == 'linux'"],
+    }
+    asserts.equals(env, member_needs, _packages())
+    asserts.equals(env, {"devtool": [""]}, _packages(include_project_dependencies = False))
+
+    # A project can still name a member itself.
+    asserts.equals(
+        env,
+        member_needs | {"other_member": [""]},
+        _packages(project = {"name": "test-project", "dependencies": ["other-member"]}),
+    )
+
+    # The pyproject.toml of a member, with the lock of the workspace.
+    asserts.equals(env, {"devtool": [""]}, _packages(project = {"name": "member"}))
+
+    # A workspace whose root is no project.
+    asserts.equals(env, member_needs, _packages(project = None, lock_data = lock_data | {"package": []}))
+
+    return unittest.end(env)
+
+collect_activated_extras_keeps_workspace_members_in_groups_test = unittest.make(
+    _collect_activated_extras_keeps_workspace_members_in_groups_test_impl,
+)
+
 def _collect_activated_extras_project_dependencies_hyphenated_conflict_group_test_impl(ctx):
     """A hyphenated conflicting group resolves its locked version against a base range."""
     env = unittest.begin(ctx)
@@ -1090,6 +1167,7 @@ def projectfile_test_suite():
         extract_requirement_marker_pairs_unsatisfied_single_version_falls_back_test,
         collect_activated_extras_transitive_remap_test,
         collect_activated_extras_keeps_project_dependencies_in_groups_test,
+        collect_activated_extras_keeps_workspace_members_in_groups_test,
         collect_activated_extras_project_dependencies_hyphenated_conflict_group_test,
         collect_activated_extras_project_dependencies_preserve_markers_test,
         collect_activated_extras_platform_split_transitive_markers_test,

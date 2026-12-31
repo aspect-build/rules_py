@@ -241,6 +241,112 @@ def _add_minimal_clause(clauses, candidate):
     clauses[candidate] = 1
     return True
 
+def _prefer_group_version(dep, group_preferences):
+    """Returns dep at the version the group prefers for its package, if any."""
+    preferred = group_preferences.get(dep[1])
+    return (dep[0], dep[1], preferred[2], dep[3]) if preferred else dep
+
+def _propagate_clauses(group_clauses, graph, group_prefs, conflict):
+    """Adds everything the graph reaches from group_clauses to it.
+
+    Args:
+        group_clauses: `{dep: {clause: 1}}`, updated in place.
+        graph: The dependency graph, as returned by `build_marker_graph`.
+        group_prefs: `{package_name: dependency tuple}`, the group's versions.
+        conflict: The group's entry from `conflict_group_extras`, or None.
+
+    Returns:
+        Whether the walk reached a fixed point.
+    """
+    worklist = [
+        (dep, clause)
+        for dep, clauses in group_clauses.items()
+        for clause in clauses
+    ]
+
+    # Every minimal clause has a simple-path witness, so one round per
+    # node plus one to drain reaches the fixed point.
+    for _ in range(len(graph) + 1):
+        if not worklist:
+            break
+
+        next_worklist = []
+        for parent_dep, parent_clause in worklist:
+            if parent_clause not in group_clauses[parent_dep]:
+                continue
+
+            for next_dep, edge_markers in graph.get(parent_dep, {}).items():
+                # Decide uv's conflict-routing terms for this group; an
+                # edge uv never takes while the group is active is gone.
+                edge_markers = simplify_conflict_markers(edge_markers, conflict)
+                if not edge_markers:
+                    continue
+
+                target_dep = _prefer_group_version(next_dep, group_prefs)
+                target_clauses = group_clauses.setdefault(target_dep, {})
+
+                for edge_marker in edge_markers:
+                    clause = _combine_marker_clause(parent_clause, edge_marker)
+                    if _add_minimal_clause(target_clauses, clause):
+                        next_worklist.append((target_dep, clause))
+
+        worklist = next_worklist
+
+    return not worklist
+
+def _workspace_member_clauses(project_data, lock_data, graph, group_prefs, conflict):
+    """Lists what the workspace members require, for one explicit dependency group.
+
+    The members themselves are left out: they install nothing, and the target
+    that replaces one can use `group_deps()`, so it would depend on itself. A
+    member, or an extra of one, that `[tool.uv] conflicts` names doesn't count,
+    since its versions can exclude those of a group.
+
+    Args:
+        project_data: The parsed content of the `pyproject.toml` file.
+        lock_data: The parsed content of the `uv.lock` file.
+        graph: The dependency graph, as returned by `build_marker_graph`.
+        group_prefs: `{package_name: dependency tuple}`, the group's versions.
+        conflict: The group's entry from `conflict_group_extras`, or None.
+
+    Returns:
+        `{dep: {clause: 1}}`. Empty if the project is not the root of the
+        workspace.
+    """
+    members = {
+        normalize_name(member): True
+        for member in lock_data.get("manifest", {}).get("members", [])
+    }
+    project_name = normalize_name(project_data.get("project", {}).get("name", ""))
+    roots = [
+        normalize_name(package["name"])
+        for package in lock_data.get("package", [])
+        if "." in [package.get("source", {}).get("virtual"), package.get("source", {}).get("editable")]
+    ]
+    if project_name and project_name not in roots:
+        return {}
+
+    conflicting = {
+        (normalize_name(item["package"]), item.get("extra", "__base__")): True
+        for conflict_set in lock_data.get("conflicts", [])
+        for item in conflict_set
+        if "group" not in item
+    }
+
+    # Only the members have edges here, so the walk ends at what they require.
+    member_graph = {
+        dep: edges
+        for dep, edges in graph.items()
+        if dep[1] in members and (dep[1], "__base__") not in conflicting and (dep[1], dep[3]) not in conflicting
+    }
+    clauses = {
+        dep: {_marker_clause(""): 1}
+        for dep in member_graph
+        if dep[1] not in roots and dep[3] == "__base__"
+    }
+    _propagate_clauses(clauses, member_graph, group_prefs, conflict)
+    return {dep: dep_clauses for dep, dep_clauses in clauses.items() if dep[1] not in members}
+
 def collect_activated_extras(
         projectfile,
         lock_id,
@@ -263,9 +369,9 @@ def collect_activated_extras(
             version dependency tuples.
         graph: The dependency graph, as returned by `build_marker_graph`.
         include_project_dependencies: Whether requirements from
-            `project.dependencies` are included in every explicit dependency
-            group. Set to false to make named groups expose only their own
-            resolved requirements.
+            `project.dependencies` and of the workspace members are included
+            in every explicit dependency group. Set to false to make named
+            groups expose only their own resolved requirements.
 
     Returns:
         A tuple containing:
@@ -277,8 +383,8 @@ def collect_activated_extras(
     """
 
     # If no dependency-groups are specified, use the lock members manifest, or just the self-list.
-    # Otherwise, project dependencies are the common base of every explicit group
-    # unless the project explicitly opts out.
+    # Otherwise, the requirements of the project and of the workspace members are the
+    # common base of every explicit group unless the project explicitly opts out.
     # PEP 735 groups add requirements to a project; they do not replace
     # `project.dependencies`.
     if "dependency-groups" in project_data:
@@ -289,9 +395,8 @@ def collect_activated_extras(
                 project_data["project"]["name"],
             ]),
         }
-    default_specs = project_data.get("project", {}).get("dependencies", []) if (
-        include_project_dependencies and "dependency-groups" in project_data
-    ) else []
+    has_common_base = include_project_dependencies and "dependency-groups" in project_data
+    default_specs = project_data.get("project", {}).get("dependencies", []) if has_common_base else []
 
     # {configuration: {dep: {clause: 1}}}, each an antichain of minimal
     # conjunction clauses under which dep is reachable.
@@ -358,49 +463,14 @@ def collect_activated_extras(
                 clauses = reachable_clauses.setdefault(group_name, {}).setdefault(dep, {})
                 _add_minimal_clause(clauses, _marker_clause(marker))
 
+        if has_common_base:
+            for dep, member_clauses in _workspace_member_clauses(project_data, lock_data, graph, group_preferences, conflict).items():
+                clauses = reachable_clauses.setdefault(group_name, {}).setdefault(dep, {})
+                for clause in member_clauses:
+                    _add_minimal_clause(clauses, clause)
+
     for group_name, group_clauses in reachable_clauses.items():
-        worklist = [
-            (dep, clause)
-            for dep, clauses in group_clauses.items()
-            for clause in clauses
-        ]
-        group_prefs = all_group_preferences.get(group_name, {})
-        conflict = conflict_extras.get(group_name)
-
-        # Every minimal clause has a simple-path witness, so one round per
-        # node plus one to drain reaches the fixed point.
-        for _ in range(len(graph) + 1):
-            if not worklist:
-                break
-
-            next_worklist = []
-            for parent_dep, parent_clause in worklist:
-                if parent_clause not in group_clauses[parent_dep]:
-                    continue
-
-                for next_dep, edge_markers in graph.get(parent_dep, {}).items():
-                    # Decide uv's conflict-routing terms for this group; an
-                    # edge uv never takes while the group is active is gone.
-                    edge_markers = simplify_conflict_markers(edge_markers, conflict)
-                    if not edge_markers:
-                        continue
-
-                    pkg_name = next_dep[1]
-                    pref = group_prefs.get(pkg_name)
-                    target_dep = next_dep
-                    if pref and pref[2] != next_dep[2]:
-                        target_dep = (next_dep[0], next_dep[1], pref[2], next_dep[3])
-
-                    target_clauses = group_clauses.setdefault(target_dep, {})
-
-                    for edge_marker in edge_markers:
-                        clause = _combine_marker_clause(parent_clause, edge_marker)
-                        if _add_minimal_clause(target_clauses, clause):
-                            next_worklist.append((target_dep, clause))
-
-            worklist = next_worklist
-
-        if worklist:
+        if not _propagate_clauses(group_clauses, graph, all_group_preferences.get(group_name, {}), conflict_extras.get(group_name)):
             fail("Marker propagation did not converge for dependency group {} in {}".format(repr(group_name), projectfile))
 
     # Builds up {package: {configuration: {extra: {marker: 1}}}}

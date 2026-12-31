@@ -6,7 +6,11 @@ load(
     "@pypi_uv_project_deps_with_groups//:defs.bzl",
     default_group_deps = "group_deps",
 )
-load("@rules_py//py:defs.bzl", "py_test")
+load(
+    "@pypi_uv_workspace_members_with_groups//:defs.bzl",
+    workspace_group_deps = "group_deps",
+)
+load("@rules_py//py:defs.bzl", "py_library", "py_test")
 load(":group_deps_test.bzl", "group_deps_membership_test")
 
 exports_files([
@@ -15,6 +19,8 @@ exports_files([
     "group_only/pyproject.toml",
     "group_only/uv.lock",
     "setup.MODULE.bazel",
+    "workspace/pyproject.toml",
+    "workspace/uv.lock",
 ])
 
 py_test(
@@ -58,6 +64,36 @@ py_test(
     main = "group_only_prod_test.py",
     python_version = "3.11",
     deps = group_only_group_deps(),
+)
+
+py_test(
+    name = "prod_includes_workspace_member_deps",
+    srcs = ["prod_test.py"],
+    dep_group = "prod",
+    main = "prod_test.py",
+    python_version = "3.11",
+    deps = [
+        "@pypi_uv_workspace_members_with_groups//colorama",
+        "@pypi_uv_workspace_members_with_groups//iniconfig",
+    ],
+)
+
+# Replaces the workspace member in the hub.
+py_library(
+    name = "member",
+    srcs = ["workspace/member/member.py"],
+    imports = ["workspace/member"],
+    tags = ["manual"],
+    deps = workspace_group_deps(),
+)
+
+py_test(
+    name = "overridden_member_uses_group_deps",
+    srcs = ["workspace/member_test.py"],
+    dep_group = "prod",
+    main = "workspace/member_test.py",
+    python_version = "3.11",
+    deps = [":member"],
 )
 
 group_deps_membership_test(
