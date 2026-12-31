@@ -1,0 +1,12 @@
+load("//py:defs.bzl", "py_pytest_test")
+
+package(default_testonly = True)
+
+# Regression: pytest exits with "no tests collected" (5) if every module skips
+# itself, for example with pytest.importorskip. The target must pass then.
+py_pytest_test(
+    name = "skipped_module_test",
+    srcs = ["skipped_module_test.py"],
+    tags = ["skip-on-windows"],
+    deps = ["@pypi//pytest"],
+)

@@ -158,6 +158,46 @@ def _config_in_runfiles(paths: list[str], runfiles_root: str) -> bool:
         current = os.path.dirname(current)
 
 
+class _SkippedModules:
+    """Tells whether every module skipped itself, so there was no test to collect."""
+
+    def __init__(self) -> None:
+        self._skipped = False
+        self._other = False
+
+    # Quoted, since pytest before 7 doesn't export the name.
+    def pytest_collectreport(self, report: "pytest.CollectReport") -> None:
+        if report.skipped:
+            self._skipped = True
+        elif not report.result:
+            # A module without tests.
+            self._other = True
+
+    # Called before -k, -m, --deselect and sharding drop tests.
+    def pytest_itemcollected(self) -> None:
+        self._other = True
+
+    def skipped_all(self) -> bool:
+        return self._skipped and not self._other
+
+
+class _IgnoredFiles:
+    """Applies collect_ignore, --ignore and pytest_ignore_collect to the test files.
+
+    pytest only ignores files that it finds itself, but ours are passed by name.
+    """
+
+    @pytest.hookimpl(tryfirst=True)
+    def pytest_make_collect_report(self, collector: pytest.Collector) -> "pytest.CollectReport | None":
+        # Collector.path and the collection_path argument are new in pytest 7.
+        if not isinstance(collector, pytest.Module) or not hasattr(collector, "path"):
+            return None
+        if not collector.ihook.pytest_ignore_collect(collection_path=collector.path, config=collector.config):
+            return None
+        reason = "Skipped: ignored by the pytest configuration"
+        return pytest.CollectReport(collector.nodeid, "skipped", (str(collector.path), 1, reason), [])
+
+
 def main() -> int:
     # Resolve the explicit test files from the .pytest_paths file written by the
     # pytest_paths rule before any chdir: the file and the paths it lists are
@@ -194,7 +234,8 @@ def main() -> int:
 
     os.environ["ENV"] = "testing"
 
-    plugins: list[ShardPlugin] = []
+    skipped_modules = _SkippedModules()
+    plugins: list[object] = [skipped_modules, _IgnoredFiles()]
     args: list[str] = []
 
     # Apply each default only when the caller has not passed a flag that
@@ -259,6 +300,10 @@ def main() -> int:
     args.extend(test_paths)
 
     exit_code = pytest.main(args, plugins=plugins)
+
+    # A test that skips itself passes, so a module that does must too.
+    if exit_code == pytest.ExitCode.NO_TESTS_COLLECTED and skipped_modules.skipped_all():
+        exit_code = pytest.ExitCode.OK
 
     if exit_code != 0:
         print("Pytest exit code: " + str(exit_code), file=sys.stderr)

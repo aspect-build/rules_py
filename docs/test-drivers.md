@@ -56,6 +56,10 @@ py_pytest_test(
 )
 ```
 
+Files that the pytest configuration ignores, for example with `collect_ignore`
+in `conftest.py`, are reported as skipped. The target also passes if every
+module is ignored or skips itself, for example with `pytest.importorskip`.
+
 ### Gazelle
 
 Don't map `py_test` directly to `py_pytest_test`. Gazelle only adds `pytest` to
