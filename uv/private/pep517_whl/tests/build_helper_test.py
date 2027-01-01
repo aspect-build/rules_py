@@ -31,6 +31,9 @@ def _make_executable(directory: str, name: str, content: str = "#!/bin/sh\n") ->
     return exe
 
 
+_ECHO_ARGS = '#!/bin/sh\nprintf \'%s\\n\' "$@"\n'
+
+
 class ImportSafetyTest(unittest.TestCase):
     def test_main_is_exposed_not_executed(self) -> None:
         self.assertTrue(callable(build_helper.main))
@@ -239,6 +242,90 @@ class MakeCompilerWrapperTest(unittest.TestCase):
                 content = f.read()
             self.assertIn("/opt/real-cc", content)
             self.assertIn(build_helper._DEBUG_FLAG, content)
+
+
+class PathFlagsTest(unittest.TestCase):
+    MAPS = ["-ffile-prefix-map=/execroot=execroot", "-ffile-prefix-map=/interpreter=python"]
+
+    def _include(self, tmp: str) -> list[str]:
+        return ["-idirafter" + path.join(tmp, ".rules_py_include")]
+
+    def _env(self, tmp: str, compiler: str, toolchain_flags: bool = False) -> dict[str, str]:
+        with (
+            mock.patch.dict(os.environ, {"CC": compiler, "CXX": compiler, "PATH": tmp + os.pathsep + os.environ["PATH"]}, clear=True),
+            mock.patch.object(build_helper, "_darwin_sysroot", return_value=None),
+            # A macOS host adds linker flags of its own.
+            mock.patch.object(build_helper._platform, "system", return_value="Linux"),
+            mock.patch.object(build_helper.sys, "base_prefix", "/interpreter"),
+            mock.patch.object(build_helper.os, "getcwd", return_value="/execroot"),
+        ):
+            return build_helper._compiler_env(tmp, toolchain_flags=toolchain_flags)
+
+    def _machine_path_cases(self, include: list[str]) -> list[tuple[list[str], list[str]]]:
+        return [
+            (["-c", "x.c"], self.MAPS + ["-c", "x.c"] + include),
+            # Of two maps for one prefix, GCC uses the last. clang uses the first
+            # for __FILE__ and the last for debug info. Neither leaves the prefix.
+            (["-ffile-prefix-map=/execroot=/usr/src", "-c", "x.cpp"], self.MAPS + ["-ffile-prefix-map=/execroot=/usr/src", "-c", "x.cpp"] + include),
+            (["-c", "--", "x.c"], self.MAPS + ["-c"] + include + ["--", "x.c"]),
+            (["-c", "@sources"], self.MAPS + ["-c", "@sources"] + include),
+            (["-shared", "@objects"], self.MAPS + ["-shared", "@objects"]),
+            (["-c", "x.s"], self.MAPS + ["-c", "x.s"]),
+            (["-shared", "x.o"], self.MAPS + ["-shared", "x.o"]),
+        ]
+
+    def test_machine_paths_are_mapped(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            echo = _make_executable(tmp, "echo_cc", _ECHO_ARGS)
+            _make_executable(tmp, "mpicc", _ECHO_ARGS)
+            for toolchain_flags in (False, True):
+                env = self._env(tmp, echo, toolchain_flags)
+                for key in ("CC", "CXX", "MPICC"):
+                    for args, expected in self._machine_path_cases(self._include(tmp)):
+                        with self.subTest(toolchain_flags=toolchain_flags, key=key, args=args):
+                            self.assertEqual(expected, _run_wrapper(env[key], args))
+
+    def test_compiler_without_file_prefix_map(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            old = _make_executable(
+                tmp,
+                "old_cc",
+                '#!/bin/sh\ncase "$*" in *-ffile-prefix-map*) exit 1;; esac\nprintf \'%s\\n\' "$@"\n',
+            )
+            env = self._env(tmp, old)
+            for key in ("CC", "CXX"):
+                self.assertEqual(["-c", "x.c"], _run_wrapper(env[key], ["-c", "x.c"]))
+
+    def test_the_compiler_behind_a_launcher_is_probed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            _make_executable(tmp, "launcher", '#!/bin/sh\n[ "$1" != -m ] || shift 2\n[ "$1" != -- ] || shift\nexec "$@"\n')
+            _make_executable(tmp, "echo_cc", _ECHO_ARGS)
+            for command in ("launcher echo_cc", "launcher -m module echo_cc", "launcher -m module -- echo_cc"):
+                with self.subTest(command=command):
+                    env = self._env(tmp, command)
+                    wrapper, *command_args = env["CC"].split()
+                    with mock.patch.dict(os.environ, {"PATH": env["PATH"]}):
+                        self.assertEqual(
+                            self.MAPS + ["-c", "x.c"] + self._include(tmp),
+                            _run_wrapper(wrapper, command_args + ["-c", "x.c"]),
+                        )
+
+    def test_linker_with_another_launcher_is_unchanged(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            _make_executable(tmp, "launcher", '#!/bin/sh\n[ "$1" != -m ] || shift 2\nexec "$@"\n')
+            _make_executable(tmp, "echo_cc", _ECHO_ARGS)
+            env = self._env(tmp, "launcher echo_cc")
+            with mock.patch.dict(os.environ, {"PATH": env["PATH"]}):
+                self.assertEqual(["-shared", "x.o"], _run_wrapper(env["CC"].split()[0], ["-m", "module", "echo_cc", "-shared", "x.o"]))
+
+    def test_include_directory_only_has_the_mapped_names(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            self._env(tmp, _make_executable(tmp, "echo_cc", _ECHO_ARGS))
+            include_dir = path.join(tmp, ".rules_py_include")
+            self.assertEqual(
+                {"execroot": "/execroot", "python": "/interpreter"},
+                {name: os.readlink(path.join(include_dir, name)) for name in os.listdir(include_dir)},
+            )
 
 
 class LegacyMetadataConflictTest(unittest.TestCase):
